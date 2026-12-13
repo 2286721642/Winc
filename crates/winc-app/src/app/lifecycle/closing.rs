@@ -172,18 +172,15 @@ impl App {
 
     /// 关闭窗口，不再询问是否关闭。
     ///
-    /// macOS 上关闭窗口默认不退出应用：关闭目录和所有标签，隐藏窗口，应用留在程序坞中，点击
-    /// 图标时窗口带着开始页回来，退出用 ⌘Q；开了 `editor.quitOnLastWindowClose` 时与其他平台
-    /// 相同，关闭最后一个窗口就是退出。还有别的窗口时只关闭当前窗口。开着目录的窗口与退出一样不逐个询问，未保存的内容写入备份；没开目录的窗口逐个
-    /// 询问。窗口关闭后其中的终端随之结束，有程序在运行时先确认；macOS 上终端继续运行，不确认。
+    /// macOS 上关闭窗口默认不退出应用：关闭目录、所有终端和标签，隐藏窗口，应用留在程序坞中，
+    /// 点击图标时窗口带着开始页回来，退出用 ⌘Q；开了 `editor.quitOnLastWindowClose` 时与其他
+    /// 平台相同，关闭最后一个窗口就是退出。还有别的窗口时只关闭当前窗口。开着目录的窗口与退出
+    /// 一样不逐个询问，未保存的内容写入备份；没开目录的窗口逐个询问。窗口关闭后其中的终端随之
+    /// 结束：终端里有程序在运行时先确认，取消则窗口不关闭。
     fn close_window_confirmed(&mut self) {
-        if self.link.shared.others() {
-            if !self.confirm_terminal_quit(CloseRequest::CloseWindow) {
-                self.request_close(CloseRequest::CloseWindow);
-            }
-        } else if self.last_window_quits() {
+        if !self.link.shared.others() && self.last_window_quits() {
             self.request_quit();
-        } else {
+        } else if !self.confirm_terminal_quit(CloseRequest::CloseWindow) {
             self.request_close(CloseRequest::CloseWindow);
         }
     }
@@ -488,16 +485,15 @@ impl App {
     /// 关闭窗口而不退出应用（macOS）；询问过的文档都已保存或放弃。
     ///
     /// 与退出时一样留下已备份的内容，并记下目录的现场；再把这些备份交给磁盘保管（不随标签
-    /// 关闭而删除），关闭所有标签和目录，停止后台运行的插件命令，隐藏窗口。以后从最近列表打开
-    /// 该目录时，标签和未保存的内容都恢复。
+    /// 关闭而删除），关闭所有终端、标签和目录，停止后台运行的插件命令，隐藏窗口。以后从最近
+    /// 列表打开该目录时，标签和未保存的内容都恢复。
     fn close_window_now(&mut self) {
         self.vim_persist();
         self.remember_window();
         self.stage_closed_workspace();
-        for group in &mut self.terminal.groups {
-            group.editor = None;
-            group.shown = false;
-        }
+        // 终端随窗口一起结束：现场已在上面记下，重新打开目录时按它恢复；留在开始页的窗口里
+        // 不应再有上一个目录的终端。
+        self.close_all_terminal_tabs();
         self.remove_all_tabs();
         if self.editor.workspace.is_some() {
             self.close_folder_now();

@@ -352,6 +352,8 @@ impl App {
         {
             self.window.hide_after_fullscreen = false;
         }
+        // 面板开着却没有标签（关闭窗口时终端随窗口结束）：回来时在开始页自动开一个。
+        self.start_terminal_if_empty();
         // 关着时系统当它看不见；显示之前先画好一帧，不等 `Occluded(false)`。
         self.set_occluded(false);
         self.relayout();

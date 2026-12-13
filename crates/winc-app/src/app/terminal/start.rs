@@ -12,6 +12,16 @@ impl App {
         t.tab_count() > 0 && panes.all(|tab| !tab.typed && tab.run.is_none())
     }
 
+    /// 窗口重新显示时补一个终端：面板开着却没有标签（关闭窗口时终端随窗口结束），在开始页
+    /// 开一个，与手动打开面板时一致。面板收起、已有标签或待建标签时不动。
+    pub(in crate::app) fn start_terminal_if_empty(&mut self) {
+        let t = &self.terminal;
+        if t.primary.open && t.tab_count() == 0 && t.want.is_empty() {
+            self.terminal.want.push(Vec::new());
+            self.start_terminal();
+        }
+    }
+
     /// 打开的目录。没有打开目录时为空，表示用户主目录（辅助进程按空路径处理）。
     pub(super) fn terminal_cwd(&self) -> Vec<u8> {
         self.editor

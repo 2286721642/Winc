@@ -250,3 +250,21 @@ fn a_windows_host_gets_a_command_its_login_shell_understands() {
         r"Set-Location -LiteralPath 'C:\Users\me\My App'; & 'C:\Program Files\Git\bin\bash.exe' '--login' '-i'"
     );
 }
+
+/// SSH 终端的前台进程是本机的 ssh 客户端：远端停在 shell 提示符、没有程序运行时不算忙；
+/// 集成脚本上报的命令块还在运行才算。
+#[test]
+fn an_idle_ssh_tab_is_not_busy() {
+    let target = winc_backend::Target::new("me@devbox").unwrap();
+    let mut ssh = TermTab::new(1, Size::default());
+    ssh.process = "ssh".into();
+    ssh.remote_target = Some(target);
+    assert_eq!(ssh.busy(), None);
+    ssh.set_blocks(vec![winc_pty::protocol::Block {
+        id: 1,
+        output: Some(1),
+        text: "sleep 100".into(),
+        ..Default::default()
+    }]);
+    assert_eq!(ssh.busy(), Some("sleep 100"));
+}
