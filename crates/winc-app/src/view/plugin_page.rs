@@ -814,7 +814,8 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     if !floats.is_empty() {
         paint.drawing_float = true;
         for (mut float_row, anchor_y, float_images) in floats {
-            let avail_h = (anchor_y - area.y - 12.0).max(40.0);
+            let max_h = (area.h - 12.0).max(1.0);
+            let avail_h = (anchor_y - area.y - 12.0).clamp(1.0, max_h);
             let pop_h = float_row.h.min(avail_h);
             let pop_y = (anchor_y - pop_h - 6.0).max(area.y + 6.0);
             float_row.h = pop_h;
@@ -928,7 +929,6 @@ fn draw_row(
             card,
             surface,
             rail,
-            flush,
             float_above,
             reveal,
             key,
@@ -1001,7 +1001,6 @@ fn draw_row(
             } else {
                 RADIUS_ROW
             };
-            let _ = flush;
             if *selected {
                 frame.rect_clipped(rect, radius, app.palette.selected, area);
                 paint.base = super::workspace::panel::over(paint.base, app.palette.selected);

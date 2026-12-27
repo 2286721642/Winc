@@ -21,13 +21,7 @@ impl App {
         (x, y): (f32, f32),
         mut dy: f32,
     ) {
-        let popover = self
-            .hits
-            .page_popovers
-            .iter()
-            .rev()
-            .find(|(rect, _)| rect.contains(x, y))
-            .map(|(rect, _)| *rect);
+        let popover = self.hits.page_popover_at(x, y).map(|(rect, _)| rect);
         let (revision, view, ..) = self.page_hit_stamp(doc);
         let Some(page) = self.plugins.as_mut().and_then(|p| p.pages.get_mut(doc)) else {
             return;

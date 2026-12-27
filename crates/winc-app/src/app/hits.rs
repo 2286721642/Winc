@@ -268,6 +268,15 @@ pub struct Hits {
 }
 
 impl Hits {
+    /// 返回覆盖窗口坐标 (`x`, `y`) 的最顶层插件悬浮弹层及其命中区间。
+    pub(crate) fn page_popover_at(&self, x: f32, y: f32) -> Option<(Rect, std::ops::Range<usize>)> {
+        self.page_popovers
+            .iter()
+            .rev()
+            .find(|(rect, _)| rect.contains(x, y))
+            .cloned()
+    }
+
     /// 清空全部记录，保留各列表已分配的内存；每帧开始绘制前调用。
     ///
     /// 字段在此逐个列出：新增字段而未在此处理时无法通过编译。

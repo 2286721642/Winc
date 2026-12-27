@@ -43,8 +43,9 @@ pub(super) fn draw_strip(
     for (at, title) in titles.iter().enumerate() {
         let tab = Rect::new(rect.x + title.x, rect.y + title.y, title.w, TAB_H);
         let chosen = open == Some(at as u16);
+        let can_close = closable && tab.w >= 28.0;
         let base_hit = app.hits.plugin_page.len();
-        let (close_hovered, tab_hovered) = if closable {
+        let (close_hovered, tab_hovered) = if can_close {
             (
                 app.pointer.hover == Hover::PluginPage(base_hit),
                 app.pointer.hover == Hover::PluginPage(base_hit + 1),
@@ -62,11 +63,11 @@ pub(super) fn draw_strip(
         } else {
             p.text_muted
         };
-        let right_pad = if closable { 24.0 } else { TAB_PAD };
+        let right_pad = if can_close { 24.0 } else { TAB_PAD };
         let room = (tab.w - TAB_PAD - right_pad).max(0.0);
         let label = clipped(&mut paint.labels, frame, &title.text, size, room);
         ui_text(frame, app, tab.x + TAB_PAD, tab, label, color, area);
-        if closable {
+        if can_close {
             let close_rect = Rect::new(
                 tab.right() - 21.0,
                 tab.y + ((tab.h - 18.0) / 2.0).round(),
