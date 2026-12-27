@@ -21,7 +21,7 @@ of releasing it again. To retry a failed build, rerun the Release workflow on `m
 | `.github/workflows/release-arch-repo.yml` | Stages the signed Arch repository after a stable release is published |
 | `.github/workflows/release-{prepare,macos,linux,windows}.yml` | Reusable jobs called by `release.yml` |
 | `.github/actions/build-setup/` | Shared source check and toolchain setup; pins the release Rust version |
-| `release/macos/` | `package.sh` (app, dmg, appcast), `verify.sh`, and Apple signing setup |
+| `release/macos/` | `package.sh` (app, dmg, appcast), `verify.sh`, `manual-sign.sh` (local signing fallback), and Apple signing setup |
 | `release/linux/` | `package.sh` (AppImage and deb), the glibc baseline (`baseline.*`), pinned packaging tools, desktop entry and AppRun |
 | `release/linux/arch/` | Arch package recipe, repository staging and installer template |
 | `release/windows/` | `package.ps1` (NSIS, MSI, portable zip), `sign.ps1`, `signpath.ps1`, `verify.ps1`, installer templates |
