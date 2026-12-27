@@ -124,6 +124,62 @@ fn platform_disjoint_entries_coexist_and_only_overlapping_entries_conflict() {
     assert_eq!(notes[1], [conflict("formatters", "rust")]);
 }
 
+#[test]
+fn the_first_plugin_keeps_a_directory_icon_name() {
+    let folder = tempfile::tempdir().unwrap();
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"></svg>"#;
+    std::fs::write(folder.path().join("a.svg"), svg).unwrap();
+    let load = |plugin: &InstalledPlugin| {
+        let manifest = plugin.manifest.as_ref().unwrap();
+        let icon = interface::Icon::of(
+            folder.path(),
+            &plugin::ButtonIcon::File(manifest.directory_icons[0].icon.clone()),
+        );
+        Arc::new(CatalogAssets {
+            directory_icons: vec![icon],
+            ..CatalogAssets::default()
+        })
+    };
+    let mut alpha = manifest(
+        "alpha",
+        r#"{"directoryIcons":[{"icon":"a.svg","directoryNames":["node_modules",".github"]}]}"#,
+    );
+    let mut beta = manifest(
+        "beta",
+        r#"{"directoryIcons":[{"icon":"a.svg","directoryNames":[".github","src"]}]}"#,
+    );
+    alpha.assets = load(&alpha);
+    beta.assets = load(&beta);
+    let plugins = Plugins {
+        catalog: Some(Arc::new(PluginCatalog {
+            folder: PathBuf::new(),
+            locale: crate::current_locale(),
+            plugins: vec![alpha, beta],
+            problem: None,
+        })),
+        on: vec![PluginStatus::On, PluginStatus::On],
+        ..Plugins::default()
+    };
+    let mut state = State::default();
+    for id in ["alpha", "beta"] {
+        state.approve_plugin(id, "1.0.0", &[Permission::Process]);
+    }
+    let config = Config {
+        plugins_enabled: Some(true),
+        ..Default::default()
+    };
+    let (active, notes, _) =
+        Contributions::collect(&plugins, &config, &state, Some(Platform::LOCAL));
+    let icons = &active.file_icons;
+    // alpha 先登记，.github 属于它的图标，beta 只得到自己独有的 src。
+    assert_eq!(icons.find_directory("node_modules"), Some(0));
+    assert_eq!(icons.find_directory(".github"), Some(0));
+    assert_eq!(icons.find_directory("src"), Some(1));
+    assert_eq!(icons.find_directory("SRC"), None);
+    assert!(notes[0].is_empty());
+    assert_eq!(notes[1], [conflict("directoryIcons", ".github")]);
+}
+
 /// 其他插件的语言服务器代替官方插件的，两者都不报告冲突，官方插件的声明仍在表中，排在最后。
 #[test]
 fn a_plugin_server_replaces_the_official_one_without_a_conflict() {
