@@ -51,6 +51,11 @@ impl Suggestions {
         matched(&self.query, name)
     }
 
+    /// 列表当前可见且至少有一条候选项。
+    fn shown(&self) -> bool {
+        !self.hits().is_empty() && self.rows > 0
+    }
+
     fn row_at(&self, y: f32) -> Option<usize> {
         let row = ((y - self.card.y - POPUP_PAD) / PICKER_ROW).floor();
         (row >= 0.0 && row < self.rows as f32).then_some(self.first + row as usize)
@@ -190,9 +195,10 @@ impl App {
         let Some(list) = self.suggestions_mut() else {
             return false;
         };
+        let shown = list.shown();
         let n = list.hits().len();
         match key {
-            Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) if n > 0 => {
+            Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) if shown => {
                 let down = *key == Key::Named(NamedKey::ArrowDown);
                 let i = match (list.selected, down) {
                     (None, true) => list.first,
@@ -205,11 +211,11 @@ impl App {
                 self.request_redraw();
             }
             Key::Named(NamedKey::Enter | NamedKey::Tab) => {
-                let choice = list.selected;
+                let choice = list.selected.filter(|&i| shown && i < n);
                 self.finish_branch_suggestions(choice);
                 return choice.is_some();
             }
-            Key::Named(NamedKey::Escape) if n > 0 => self.finish_branch_suggestions(None),
+            Key::Named(NamedKey::Escape) if shown => self.finish_branch_suggestions(None),
             _ => return false,
         }
         true

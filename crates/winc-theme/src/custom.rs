@@ -152,15 +152,6 @@ color_groups! {
             "editorIndentGuide.activeBackground1", "editorIndentGuide.activeBackground"
         ],
     }
-    "ui" {
-        "border" => border [],
-        "hover" => hover ["list.hoverBackground"],
-        // 选中行沿用原有文字颜色，强调色上的文字还用于勾选框，不能单独导入配对颜色。
-        "selected" => selected [],
-        "textOnAccent" => text_on_accent [],
-        "scrollbar" => scrollbar ["scrollbarSlider.background"],
-        "scrollbarActive" => scrollbar_active ["scrollbarSlider.activeBackground"],
-    }
 }
 
 impl Overrides {
@@ -391,12 +382,24 @@ pub(super) fn theme_file(name: &str, base: &str, tokens: &Tokens, palette: &Pale
     colors.push(format!("    \"diff\": {diff_block}"));
     // 只写入来源主题显式指定的颜色，其余行注释掉，保留随基本色变化的推算规则。
     for group in GROUPS {
-        let mut lines = Vec::new();
-        for (key, field) in group.keys.iter().zip(group.fields) {
-            let value = *(field.value)(&mut tokens.overrides);
+        let entries: Vec<_> = group
+            .keys
+            .iter()
+            .zip(group.fields)
+            .map(|(key, field)| (*key, *(field.value)(&mut tokens.overrides), field))
+            .collect();
+        let last_active = entries.iter().rposition(|(_, value, _)| value.is_some());
+        let mut lines = Vec::with_capacity(entries.len());
+        for (i, (key, value, field)) in entries.into_iter().enumerate() {
             let prefix = if value.is_some() { "" } else { "// " };
+            let comma = if last_active == Some(i) || (value.is_none() && i + 1 == group.keys.len())
+            {
+                ""
+            } else {
+                ","
+            };
             let color = value.unwrap_or_else(|| (field.resolved)(palette));
-            lines.push(format!("      {prefix}\"{key}\": {},", hex(color)));
+            lines.push(format!("      {prefix}\"{key}\": {}{comma}", hex(color)));
         }
         let name = group.name;
         colors.push(format!("    \"{name}\": {{\n{}\n    }}", lines.join("\n")));
@@ -680,5 +683,47 @@ mod tests {
         assert_eq!(theme.palette.syntax_parameter, Color::hex(0x111111));
         assert_eq!(theme.palette.syntax_constant, Color::hex(0x555555));
         assert_eq!(theme.palette.syntax_operator, Color::hex(0x666666));
+    }
+
+    #[test]
+    fn extended_theme_overrides_roundtrip_and_fallbacks() {
+        // 未指定 terminal.cursor 时跟随 editor.caret；指定 terminal.background 且未指定 cursorText 时跟随背景色。
+        let text = r##"{
+            "base": "winc-night",
+            "colors": {
+                "find": {
+                    "match": "#FFEE88",
+                    "current": "#FF990080"
+                },
+                "terminal": {
+                    "background": "#101820",
+                    "foreground": "#E0E6ED"
+                },
+                "editor": {
+                    "caret": "#55AAFF"
+                }
+            }
+        }"##;
+        let (theme, problems) = parse_theme("extended", text).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(theme.palette.caret, Color::hex(0x55AAFF));
+        assert_eq!(theme.palette.terminal_cursor, Color::hex(0x55AAFF));
+        assert_eq!(theme.palette.terminal_bg, Color::hex(0x101820));
+        assert_eq!(theme.palette.terminal_cursor_text, Color::hex(0x101820));
+        assert_eq!(theme.palette.terminal_fg, Color::hex(0xE0E6ED));
+        assert_eq!(theme.palette.terminal_preedit, Color::hex(0xE0E6ED));
+        // 不透明查找匹配在图块叠层时降至 0.4 不透明度，半透明颜色保留原有不透明度。
+        assert!((theme.palette.search_overlay(false).a - 0.4).abs() < 1e-4);
+        assert!((theme.palette.search_overlay(true).a - (0x80 as f32 / 255.0)).abs() < 1e-4);
+
+        // 生成的模板文件不包含内部 `ui` 分组、不产生活跃字段尾随逗号，且再次解析得到完全一致的配色且无警告。
+        let file = theme_file("Extended", theme.base, &theme.tokens, &theme.palette);
+        assert!(!file.contains("\"ui\":"));
+        assert!(file.contains("\"current\": \"#FF990080\"\n"));
+        assert!(file.contains("\"foreground\": \"#E0E6ED\",\n"));
+        assert!(file.contains("\"background\": \"#101820\"\n"));
+        let (reloaded, problems) = parse_theme("extended-2", &file).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(reloaded.palette, theme.palette);
     }
 }

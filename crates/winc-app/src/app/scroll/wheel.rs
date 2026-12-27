@@ -369,7 +369,9 @@ impl App {
         let (x, y) = self.pointer.mouse;
         let speed = self.wheel_sensitivity(false);
         if self.terminal_contains(x, y) {
-            let program = self.terminal_reports_mouse_at(x, y) || self.terminal_alternate_screen();
+            let program = self.scroll_target_at(x, y) == ScrollTarget::Terminal
+                && (self.terminal_reports_mouse_at(x, y)
+                    || self.terminal_alternate_screen_at(x, y));
             if program { 1.0 } else { speed }
         } else if self.pointer.modifiers.alt_key() {
             speed * FAST_WHEEL

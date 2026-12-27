@@ -27,11 +27,14 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, field: Rect) {
     let down = room(window.bottom() - below).min(VISIBLE).min(n);
     let up = room(above - window.y).min(VISIBLE).min(n);
     let rows = down.max(up);
-    list.rows = rows;
     if rows == 0 || field.w <= 2.0 * RIGHT_PAD {
+        list.rows = 0;
         list.card = Rect::default();
+        list.selected = None;
+        list.hover = None;
         return;
     }
+    list.rows = rows;
     let h = rows as f32 * PICKER_ROW + 2.0 * POPUP_PAD;
     let y = if down >= up { below } else { above - h };
     let card = Rect::new(field.x, y, field.w, h);

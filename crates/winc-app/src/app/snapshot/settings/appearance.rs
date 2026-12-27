@@ -232,3 +232,26 @@ fn vscode_theme_preview_cancel_save_copy_and_replace() {
     assert_eq!(*saved.palette, *app.palette);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn toggle_word_wrap_applies_to_active_document_without_mutating_config() {
+    let dir = sample_folder("pr2963-word-wrap");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let other = dir.join("other.rs");
+    std::fs::write(&other, "fn other() {}\n").unwrap();
+
+    assert_eq!(app.config.word_wrap, None);
+    assert!(!app.word_wrap_on());
+    app.toggle_word_wrap();
+    assert!(app.word_wrap_on());
+    assert_eq!(app.config.word_wrap, None);
+    assert_eq!(
+        app.editor.active().unwrap().word_wrap_override(),
+        Some(true)
+    );
+    app.open_path(&other);
+    assert!(!app.word_wrap_on());
+    assert_eq!(app.editor.active().unwrap().word_wrap_override(), None);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
