@@ -46,11 +46,11 @@ const MAX_WIDTH: f32 = 720.0;
 /// 页面不窄于 600 逻辑像素时，正文列两侧的留白。
 const SIDE_PAD: f32 = 32.0;
 /// 页面较窄时正文列两侧的留白。
-const SIDE_PAD_NARROW: f32 = 20.0;
+const SIDE_PAD_NARROW: f32 = 14.0;
 /// 标签和预览中页面上下的留白。
 const TAB_PAGE_PAD: f32 = 16.0;
-/// 编辑区右边的面板中页面上下的留白。
-const PANEL_PAGE_PAD: f32 = 12.0;
+/// 编辑区右边的面板中页面上下的留白（与窄页左右留白对称）。
+const PANEL_PAGE_PAD: f32 = 14.0;
 /// 终端停靠栏中页面上下的留白。
 const DOCK_PAGE_PAD: f32 = 8.0;
 /// 标题的字号比正文大多少（逻辑像素）。
@@ -61,7 +61,8 @@ const TEXT_LEADING: f32 = 1.55;
 const HEADING_LEADING: f32 = 1.4;
 /// 按钮的高度（逻辑像素）。
 pub(crate) const BUTTON_H: f32 = 28.0;
-/// 标签条和折叠面板标题的高度（逻辑像素）。
+/// 轻量内联披露折叠标题的高度（逻辑像素）。
+pub(crate) const DISCLOSURE_H: f32 = 24.0;
 pub(crate) const TAB_H: f32 = 30.0;
 /// 列表相邻两项之间的间距（逻辑像素）。
 pub(crate) const LIST_GAP: f32 = 4.0;
@@ -169,14 +170,18 @@ pub(crate) enum RowKind {
         /// 记号一列的宽度，项文字从这里起排。
         indent: f32,
     },
-    /// 进度条。
+    /// 进度条或行内旋转加载指示器。
     Progress {
         /// 进度，千分之几；为 `None` 时表示不确定进度的加载条。
         permille: Option<u16>,
         /// 条上方折行后的说明，没有说明时为空。
         caption: Lines,
-        /// 条的色调。
+        /// 条或转圈的色调。
         tone: Option<Tone>,
+        /// 是否绘制为行内原生旋转圆弧。
+        spinner: bool,
+        /// 细加载条是否铺满面板左右边缘。
+        bleed: bool,
     },
     /// 独立裁剪的容器，子行纵坐标从内边距下沿算起。
     Container {
@@ -196,6 +201,8 @@ pub(crate) enum RowKind {
         drop: Option<Arc<str>>,
         /// 卡片的选中状态。
         card: Option<bool>,
+        /// 是否用无边框轻底色表面绘制。
+        surface: bool,
         /// 上下内边距。
         pad: f32,
         /// 可滚动容器的标识。
@@ -253,7 +260,10 @@ pub(crate) enum RowKind {
         columns: usize,
     },
     /// 分隔线。
-    Separator,
+    Separator {
+        /// 是否铺满面板左右边缘。
+        bleed: bool,
+    },
     /// 排版引擎排好的一块 Markdown、公式或表格。
     Typeset(TypesetRow),
     /// 图片和热点坐标的缩放比例。
@@ -268,6 +278,8 @@ pub(crate) enum RowKind {
         titles: Vec<TabTitle>,
         /// 打开的标签页。
         open: Option<u16>,
+        /// 底部分隔线是否铺满面板左右边缘。
+        bleed: bool,
     },
     /// 折叠面板中的一个标题。
     AccordionHead {
@@ -275,6 +287,8 @@ pub(crate) enum RowKind {
         key: Arc<str>,
         /// 第几个子节点的标题。
         index: u16,
+        /// 是否为轻量无底色披露行样式。
+        subtle: bool,
         /// 标题文字。
         title: String,
         /// 标题的标识，见 [`crate::app::plugins::pages::title_mark`]。
@@ -356,6 +370,7 @@ impl PageRow {
             key: id,
             titles,
             open: Some(at),
+            ..
         } = &self.kind
             && &**id == key
         {

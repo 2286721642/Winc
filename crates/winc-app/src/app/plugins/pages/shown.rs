@@ -215,6 +215,8 @@ pub(crate) struct PageView {
     pub anims: HashMap<Arc<str>, AnimState>,
     /// 各标签组中用户的选择。
     choices: Vec<TabChoice>,
+    /// 轻量披露行最近一次开合变化的时间，用于平滑旋转小箭头。
+    pub(crate) disclosures: HashMap<(Arc<str>, u16), (bool, Instant)>,
     /// 内容中各树形列表的展开和选中状态，见 [`PluginPage::sync_trees`]。
     pub trees: HashMap<Arc<str>, TreeState>,
     /// 显示状态的版本号，选择或折叠块的开合变化时加一，布局据此判断是否重排。

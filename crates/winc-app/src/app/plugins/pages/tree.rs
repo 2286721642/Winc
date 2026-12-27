@@ -199,14 +199,18 @@ pub(crate) enum NodeKind {
         /// 是否带序号。
         ordered: bool,
     },
-    /// 进度条。
+    /// 进度条或转圈加载指示器。
     Progress {
         /// 进度，千分之几，范围 0 到 1000；为 `None` 时表示不确定进度的加载条。
         permille: Option<u16>,
         /// 条上方的说明，可以为空串。
         text: String,
-        /// 条的色调，没有时用强调色。
+        /// 条或转圈的色调，没有时用强调色（转圈默认用次要文字色）。
         tone: Option<Tone>,
+        /// 是否显示为行内 16×20 原生旋转圆弧。
+        spinner: bool,
+        /// 细加载条是否铺满面板左右边缘。
+        bleed: bool,
     },
     /// 按钮，点击时发回节点标识。
     Button {
@@ -241,6 +245,8 @@ pub(crate) enum NodeKind {
         placeholder: String,
         /// 是否可以输入多行。
         multiline: bool,
+        /// 多行输入框默认最少显示的行数（1 到 12）。
+        min_lines: u8,
         /// 多行输入框中回车是否提交，此时 Shift+回车换行。
         enter_submits: bool,
         /// 获得焦点时不执行默认动作、改为通知插件的按键。
@@ -249,7 +255,10 @@ pub(crate) enum NodeKind {
         images: bool,
     },
     /// 分隔线。
-    Separator,
+    Separator {
+        /// 是否铺满面板左右边缘。
+        bleed: bool,
+    },
     /// Markdown、公式或表格，由排版引擎排版。
     Typeset(Typeset),
     /// 图片或 SVG。
@@ -272,6 +281,8 @@ pub(crate) enum NodeKind {
         gap: Option<u16>,
         /// 卡片的选中状态，普通容器没有此值。
         card: Option<bool>,
+        /// 是否用无边框轻底色表面绘制。
+        surface: bool,
         /// 容器的高度上限，单位为逻辑像素。
         max_height: Option<u32>,
         /// 滚动容器在末尾时随新增内容滚动。
@@ -291,6 +302,10 @@ pub(crate) enum NodeKind {
     Tabs {
         /// 是否为折叠面板，否则为标签组。
         accordion: bool,
+        /// 折叠面板是否使用轻量无底色披露行样式。
+        subtle: bool,
+        /// 标签条底部分隔线是否铺满面板左右边缘。
+        bleed: bool,
         /// 各子节点的标题。
         titles: Arc<Vec<String>>,
         /// 插件给出的打开的子节点，折叠面板可以都不打开。
@@ -522,7 +537,7 @@ impl NodeKind {
                 anim.label_chars + anim.frames.iter().map(Media::text_len).sum::<usize>()
             }
             NodeKind::Box { backdrop, .. } => backdrop.as_ref().map_or(0, Media::text_len),
-            NodeKind::DocumentView(_) | NodeKind::Canvas(_) | NodeKind::Separator => 0,
+            NodeKind::DocumentView(_) | NodeKind::Canvas(_) | NodeKind::Separator { .. } => 0,
         }
     }
 
@@ -1223,6 +1238,7 @@ fn replace_at(
                 selected,
                 children,
                 accordion,
+                ..
             } = &mut Arc::make_mut(&mut parent.payload).kind
         {
             let at = usize::from(rest[0]);

@@ -256,6 +256,7 @@ impl<'a> Reader<'a> {
                 titles,
                 selected,
                 accordion,
+                ..
             } => {
                 let mut kept = Vec::new();
                 let mut skipped = Vec::new();
@@ -416,7 +417,9 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
             super::views::declaration(item, |v| reader.icons.get(v)).map(NodeKind::DocumentView)
         }
         "canvas" => super::views::canvas_declaration(item).map(NodeKind::Canvas),
-        "separator" => Some(NodeKind::Separator),
+        "separator" => Some(NodeKind::Separator {
+            bleed: flag(item, "bleed"),
+        }),
         "markdown" => typeset::markdown(item, reader),
         "math" => typeset::math(item),
         "table" => typeset::table(item, strict),
@@ -447,6 +450,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 value: Arc::new(source.to_owned()),
                 placeholder: String::new(),
                 multiline: true,
+                min_lines: 1,
                 enter_submits: false,
                 keys: InputKeys::default(),
                 images: false,
@@ -477,6 +481,11 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
             })
         }
         "progress" => {
+            let spinner = match item.get("kind").and_then(Json::as_str) {
+                None | Some("bar") => false,
+                Some("spinner") => true,
+                Some(_) => return None,
+            };
             let permille = match item.get("value") {
                 Some(Json::Null) => None,
                 Some(value) => {
@@ -486,12 +495,15 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                     }
                     Some((value.clamp(0.0, 1.0) * 1000.0).round() as u16)
                 }
+                None if spinner => None,
                 None => return None,
             };
             Some(NodeKind::Progress {
                 permille,
                 text: text().unwrap_or_default(),
                 tone: tone(item),
+                spinner,
+                bleed: !spinner && flag(item, "bleed"),
             })
         }
         "button" => {
@@ -520,6 +532,11 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
         "input" => {
             let kind = controls::input_kind(item)?;
             let multiline = flag(item, "multiline") && kind == InputKind::Text;
+            let min_lines = item
+                .get("minLines")
+                .and_then(Json::as_number)
+                .filter(|n| n.is_finite() && *n >= 1.0)
+                .map_or(4u8, |n| n.round().clamp(1.0, 12.0) as u8);
             let field = |key| item.get(key).and_then(Json::as_str).unwrap_or_default();
             Some(NodeKind::Input {
                 kind,
@@ -528,6 +545,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 value: Arc::new(super::messages::input_text(field("value"), multiline)),
                 placeholder: plain(field("placeholder"), MAX_TEXT, false),
                 multiline,
+                min_lines,
                 enter_submits: multiline && field("submit") == "enter",
                 keys: controls::input_keys(item)?,
                 images: flag(item, "images"),
@@ -545,13 +563,16 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 None | Some(Json::Null) => None,
                 Some(backdrop) => Some(media::backdrop(backdrop)?),
             };
-            let card = item.get("style").and_then(Json::as_str) == Some("card");
+            let style = item.get("style").and_then(Json::as_str);
+            let card = style == Some("card");
+            let surface = style == Some("surface");
             Some(NodeKind::Box {
                 activate: flag(item, "activate"),
                 click: flag(item, "click") && id.is_some(),
-                selected: !card && flag(item, "selected"),
+                selected: !card && !surface && flag(item, "selected"),
                 drop: flag(item, "drop") && id.is_some(),
                 card: card.then(|| flag(item, "selected")),
+                surface,
                 anchor_end: item.get("anchor").and_then(Json::as_str) == Some("end"),
                 grow: flag(item, "grow"),
                 center: item.get("align").and_then(Json::as_str) == Some("center"),
@@ -568,9 +589,10 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
             })
         }
         "tabs" => {
-            let accordion = match item.get("kind").and_then(Json::as_str) {
-                None | Some("tabs") => false,
-                Some("accordion") => true,
+            let (accordion, subtle) = match item.get("kind").and_then(Json::as_str) {
+                None | Some("tabs") => (false, false),
+                Some("accordion") => (true, false),
+                Some("disclosure") => (true, true),
                 Some(_) => return None,
             };
             item.get("children")?.as_array()?;
@@ -591,6 +613,8 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
             };
             Some(NodeKind::Tabs {
                 accordion,
+                subtle,
+                bleed: !accordion && flag(item, "bleed"),
                 titles: Arc::new(titles),
                 selected,
                 children: Default::default(),

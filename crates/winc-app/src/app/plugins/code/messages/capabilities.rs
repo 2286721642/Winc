@@ -331,15 +331,18 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("canvas", "id version formats height hover label"),
                 ("heading", "id text"),
                 ("text", "id text muted spans mono tone"),
-                ("separator", "id"),
-                ("button", "id text primary disabled tooltip icon compact"),
+                ("separator", "id bleed"),
+                (
+                    "button",
+                    "id text primary subtle disabled tooltip icon compact",
+                ),
                 ("code", "id text language editable label disabled tooltip"),
                 ("link", "id text url"),
                 ("list", "id items ordered"),
-                ("progress", "id value text tone"),
+                ("progress", "id kind value text tone bleed"),
                 (
                     "input",
-                    "id label tooltip disabled kind multiline submit placeholder value keys images",
+                    "id label tooltip disabled kind multiline minLines submit placeholder value keys images",
                 ),
                 ("checkbox", "id label tooltip disabled value toggle"),
                 (
@@ -365,9 +368,9 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "box",
-                    "id direction gap children style selected maxHeight anchor grow align activate backdrop click drop",
+                    "id direction gap children style selected maxHeight anchor grow align activate backdrop click drop reveal",
                 ),
-                ("tabs", "id kind titles children selected"),
+                ("tabs", "id kind titles children selected bleed"),
                 (
                     "tree",
                     "id selected items items.id items.text items.detail items.icon items.file items.mark items.count items.tooltip items.expanded items.expandable items.items",

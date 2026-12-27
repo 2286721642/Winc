@@ -348,6 +348,7 @@ impl Flow<'_> {
                 } => Some((200.0 + self.label_width(caption, width)).min(width)),
                 NodeKind::Media(media) => Some(self.media_box(media, None, width).0),
                 NodeKind::Anim(anim) => Some(self.animation_box(anim, width).0),
+                NodeKind::Progress { spinner: true, .. } => Some(16.0),
                 NodeKind::Link { text, .. } => Some(
                     self.m
                         .text(Font::ui(self.size), text)
@@ -626,24 +627,42 @@ impl Flow<'_> {
                 permille,
                 text,
                 tone,
+                spinner,
+                bleed,
             } => {
-                let Some(caption) = self.lines(node, text, width, body) else {
-                    return 0.0;
-                };
-                let bar_h = match (permille.is_none(), caption.is_empty()) {
-                    (true, true) => 1.0,
-                    _ => PROGRESS_H,
-                };
-                let above = match caption.is_empty() {
-                    true => 0.0,
-                    false => caption.len() as f32 * text_h + PROGRESS_GAP,
-                };
-                let kind = RowKind::Progress {
-                    permille: *permille,
-                    caption,
-                    tone: *tone,
-                };
-                (kind, above + bar_h, width)
+                if *spinner {
+                    let Some(caption) = self.lines(node, "", width, body) else {
+                        return 0.0;
+                    };
+                    let kind = RowKind::Progress {
+                        permille: None,
+                        caption,
+                        tone: *tone,
+                        spinner: true,
+                        bleed: false,
+                    };
+                    (kind, 20.0, 16.0)
+                } else {
+                    let Some(caption) = self.lines(node, text, width, body) else {
+                        return 0.0;
+                    };
+                    let bar_h = match (permille.is_none(), caption.is_empty()) {
+                        (true, true) => 1.0,
+                        _ => PROGRESS_H,
+                    };
+                    let above = match caption.is_empty() {
+                        true => 0.0,
+                        false => caption.len() as f32 * text_h + PROGRESS_GAP,
+                    };
+                    let kind = RowKind::Progress {
+                        permille: *permille,
+                        caption,
+                        tone: *tone,
+                        spinner: false,
+                        bleed: *bleed,
+                    };
+                    (kind, above + bar_h, width)
+                }
             }
             NodeKind::Button {
                 text,
@@ -721,7 +740,7 @@ impl Flow<'_> {
                 let h = rows.height();
                 (RowKind::Tree(id.clone(), rows), h, width)
             }
-            NodeKind::Separator => (RowKind::Separator, 1.0, width),
+            NodeKind::Separator { bleed } => (RowKind::Separator { bleed: *bleed }, 1.0, width),
             NodeKind::Media(media) => {
                 let (w, h, scale) = self.media_box(media, None, width);
                 (RowKind::Media(media.clone(), scale), h, w)
@@ -739,6 +758,7 @@ impl Flow<'_> {
                 gap,
                 children,
                 card,
+                surface,
                 max_height,
                 anchor_end,
                 grow,
@@ -754,7 +774,7 @@ impl Flow<'_> {
                 let grows = *grow && self.grows && !*row;
                 let outer = std::mem::replace(&mut self.grows, grows);
                 // 不单独成行的纵排容器沿用外层的居中，其余容器只看自己的设置。
-                let inherits = card.is_none() && max_height.is_none() && !grows;
+                let inherits = card.is_none() && !*surface && max_height.is_none() && !grows;
                 let click = node.id.clone().filter(|_| *click);
                 let drop = node.id.clone().filter(|_| *drop);
                 let plain =
@@ -779,9 +799,11 @@ impl Flow<'_> {
                     true => f32::INFINITY,
                     false => max_height.map_or(f32::INFINITY, |h| h as f32),
                 };
-                // 卡片留 12 像素内边距，可点击或选中的容器留 6 像素，背景因此不贴着内容。
+                // 卡片留 12 像素内边距，无边框表面留 10 像素，可点击或选中的容器留 6 像素。
                 let pad = if card.is_some() {
                     12.0_f32.min((limit - 1.0) / 2.0)
+                } else if *surface {
+                    10.0_f32.min((limit - 1.0) / 2.0)
                 } else if click.is_some() || *selected {
                     6.0_f32.min((limit - 1.0) / 2.0)
                 } else {
@@ -845,6 +867,7 @@ impl Flow<'_> {
                         selected: *selected,
                         hover_reveal: *hover_reveal,
                         card: *card,
+                        surface: *surface,
                         pad,
                         backdrop,
                         full,
@@ -884,6 +907,8 @@ impl Flow<'_> {
     ) -> f32 {
         let NodeKind::Tabs {
             accordion,
+            subtle,
+            bleed,
             titles,
             selected,
             children,
@@ -900,6 +925,7 @@ impl Flow<'_> {
         let title = |at: usize| tab_title(titles, at).into_owned();
         let mut top = y;
         if *accordion {
+            let head_h = if *subtle { DISCLOSURE_H } else { TAB_H };
             let cursor = open
                 .unwrap_or_else(|| self.view.last_open(&key))
                 .min(count - 1);
@@ -912,6 +938,7 @@ impl Flow<'_> {
                     key: Arc::clone(&key),
                     index: at as u16,
                     mark: title_mark(&key, count, &title),
+                    subtle: *subtle,
                     title,
                     open: open == Some(at),
                     cursor: cursor == at,
@@ -921,11 +948,11 @@ impl Flow<'_> {
                     target: None,
                     x,
                     y: top,
-                    h: TAB_H,
+                    h: head_h,
                     w: width,
                     kind,
                 });
-                top += TAB_H;
+                top += head_h;
                 if open == Some(at) {
                     top += HEAD_GAP;
                     path.push(at as u16);
@@ -957,6 +984,7 @@ impl Flow<'_> {
             key,
             titles: list,
             open: open.map(|at| at as u16),
+            bleed: *bleed,
         };
         let h = line + TAB_H;
         rows.push(PageRow {

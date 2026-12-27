@@ -878,6 +878,7 @@ fn draw_row(
         RowKind::Container {
             end,
             card,
+            surface,
             key,
             pad,
             backdrop,
@@ -929,8 +930,16 @@ fn draw_row(
                     area,
                 );
                 paint.in_card = true;
+            } else if *surface {
+                let p = &app.palette;
+                paint.base = base.mix(p.text, if p.dark { 0.05 } else { 0.038 });
+                frame.rect_clipped(rect, 8.0, paint.base, area);
             }
-            let radius = if card.is_some() { 8.0 } else { RADIUS_ROW };
+            let radius = if card.is_some() || *surface {
+                8.0
+            } else {
+                RADIUS_ROW
+            };
             if *selected {
                 frame.rect_clipped(rect, radius, app.palette.selected, area);
                 paint.base = super::workspace::panel::over(paint.base, app.palette.selected);
@@ -1084,7 +1093,22 @@ fn draw_row(
             permille,
             caption,
             tone,
+            spinner,
+            bleed,
         } => {
+            if *spinner {
+                static SPIN_EPOCH: std::sync::OnceLock<std::time::Instant> =
+                    std::sync::OnceLock::new();
+                let turn = SPIN_EPOCH
+                    .get_or_init(std::time::Instant::now)
+                    .elapsed()
+                    .as_secs_f32()
+                    / 0.78;
+                let ink = tone.map_or(app.palette.text_muted, |tone| tone_color(app, tone));
+                icons::spinner(frame, center(rect), 5.2, turn, ink, clip);
+                app.request_redraw();
+                return;
+            }
             let font = Font::ui(size);
             draw_lines(
                 frame,
@@ -1096,11 +1120,16 @@ fn draw_row(
             let thin = permille.is_none() && caption.iter().next().is_none();
             let p = &app.palette;
             let fill = tone.map_or(p.accent, |tone| tone_color(app, tone));
+            let (left, span_w) = if thin && *bleed && !paint.in_card {
+                (area.x, area.w)
+            } else {
+                (x, row.w)
+            };
             let (track, bar_rect, radius) = if thin {
                 let top = y.round();
-                let rule = Rect::new(x, top, row.w, 1.0);
+                let rule = Rect::new(left, top, span_w, 1.0);
                 frame.rect(rule.intersect(area), p.separator);
-                let band = Rect::new(x, top, row.w, 2.0);
+                let band = Rect::new(left, top, span_w, 2.0);
                 (band, band, 1.0)
             } else {
                 let track = Rect::new(x, y + row.h - PROGRESS_H, row.w, PROGRESS_H);
@@ -1303,17 +1332,28 @@ fn draw_row(
             controls::hit(app, paint, caption, id, rect, HitKind::Field(pane), None);
             controls::dim(frame, paint, rect, caption.disabled);
         }
-        RowKind::Separator => {
-            let line = Rect::new(x, y.round(), row.w, 1.0).intersect(area);
+        RowKind::Separator { bleed } => {
+            let (left, span_w) = if *bleed && !paint.in_card {
+                (area.x, area.w)
+            } else {
+                (x, row.w)
+            };
+            let line = Rect::new(left, y.round(), span_w, 1.0).intersect(area);
             frame.rect(line, app.palette.separator);
         }
         RowKind::Tree(id, rows) => item_tree::draw(app, frame, paint, (id, rows), rect),
-        RowKind::TabStrip { key, titles, open } => {
-            tabs::draw_strip(app, frame, paint, (key, titles, *open), rect);
+        RowKind::TabStrip {
+            key,
+            titles,
+            open,
+            bleed,
+        } => {
+            tabs::draw_strip(app, frame, paint, (key, titles, *open, *bleed), rect);
         }
         RowKind::AccordionHead {
             key,
             index,
+            subtle,
             title,
             mark,
             open,
@@ -1322,7 +1362,7 @@ fn draw_row(
             app,
             frame,
             paint,
-            (key, (*index, *mark), title, *open, *cursor),
+            (key, (*index, *mark), title, *open, *cursor, *subtle),
             rect,
         ),
     }
