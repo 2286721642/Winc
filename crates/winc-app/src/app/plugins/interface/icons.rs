@@ -337,7 +337,7 @@ pub(in crate::app::plugins) fn load_file_icons(
     folder: &Path,
     plugin: &mut Plugin,
 ) -> (Vec<Option<Icon>>, Vec<Option<Icon>>) {
-    const MAX_PLUGIN_FILE_ICON_BYTES: usize = 8 * 1024 * 1024;
+    const MAX_PLUGIN_FILE_ICON_BYTES: usize = 16 * 1024 * 1024;
     let mut problems = Vec::new();
     let files = plugin
         .file_icons
