@@ -186,14 +186,33 @@ const MSYS2_SHELLS: [(&str, &str); 3] = [
     ("MSYS2 fish", "fish"),
 ];
 
+/// 返回程序可能的安装目录：`defaults` 中的各项（环境变量，其下的相对路径），以及由 Scoop 安装的
+/// `app` 所在的目录。`var` 读取环境变量。
+///
+/// Scoop 可以装在任意位置，安装时把其下的 `shims` 加入 `PATH`，据此找到它的目录。
+fn install_dirs(
+    var: impl Fn(&str) -> Option<String>,
+    defaults: &[(&str, &str)],
+    app: &str,
+) -> Vec<String> {
+    let path = var("PATH").unwrap_or_default();
+    let scoop = path.split(';').filter_map(|dir| {
+        let (root, name) = dir.trim_end_matches('\\').rsplit_once('\\')?;
+        let shims = name.eq_ignore_ascii_case("shims");
+        shims.then(|| format!(r"{root}\apps\{app}\current"))
+    });
+    let defaults = (defaults.iter())
+        .filter_map(|(key, dir)| Some(format!(r"{}\{dir}", var(key)?.trim_end_matches('\\'))));
+    defaults.chain(scoop).collect()
+}
+
 /// 返回 MSYS2 中装了的 shell，以 UCRT64 环境在当前目录启动登录 shell。
 fn msys2_shells(
     var: impl Fn(&str) -> Option<String>,
     exists: impl Fn(&str) -> bool,
 ) -> Vec<ShellChoice> {
-    let root = MSYS2_DIRS
+    let root = install_dirs(var, &MSYS2_DIRS, "msys2")
         .into_iter()
-        .filter_map(|(key, dir)| Some(format!(r"{}\{dir}", var(key)?.trim_end_matches('\\'))))
         .find(|root| exists(&format!(r"{root}\usr\bin\env.exe")));
     let Some(root) = root else {
         return Vec::new();
@@ -224,7 +243,8 @@ const GIT_DIRS: [(&str, &str); 5] = [
 /// `path` 是 `PATH` 中的目录，`var` 读取环境变量，`installed` 是安装程序在注册表中登记的安装
 /// 目录，`exists` 判断文件是否存在。先查 `PATH` 中含 `git.exe` 的 `cmd` 目录（安装程序将
 /// `<安装目录>\cmd` 加入 `PATH`）；再查登记的目录，以找到自定义位置、又没有加入 `PATH` 的安装；
-/// 最后查 [`GIT_DIRS`] 中的默认安装目录。登记的目录下没有 Git Bash（已卸载或移走）时继续往下查。
+/// 最后查默认安装目录和 Scoop 的目录（[`install_dirs`]）。登记的目录下没有 Git Bash（已卸载或
+/// 移走）时继续往下查。
 fn git_bash(
     path: &[String],
     var: impl Fn(&str) -> Option<String>,
@@ -237,18 +257,15 @@ fn git_bash(
         let git = name.eq_ignore_ascii_case("cmd") && exists(&format!(r"{dir}\git.exe"));
         git.then(|| parent.to_owned())
     });
-    let defaults = GIT_DIRS
-        .into_iter()
-        .filter_map(|(key, dir)| Some(format!(r"{}\{dir}", var(key)?)));
     let mut bash = on_path
         .chain(installed)
-        .chain(defaults)
+        .chain(install_dirs(var, &GIT_DIRS, "git"))
         .map(|dir| format!(r"{dir}\bin\bash.exe"));
     bash.find(|bash| exists(bash))
 }
 
 /// Windows 主机上查找 shell 时可能要判断是否存在的文件：`PATH` 各目录中的 `pwsh.exe` 等和
-/// `git.exe`，Git for Windows 与 MSYS2 默认安装目录中的程序。
+/// `git.exe`，Git for Windows 与 MSYS2 各安装目录（[`install_dirs`]）中的程序。
 ///
 /// `var` 读取那台主机上的环境变量。结果交给那台主机判断哪些存在，再用
 /// [`remote_windows_shells`] 列出 shell：本机不能直接访问那台主机上的文件。
@@ -265,18 +282,13 @@ pub(crate) fn remote_windows_candidates(var: impl Fn(&str) -> Option<String>) ->
             found.push(format!(r"{parent}\bin\bash.exe"));
         }
     }
-    for (key, dir) in GIT_DIRS {
-        if let Some(base) = var(key) {
-            found.push(format!(r"{base}\{dir}\bin\bash.exe"));
-        }
+    for root in install_dirs(&var, &GIT_DIRS, "git") {
+        found.push(format!(r"{root}\bin\bash.exe"));
     }
-    for (key, dir) in MSYS2_DIRS {
-        if let Some(base) = var(key) {
-            let root = format!(r"{}\{dir}", base.trim_end_matches('\\'));
-            found.push(format!(r"{root}\usr\bin\env.exe"));
-            for (_, program) in MSYS2_SHELLS {
-                found.push(format!(r"{root}\usr\bin\{program}.exe"));
-            }
+    for root in install_dirs(&var, &MSYS2_DIRS, "msys2") {
+        found.push(format!(r"{root}\usr\bin\env.exe"));
+        for (_, program) in MSYS2_SHELLS {
+            found.push(format!(r"{root}\usr\bin\{program}.exe"));
         }
     }
     found
