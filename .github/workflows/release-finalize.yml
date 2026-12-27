@@ -87,9 +87,14 @@ jobs:
       contents: read
       actions: read
     outputs:
+      run-sha: ${{ steps.check.outputs.run-sha }}
       has-macos-arm64: ${{ steps.check.outputs.has-macos-arm64 }}
       has-macos-x64: ${{ steps.check.outputs.has-macos-x64 }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
       - name: Verify source Release run and inspect artifacts
         id: check
         env:
@@ -103,13 +108,33 @@ jobs:
           run_json="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")"
           artifacts_json="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts?per_page=100" --paginate --slurp)"
           RUN_JSON="$run_json" ARTIFACTS_JSON="$artifacts_json" node --input-type=module <<'JS'
+          import { execFileSync } from "node:child_process";
           import { appendFileSync } from "node:fs";
+          import { workspaceVersion } from "./release/common/version.mjs";
           const run = JSON.parse(process.env.RUN_JSON);
           if (run.path !== ".github/workflows/release.yml") {
             throw new Error(`run ${run.id} is ${run.path}, expected .github/workflows/release.yml`);
           }
-          if (run.head_sha !== process.env.SOURCE_SHA) {
-            throw new Error(`run ${run.id} built ${run.head_sha}, expected release commit ${process.env.SOURCE_SHA}`);
+          const runSha = run.head_sha;
+          if (!/^[0-9a-f]{40}$/.test(runSha ?? "")) {
+            throw new Error(`run ${run.id} has invalid head_sha: ${runSha}`);
+          }
+          if (runSha !== process.env.SOURCE_SHA) {
+            if (process.env.GITHUB_REF !== "refs/heads/main") {
+              throw new Error(`run ${run.id} built ${runSha}, expected release commit ${process.env.SOURCE_SHA}`);
+            }
+            // Allow finalizing a recent `main` Release run after workflow-only hotfixes on `main`,
+            // provided `runSha` is an ancestor of `main` carrying the exact same VERSION.
+            try {
+              execFileSync("git", ["merge-base", "--is-ancestor", runSha, "HEAD"], { stdio: "ignore" });
+            } catch {
+              throw new Error(`run ${run.id} built ${runSha}, which is not an ancestor of ${process.env.SOURCE_SHA}`);
+            }
+            const runVersion = execFileSync("git", ["show", `${runSha}:VERSION`], { encoding: "utf8" }).trim();
+            const currentVersion = workspaceVersion();
+            if (runVersion !== currentVersion) {
+              throw new Error(`run ${run.id} built VERSION ${runVersion}, expected ${currentVersion}`);
+            }
           }
           const pages = JSON.parse(process.env.ARTIFACTS_JSON);
           const names = new Set(
@@ -134,11 +159,11 @@ jobs:
           const hasX64 = names.has("release-assets-macos-x64");
           appendFileSync(
             process.env.GITHUB_OUTPUT,
-            `has-macos-arm64=${hasArm64}\nhas-macos-x64=${hasX64}\n`,
+            `run-sha=${runSha}\nhas-macos-arm64=${hasArm64}\nhas-macos-x64=${hasX64}\n`,
           );
           appendFileSync(
             process.env.GITHUB_STEP_SUMMARY,
-            `Validated Release run \`${run.id}\` (${run.head_sha.slice(0, 12)}).\n\n- macOS arm64: ${hasArm64 ? "reuse CI artifact" : "verify locally signed DMG from draft release"}\n- macOS x64: ${hasX64 ? "reuse CI artifact" : "verify locally signed DMG from draft release"}\n`,
+            `Validated Release run \`${run.id}\` (${runSha.slice(0, 12)}).\n\n- macOS arm64: ${hasArm64 ? "reuse CI artifact" : "verify locally signed DMG from draft release"}\n- macOS x64: ${hasX64 ? "reuse CI artifact" : "verify locally signed DMG from draft release"}\n`,
           );
           JS
 
@@ -153,8 +178,10 @@ jobs:
       name: ${{ needs.prepare.outputs.channel == 'nightly' && 'nightly' || 'release' }}
       deployment: false
     timeout-minutes: 30
+    # GitHub's REST API hides draft releases from tokens with `contents: read`; `contents: write`
+    # is required solely to list and download assets from the draft release.
     permissions:
-      contents: read
+      contents: write
       actions: read
     strategy:
       fail-fast: false
@@ -313,7 +340,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
-          SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
+          SOURCE_SHA: ${{ needs.validate.outputs.run-sha }}
           CHANNEL: ${{ needs.prepare.outputs.channel }}
         run: |
           args=(--tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --dir release-assets)
