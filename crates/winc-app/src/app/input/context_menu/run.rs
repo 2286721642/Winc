@@ -67,7 +67,7 @@ impl App {
                 }
             }
             MenuTarget::PageImage(doc, source) => {
-                if command == MenuCommand::CopyImage {
+                if command == MenuCommand::CopyImage && self.page_visible(doc) {
                     self.copy_page_image(doc, &source);
                 }
             }
