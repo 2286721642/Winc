@@ -921,7 +921,13 @@ fn draw_row(
                     p.popup_border
                 };
                 frame.rect_clipped(rect, 8.0, paint.base, area);
-                frame.stroke_rounded(rect, 8.0, cpui_render::StrokeStyle::new(1.0), border, area);
+                frame.stroke_rounded(
+                    rect.inset(0.5, 0.5),
+                    7.5,
+                    cpui_render::StrokeStyle::new(1.0),
+                    border,
+                    area,
+                );
                 paint.in_card = true;
             }
             let radius = if card.is_some() { 8.0 } else { RADIUS_ROW };
