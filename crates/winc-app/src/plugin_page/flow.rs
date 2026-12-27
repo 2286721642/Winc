@@ -648,6 +648,7 @@ impl Flow<'_> {
             NodeKind::Button {
                 text,
                 primary,
+                subtle,
                 disabled,
                 tooltip,
                 icon,
@@ -659,6 +660,7 @@ impl Flow<'_> {
                     id: id.clone(),
                     text: text.clone(),
                     primary: *primary,
+                    subtle: *subtle,
                     disabled: *disabled,
                     icon: icon.clone(),
                     compact: *compact,

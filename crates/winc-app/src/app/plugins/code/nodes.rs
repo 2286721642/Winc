@@ -511,6 +511,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 compact: compact && icon.is_some(),
                 icon,
                 primary: flag(item, "primary"),
+                subtle: flag(item, "subtle"),
                 disabled: flag(item, "disabled"),
                 tooltip,
             })

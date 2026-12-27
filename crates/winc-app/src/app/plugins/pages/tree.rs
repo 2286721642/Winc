@@ -218,6 +218,8 @@ pub(crate) enum NodeKind {
         compact: bool,
         /// 是否用强调色绘制。
         primary: bool,
+        /// 是否用轻量无底色样式绘制（悬停时显现底色）。
+        subtle: bool,
         /// 是否不可点击。
         disabled: bool,
         /// 悬停时的提示。

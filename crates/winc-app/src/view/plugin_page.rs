@@ -1122,6 +1122,7 @@ fn draw_row(
             id,
             text,
             primary,
+            subtle,
             disabled,
             tip,
             icon,
@@ -1134,11 +1135,25 @@ fn draw_row(
                 true => ButtonRole::Primary,
                 false => ButtonRole::Normal,
             };
-            let (fill, ink) = action_colours(&app.palette, role, !disabled, hovered);
+            let ghost = *subtle && !primary;
+            let (fill, ink) = if ghost {
+                if *disabled {
+                    (None, app.palette.text_dim)
+                } else if hovered {
+                    (Some(app.palette.hover), app.palette.text)
+                } else {
+                    (None, app.palette.text_muted)
+                }
+            } else {
+                let (fill, ink) = action_colours(&app.palette, role, !disabled, hovered);
+                (Some(fill), ink)
+            };
             let button_clip = rect.intersect(area);
             let drawn = icon.as_ref().is_some_and(|icon| {
                 draw_coloured_icon(app, frame, icon, ink, button_clip, |frame| {
-                    frame.rect_clipped(rect, RADIUS_ROW, fill, area);
+                    if let Some(fill) = fill {
+                        frame.rect_clipped(rect, RADIUS_ROW, fill, area);
+                    }
                     let (cx, cy) = center(rect);
                     let mut left = cx - 8.0;
                     if !compact {
@@ -1153,7 +1168,16 @@ fn draw_row(
             if !drawn {
                 let room = (rect.w - 2.0 * DIALOG_BUTTON_PAD).max(0.0);
                 let label = clipped(&mut paint.labels, frame, text, size, room);
-                draw_action_button(app, frame, rect, label, role, !disabled, hovered);
+                if ghost {
+                    if let Some(fill) = fill {
+                        frame.rect_clipped(rect, RADIUS_ROW, fill, area);
+                    }
+                    let text_w = frame.measure(Font::ui(size), label);
+                    let text_x = (rect.x + (rect.w - text_w) / 2.0).round();
+                    ui_text(frame, app, text_x, rect, label, ink, button_clip);
+                } else {
+                    draw_action_button(app, frame, rect, label, role, !disabled, hovered);
+                }
             }
             if paint.focused(id) {
                 let ring = rect.inset(-2.0, -2.0);
