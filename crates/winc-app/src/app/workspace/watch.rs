@@ -157,6 +157,13 @@ pub(super) fn watch_enabled(config: &Config, folder: &Path) -> bool {
 }
 
 impl App {
+    /// 当前工作区是否启用了目录监视与快速打开文件索引。
+    pub(crate) fn workspace_watch_enabled(&self) -> bool {
+        self.editor
+            .root()
+            .is_none_or(|root| watch_enabled(&self.config, root))
+    }
+
     /// 只在当前工作区的监视开关发生变化时更新监视和索引。工作区外的文档只监视父目录。
     pub(in crate::app) fn update_workspace_watch(&mut self, old: &Config) {
         let Some(root) = self.editor.root() else {

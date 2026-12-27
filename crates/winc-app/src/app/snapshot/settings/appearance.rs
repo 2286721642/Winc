@@ -234,14 +234,17 @@ fn vscode_theme_preview_cancel_save_copy_and_replace() {
 }
 
 #[test]
-fn toggle_word_wrap_applies_to_active_document_without_mutating_config() {
+fn toggle_word_wrap_applies_per_pane_without_mutating_config() {
     let dir = sample_folder("pr2963-word-wrap");
     let mut app = app_with(&dir.join("short.rs"), false);
     let other = dir.join("other.rs");
     std::fs::write(&other, "fn other() {}\n").unwrap();
 
+    // 同一文档左右分屏后，在右侧窗格开启自动换行不影响左侧窗格，也不改写全局设置。
     assert_eq!(app.config.word_wrap, None);
     assert!(!app.word_wrap_on());
+    app.run_action(winc_keymap::Action::SplitRight);
+    assert!(app.editor.panes.is_split());
     app.toggle_word_wrap();
     assert!(app.word_wrap_on());
     assert_eq!(app.config.word_wrap, None);
@@ -249,6 +252,13 @@ fn toggle_word_wrap_applies_to_active_document_without_mutating_config() {
         app.editor.active().unwrap().word_wrap_override(),
         Some(true)
     );
+
+    let left = app.editor.panes.others[0].id;
+    app.focus_pane(left);
+    assert!(!app.word_wrap_on());
+    assert_eq!(app.editor.active().unwrap().word_wrap_override(), None);
+
+    // 打开其他文档不受影响。
     app.open_path(&other);
     assert!(!app.word_wrap_on());
     assert_eq!(app.editor.active().unwrap().word_wrap_override(), None);

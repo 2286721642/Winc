@@ -103,7 +103,7 @@ impl App {
             == Some(true)
     }
 
-    /// 切换当前文档的自动换行。差异视图切换全局设置。
+    /// 切换当前窗格中活动文档的自动换行。差异视图切换全局设置。
     pub(in crate::app) fn toggle_word_wrap(&mut self) {
         if self.diff_active() || self.combined_active() {
             return self.settings_toggle(Setting::WordWrap);
