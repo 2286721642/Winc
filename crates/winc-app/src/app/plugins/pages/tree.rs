@@ -174,6 +174,13 @@ pub(crate) struct CodeAction {
     pub tooltip: Option<Arc<str>>,
 }
 
+impl CodeAction {
+    /// 动作按钮在堆上占用的字节数，供节点树和布局内存计量共用。
+    pub(crate) fn bytes(&self) -> usize {
+        self.id.len() + self.icon.bytes() + self.tooltip.as_ref().map_or(0, |t| t.len())
+    }
+}
+
 /// 节点的种类和内容。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum NodeKind {

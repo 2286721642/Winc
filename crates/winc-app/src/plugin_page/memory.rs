@@ -79,9 +79,9 @@ impl PageRow {
             RowKind::Rich(r) => r.bytes(),
             RowKind::Code(lines, action) => {
                 lines.bytes()
-                    + action.as_ref().map_or(0, |a| {
-                        a.id.len() + a.icon.bytes() + a.tooltip.as_ref().map_or(0, |t| t.len())
-                    })
+                    + action
+                        .as_ref()
+                        .map_or(0, crate::app::plugins::pages::CodeAction::bytes)
             }
             RowKind::List { items, .. } => {
                 bytes(items) + items.iter().map(|i| i.lines.bytes() + 32).sum::<usize>()

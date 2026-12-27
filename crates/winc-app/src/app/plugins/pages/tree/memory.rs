@@ -75,11 +75,7 @@ impl NodeKind {
                 language,
                 action,
             } => {
-                text.capacity()
-                    + language.capacity()
-                    + action.as_ref().map_or(0, |a| {
-                        a.id.len() + a.icon.bytes() + a.tooltip.as_ref().map_or(0, |t| t.len())
-                    })
+                text.capacity() + language.capacity() + action.as_ref().map_or(0, CodeAction::bytes)
             }
             Self::Rich(rich) => rich.text.capacity(),
             Self::Tabs { titles, .. } => {

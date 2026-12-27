@@ -221,16 +221,6 @@ impl Toolbar {
                 }
             }
         }
-        let push_row = |group: &mut Vec<Item>, items: &[Item]| {
-            for item in items {
-                group.push(match *item {
-                    Item::Btn(idx, w) => Item::Btn(idx, w),
-                    Item::Gap(w) => Item::Gap(w),
-                    Item::Size => Item::Size,
-                    Item::Page(w) => Item::Page(w),
-                });
-            }
-        };
 
         let mut groups: Vec<Vec<Item>> = Vec::with_capacity(5);
         let mut cursor = 0usize;
@@ -255,18 +245,13 @@ impl Toolbar {
         }
 
         // 2. 样式组：颜色点 + 缩小 - 数值 + 放大。
-        let mut style = Vec::new();
-        push_row(
-            &mut style,
-            &[
-                Item::Btn(cursor, BTN_W),
-                Item::Gap(4.),
-                Item::Btn(cursor + 1, BTN_W),
-                Item::Size,
-                Item::Btn(cursor + 2, BTN_W),
-            ],
-        );
-        groups.push(style);
+        groups.push(vec![
+            Item::Btn(cursor, BTN_W),
+            Item::Gap(4.),
+            Item::Btn(cursor + 1, BTN_W),
+            Item::Size,
+            Item::Btn(cursor + 2, BTN_W),
+        ]);
         cursor += 3;
 
         // 3. 历史与文件组：撤销 / 重做 (+ 保存 / 还原)。

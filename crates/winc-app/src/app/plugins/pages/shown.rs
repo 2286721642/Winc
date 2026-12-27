@@ -283,6 +283,14 @@ impl PageView {
         let mut path = Vec::new();
         let mut changed = false;
 
+        fn step_fold(started: Instant, now: Instant, opening: bool) -> (f32, bool) {
+            let raw =
+                (now.saturating_duration_since(started).as_secs_f32() / DURATION).clamp(0.0, 1.0);
+            let eased = 1.0 - (1.0 - raw).powi(3);
+            let next = if opening { eased } else { 1.0 - eased };
+            (next, raw < 1.0)
+        }
+
         fn walk(
             view: &mut PageView,
             nodes: &Nodes,
@@ -318,18 +326,12 @@ impl PageView {
                                 entry.0 = *open;
                                 entry.1 = now;
                             }
-                            let raw = (now.saturating_duration_since(entry.1).as_secs_f32()
-                                / DURATION)
-                                .clamp(0.0, 1.0);
-                            let eased = 1.0 - (1.0 - raw).powi(3);
-                            let next = if *open { eased } else { 1.0 - eased };
+                            let (next, active) = step_fold(entry.1, now, *open);
                             if (next - entry.2).abs() > 0.0005 {
                                 entry.2 = next;
                                 *changed = true;
                             }
-                            if raw < 1.0 {
-                                *animating = true;
-                            }
+                            *animating |= active;
                         }
                         walk(view, children, path, now, settled, animating, changed);
                     }
@@ -360,27 +362,28 @@ impl PageView {
                             entry.0 = open;
                             entry.2 = now;
                         }
-                        let raw = (now.saturating_duration_since(entry.2).as_secs_f32() / DURATION)
-                            .clamp(0.0, 1.0);
-                        let eased = 1.0 - (1.0 - raw).powi(3);
-                        let next = if open.is_some() { eased } else { 1.0 - eased };
-                        if raw >= 1.0 && open.is_none() {
+                        let (next, active) = step_fold(entry.2, now, open.is_some());
+                        if !active && open.is_none() {
                             entry.1 = None;
                         }
                         if (next - entry.3).abs() > 0.0005 {
                             entry.3 = next;
                             *changed = true;
                         }
-                        if raw < 1.0 {
-                            *animating = true;
-                        }
+                        *animating |= active;
                         if let Some(shown) = entry.1
                             && shown < children.len()
                         {
                             path.push(shown as u16);
-                            if let NodeKind::Box { children, .. } = &children[shown].kind {
-                                walk(view, children, path, now, settled, animating, changed);
-                            }
+                            walk(
+                                view,
+                                children[shown].children(),
+                                path,
+                                now,
+                                settled,
+                                animating,
+                                changed,
+                            );
                             path.pop();
                         }
                     }
@@ -396,9 +399,15 @@ impl PageView {
                             && at < children.len()
                         {
                             path.push(at as u16);
-                            if let NodeKind::Box { children, .. } = &children[at].kind {
-                                walk(view, children, path, now, settled, animating, changed);
-                            }
+                            walk(
+                                view,
+                                children[at].children(),
+                                path,
+                                now,
+                                settled,
+                                animating,
+                                changed,
+                            );
                             path.pop();
                         }
                     }
