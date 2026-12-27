@@ -38,7 +38,7 @@ pub(super) fn draw_strip(
         let chosen = open == Some(at as u16);
         let hovered = app.pointer.hover == Hover::PluginPage(app.hits.plugin_page.len());
         if hovered && !chosen {
-            frame.rect_clipped(tab.inset(2.0, 3.0), RADIUS_ROW, app.palette.hover, area);
+            frame.rect_clipped(tab.inset(0.0, 3.0), RADIUS_ROW, app.palette.hover, area);
         }
         let p = &app.palette;
         let color = if chosen { p.text } else { p.text_muted };
@@ -98,6 +98,9 @@ fn disclosure_angle(app: &mut App, doc: DocumentId, key: &Arc<str>, index: u16, 
     };
     let entry_key = (Arc::clone(key), index);
     let now = Instant::now();
+    let settled = now
+        .checked_sub(std::time::Duration::from_secs(1))
+        .unwrap_or(now);
     let anim_start = match page.view.disclosures.get_mut(&entry_key) {
         Some((prev, started)) if *prev != open => {
             *prev = open;
@@ -109,7 +112,7 @@ fn disclosure_angle(app: &mut App, doc: DocumentId, key: &Arc<str>, index: u16, 
             if page.view.disclosures.len() >= 128 {
                 page.view.disclosures.clear();
             }
-            page.view.disclosures.insert(entry_key, (open, now));
+            page.view.disclosures.insert(entry_key, (open, settled));
             None
         }
     };
@@ -118,9 +121,10 @@ fn disclosure_angle(app: &mut App, doc: DocumentId, key: &Arc<str>, index: u16, 
     };
     let raw = (now.saturating_duration_since(started).as_secs_f32() / DISCLOSURE_ANIM_SECS)
         .clamp(0.0, 1.0);
-    if raw < 1.0 {
-        app.request_redraw();
+    if raw >= 1.0 {
+        return target;
     }
+    app.request_redraw();
     let eased = 1.0 - (1.0 - raw).powi(3);
     if open {
         eased * FRAC_PI_2
@@ -151,26 +155,19 @@ pub(super) fn draw_head(
     if subtle {
         let angle = disclosure_angle(app, paint.doc, key, index, open);
         let p = &app.palette;
-        let bg_x = (rect.x - 6.0).max(area.x + 2.0);
-        let bg = Rect::new(
-            bg_x,
-            rect.y,
-            (rect.w + 12.0).min((area.right() - 2.0 - bg_x).max(0.0)),
-            rect.h,
-        );
         if hovered {
-            frame.rect_clipped(bg, RADIUS_ROW, p.hover, area);
+            frame.rect_clipped(rect, RADIUS_ROW, p.hover, area);
         }
         let ink = if hovered { p.text } else { p.text_muted };
         draw_rotating_chevron(
             frame,
-            (rect.x + 8.0, rect.y + rect.h / 2.0),
+            (rect.x + 16.0, rect.y + rect.h / 2.0),
             angle,
             ink,
             area,
         );
-        let text_x = rect.x + 22.0;
-        let room = (rect.w - 22.0).max(0.0);
+        let text_x = rect.x + 30.0;
+        let room = (rect.w - 38.0).max(0.0);
         let label = clipped(&mut paint.labels, frame, title, size, room);
         ui_text(frame, app, text_x, rect, label, ink, area);
     } else {

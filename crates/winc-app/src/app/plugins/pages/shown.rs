@@ -223,6 +223,10 @@ pub(crate) struct PageView {
     /// 轻量披露面板（`tabs(kind: "disclosure")`）的内容展开收起动画状态
     /// （目标展开项、动画期间展示的项、起始时刻、当前展开比例）。
     disclosure_folds: HashMap<Arc<str>, DisclosureFold>,
+    /// 上次同步折叠动画时的页面内容版本；无动画且版本未变时跳过全树遍历。
+    folds_revision: Option<u64>,
+    /// 是否有容器或披露面板的折叠动画正在进行。
+    folds_animating: bool,
     /// 内容中各树形列表的展开和选中状态，见 [`PluginPage::sync_trees`]。
     pub trees: HashMap<Arc<str>, TreeState>,
     /// 显示状态的版本号，选择或折叠块的开合变化时加一，布局据此判断是否重排。
@@ -269,6 +273,9 @@ pub(crate) struct TabsInfo {
 impl PageView {
     /// 推进页面内所有可折叠容器与轻量披露面板的展开收起动画，返回是否仍有动画进行中。
     pub(crate) fn sync_folds(&mut self, tree: &super::PageTree) -> bool {
+        if !self.folds_animating && self.folds_revision == Some(tree.revision) {
+            return false;
+        }
         const DURATION: f32 = 0.15;
         let now = Instant::now();
         let settled = now.checked_sub(Duration::from_secs(1)).unwrap_or(now);
@@ -413,6 +420,8 @@ impl PageView {
         if changed {
             self.revision += 1;
         }
+        self.folds_revision = Some(tree.revision);
+        self.folds_animating = animating;
         animating
     }
 
@@ -549,6 +558,7 @@ impl PageView {
         if let Some(value) = value {
             choice.cursor = value;
         }
+        self.folds_revision = None;
         self.revision += 1;
     }
 

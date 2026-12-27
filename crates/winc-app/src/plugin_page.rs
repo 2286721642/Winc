@@ -46,11 +46,11 @@ const MAX_WIDTH: f32 = 720.0;
 /// 页面不窄于 600 逻辑像素时，正文列两侧的留白。
 const SIDE_PAD: f32 = 32.0;
 /// 页面较窄时正文列两侧的留白。
-const SIDE_PAD_NARROW: f32 = 14.0;
+const SIDE_PAD_NARROW: f32 = 12.0;
 /// 标签和预览中页面上下的留白。
 const TAB_PAGE_PAD: f32 = 16.0;
 /// 编辑区右边的面板中页面底部的留白（与窄页左右留白对称；顶部与窗口顶栏按钮居中对齐）。
-const PANEL_PAGE_PAD: f32 = 14.0;
+const PANEL_PAGE_PAD: f32 = 12.0;
 /// 终端停靠栏中页面上下的留白。
 const DOCK_PAGE_PAD: f32 = 8.0;
 /// 标题的字号比正文大多少（逻辑像素）。
@@ -64,7 +64,7 @@ pub(crate) const BUTTON_H: f32 = 28.0;
 /// 紧凑药丸标签按钮的高度（逻辑像素）。
 pub(crate) const CHIP_H: f32 = 24.0;
 /// 左侧竖线引导轨容器的左缩进（逻辑像素），与披露箭头及 16px 工具图标文字齐平。
-pub(crate) const RAIL_PAD: f32 = 22.0;
+pub(crate) const RAIL_PAD: f32 = 30.0;
 /// 轻量内联披露折叠标题的高度（逻辑像素）。
 pub(crate) const DISCLOSURE_H: f32 = 24.0;
 pub(crate) const TAB_H: f32 = 30.0;
@@ -211,6 +211,8 @@ pub(crate) enum RowKind {
         rail: bool,
         /// 是否用左齐平紧凑行样式绘制（不缩进内容，悬停底色向外扩出）。
         flush: bool,
+        /// 是否作为悬浮弹层绘制在锚点上方，不占据文档流高度。
+        float_above: bool,
         /// 展开收起过渡比例（1.0 为完全展开，< 1.0 时裁剪并淡入淡出）。
         reveal: f32,
         /// 上下内边距。
@@ -708,14 +710,14 @@ pub(crate) struct PageLayout {
 }
 
 /// 返回页面区域 `area` 中正文列的左边和宽度（逻辑像素）。
-pub(crate) fn page_column(area: Rect, wide: bool) -> (f32, f32) {
-    let pad = if area.w >= 600.0 {
+pub(crate) fn page_column(area: Rect, wide: bool, panel: bool) -> (f32, f32) {
+    let pad = if !panel && area.w >= 600.0 {
         SIDE_PAD
     } else {
         SIDE_PAD_NARROW
     };
     let width = (area.w - pad * 2.0)
-        .clamp(1.0, if wide { 1200.0 } else { MAX_WIDTH })
+        .clamp(1.0, if wide || panel { 1200.0 } else { MAX_WIDTH })
         .floor();
     let left = (area.x + (area.w - width) / 2.0).round();
     (left, width)

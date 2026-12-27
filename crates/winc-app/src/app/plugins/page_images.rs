@@ -481,9 +481,11 @@ impl PageImages {
             }) = self.slots.get_mut(&path)
             {
                 pixels.retain(|px| {
-                    self.shown
-                        .get(&path)
-                        .is_some_and(|sizes| sizes.contains(&(px.width, px.height)))
+                    (px.width <= 96 && px.height <= 96)
+                        || self
+                            .shown
+                            .get(&path)
+                            .is_some_and(|sizes| sizes.contains(&(px.width, px.height)))
                 });
                 *picture = None;
             }

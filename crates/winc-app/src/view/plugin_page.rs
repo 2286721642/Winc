@@ -144,7 +144,8 @@ fn draw_failed(
     message: Arc<str>,
     area: Rect,
 ) {
-    let (left, width) = page_column(area, false);
+    let panel = app.plugin_page(doc).is_some_and(|p| p.panel);
+    let (left, width) = page_column(area, false, panel);
     let (pad_top, _) = app.plugin_page(doc).map_or((0.0, 0.0), page_pad);
     let message = failure_label(app, frame, doc, message, width);
     let row = Rect::new(left, area.y + pad_top, width, 20.0);
@@ -371,6 +372,10 @@ struct RowPaint {
     hscroll: HashMap<(u64, u16), f32>,
     /// 排好的内容中看得见的项，每个排好的内容借用一次。
     shown: Vec<u32>,
+    /// 本帧延迟到最顶层绘制的悬浮弹层（容器行、锚点纵坐标、所属块的图片映射）。
+    floats: Vec<(PageRow, f32, HashMap<ImageId, MediaSource>)>,
+    /// 当前是否正在绘制悬浮弹层内容。
+    drawing_float: bool,
 }
 
 /// 同一布局的字号固定，截短后保留结果，避免滚动时重复分割字素。
@@ -486,7 +491,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     };
     let (tree, sidebar) = (Arc::clone(tree), page.sidebar || page.section);
     let docked = page.docked();
-    let (left, width) = page_column(area, tree.wide);
+    let (left, width) = page_column(area, tree.wide, page.panel);
     let (pad_top, pad_bottom) = page_pad(page);
     let mut bars = cached
         .as_mut()
@@ -591,20 +596,26 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         if old.edit != view.edit.0 && old.edit + 1 != view.edit.0 {
             unchanged = false;
         }
-        let edited = (old.edit != view.edit.0)
-            .then_some(view.edit.1.as_deref())
-            .flatten();
-        for id in [
-            previous.as_deref(),
-            edited,
-            typing.as_deref(),
-            view.reveal.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
+        if old.edit != view.edit.0
+            || previous.as_deref() != typing.as_deref()
+            || view.reveal.is_some()
         {
-            if let Some((_, room, _, _, _, h)) = measure.wraps.get(id).and_then(|c| c.measured) {
-                unchanged &= measure.field(id, room + 2.0 * DIALOG_FIELD_INSET) == h;
+            let edited = (old.edit != view.edit.0)
+                .then_some(view.edit.1.as_deref())
+                .flatten();
+            for id in [
+                previous.as_deref(),
+                edited,
+                typing.as_deref(),
+                view.reveal.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if let Some((_, room, _, _, _, h)) = measure.wraps.get(id).and_then(|c| c.measured)
+                {
+                    unchanged &= measure.field(id, room + 2.0 * DIALOG_FIELD_INSET) == h;
+                }
             }
         }
     }
@@ -771,6 +782,8 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         docked,
         hscroll,
         shown: std::mem::take(&mut layout.shown),
+        floats: Vec::new(),
+        drawing_float: false,
     };
     if layout.too_large {
         ui_text(
@@ -796,6 +809,40 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     }
     if let Some((thumb, look)) = thumb {
         draw_thumb(frame, &app.palette, thumb, look);
+    }
+    let floats = std::mem::take(&mut paint.floats);
+    if !floats.is_empty() {
+        paint.drawing_float = true;
+        for (mut float_row, anchor_y, float_images) in floats {
+            let avail_h = (anchor_y - area.y - 12.0).max(40.0);
+            let pop_h = float_row.h.min(avail_h);
+            let pop_y = (anchor_y - pop_h - 6.0).max(area.y + 6.0);
+            float_row.h = pop_h;
+            let pop_rect = Rect::new(paint.left + float_row.x, pop_y, float_row.w, pop_h);
+            let hit_start = app.hits.plugin_page.len();
+            draw_card(
+                frame,
+                &app.palette,
+                pop_rect,
+                RADIUS_POPUP,
+                app.palette.popup_bg,
+            );
+            let saved_base = paint.base;
+            let saved_area = paint.area;
+            let saved_ring = paint.ring;
+            paint.base = app.palette.popup_bg;
+            paint.area = area;
+            paint.ring = area;
+            draw_row(app, frame, &mut paint, &float_row, pop_y, &float_images);
+            paint.base = saved_base;
+            paint.area = saved_area;
+            paint.ring = saved_ring;
+            let hit_end = app.hits.plugin_page.len();
+            app.hits
+                .page_popovers
+                .push((pop_rect.intersect(area), hit_start..hit_end));
+        }
+        paint.drawing_float = false;
     }
     paint.bars.finish();
     layout.bars = paint.bars;
@@ -882,6 +929,7 @@ fn draw_row(
             surface,
             rail,
             flush,
+            float_above,
             reveal,
             key,
             pad,
@@ -894,6 +942,10 @@ fn draw_row(
             full,
             ..
         } => {
+            if *float_above && !paint.drawing_float {
+                paint.floats.push((row.clone(), y, images.clone()));
+                return;
+            }
             if *hover_reveal {
                 let shown = region_hovered(app, rect.intersect(area))
                     || paint
@@ -906,7 +958,9 @@ fn draw_row(
             }
             let base = paint.base;
             let outer_card = paint.in_card;
-            if let Some(selected) = card {
+            if *float_above {
+                // 悬浮弹层的卡片阴影和底色已在外层通过 draw_card 绘制。
+            } else if let Some(selected) = card {
                 let p = &app.palette;
                 paint.base = base.mix(p.text, if p.dark { 0.05 } else { 0.035 });
                 let typing_inside = paint
@@ -939,7 +993,7 @@ fn draw_row(
                 paint.base = base.mix(p.text, if p.dark { 0.05 } else { 0.038 });
                 frame.rect_clipped(rect, 8.0, paint.base, area);
             } else if *rail {
-                let line = Rect::new(rect.x + 8.0, rect.y + 2.0, 1.0, (rect.h - 4.0).max(0.0));
+                let line = Rect::new(rect.x + 16.0, rect.y + 2.0, 1.0, (rect.h - 4.0).max(0.0));
                 frame.rect(line.intersect(area), app.palette.separator);
             }
             let radius = if card.is_some() || *surface {
@@ -947,23 +1001,13 @@ fn draw_row(
             } else {
                 RADIUS_ROW
             };
-            let bg_rect = if *flush {
-                let left = (rect.x - 6.0).max(area.x + 2.0);
-                Rect::new(
-                    left,
-                    rect.y,
-                    (rect.w + 12.0).min((area.right() - 2.0 - left).max(0.0)),
-                    rect.h,
-                )
-            } else {
-                rect
-            };
+            let _ = flush;
             if *selected {
-                frame.rect_clipped(bg_rect, radius, app.palette.selected, area);
+                frame.rect_clipped(rect, radius, app.palette.selected, area);
                 paint.base = super::workspace::panel::over(paint.base, app.palette.selected);
             }
-            if click.is_some() && region_hovered(app, bg_rect.intersect(area)) {
-                frame.rect_clipped(bg_rect, radius, app.palette.hover, area);
+            if click.is_some() && region_hovered(app, rect.intersect(area)) {
+                frame.rect_clipped(rect, radius, app.palette.hover, area);
                 paint.base = super::workspace::panel::over(paint.base, app.palette.hover);
             }
             if let Some((source, (w, h))) = backdrop {
@@ -1221,7 +1265,7 @@ fn draw_row(
                 } else {
                     p.text_muted
                 };
-                let small = app.fonts.ui_small;
+                let small = (size - 1.0).max(10.0);
                 let mut text_x = rect.x + 8.0;
                 if let Some(icon) = icon
                     && draw_coloured_icon(app, frame, icon, ink, button_clip, |_| {
@@ -1230,7 +1274,7 @@ fn draw_row(
                 {
                     text_x = rect.x + 24.0;
                 }
-                let pad_r = if *dismiss { 22.0 } else { 8.0 };
+                let pad_r = if *dismiss { 20.0 } else { 8.0 };
                 let room = (rect.right() - pad_r - text_x).max(0.0);
                 let label = clipped(&mut paint.labels, frame, text, small, room);
                 frame.text(
@@ -1268,6 +1312,7 @@ fn draw_row(
                     let (fill, ink) = action_colours(&app.palette, role, !disabled, hovered);
                     (Some(fill), ink)
                 };
+                let pad = if ghost { 8.0 } else { DIALOG_BUTTON_PAD };
                 let drawn = icon.as_ref().is_some_and(|icon| {
                     draw_coloured_icon(app, frame, icon, ink, button_clip, |frame| {
                         if let Some(fill) = fill {
@@ -1276,7 +1321,7 @@ fn draw_row(
                         let (cx, cy) = center(rect);
                         let mut left = cx - 8.0;
                         if !compact {
-                            let room = (rect.w - 2.0 * DIALOG_BUTTON_PAD - 22.0).max(0.0);
+                            let room = (rect.w - 2.0 * pad - 22.0).max(0.0);
                             let label = clipped(&mut paint.labels, frame, text, size, room);
                             left =
                                 (cx - (frame.measure(Font::ui(size), label) + 22.0) / 2.0).round();
@@ -1286,7 +1331,7 @@ fn draw_row(
                     })
                 });
                 if !drawn {
-                    let room = (rect.w - 2.0 * DIALOG_BUTTON_PAD).max(0.0);
+                    let room = (rect.w - 2.0 * pad).max(0.0);
                     let label = clipped(&mut paint.labels, frame, text, size, room);
                     if ghost {
                         if let Some(fill) = fill {
@@ -1366,7 +1411,7 @@ fn draw_row(
                         if !seamless {
                             field_box(app, frame, rect, app.palette.editor_bg, false, false);
                         }
-                        let inset = if seamless { 2.0 } else { DIALOG_FIELD_INSET };
+                        let inset = if seamless { 4.0 } else { DIALOG_FIELD_INSET };
                         let text = rect.inset(inset, 0.0);
                         ui_text(frame, app, text.x, text, label, app.palette.text_dim, text);
                     });
@@ -1547,7 +1592,7 @@ fn draw_input(
             let text = rect.inset(DIALOG_FIELD_INSET, 0.0);
             return draw_form_field(app, frame, text, &mut input.field, placeholder, focused);
         }
-        let inset = if seamless { 2.0 } else { DIALOG_FIELD_INSET };
+        let inset = if seamless { 4.0 } else { DIALOG_FIELD_INSET };
         let text = rect.inset(inset, FIELD_PAD);
         cache.draw(app, frame, text, input, placeholder, focused)
     });

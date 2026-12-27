@@ -39,7 +39,7 @@ impl App {
             return None;
         }
         let wide = matches!(&page.state, PageState::Ready(tree) if tree.wide);
-        let (_, width) = page_column(area, wide);
+        let (_, width) = page_column(area, wide, page.panel);
         let (pad_top, pad_bottom) = page_pad(page);
         Some([width, (area.h - pad_top - pad_bottom).max(0.0)])
     }

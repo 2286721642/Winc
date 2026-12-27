@@ -601,6 +601,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
             let surface = style == Some("surface");
             let rail = style == Some("rail");
             let flush = style == Some("flush");
+            let float_above = item.get("float").and_then(Json::as_str) == Some("above");
             let open = item.get("open").and_then(Json::as_bool).unwrap_or(true);
             Some(NodeKind::Box {
                 activate: flag(item, "activate"),
@@ -611,6 +612,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 surface,
                 rail,
                 flush,
+                float_above,
                 open,
                 anchor_end: item.get("anchor").and_then(Json::as_str) == Some("end"),
                 grow: flag(item, "grow"),

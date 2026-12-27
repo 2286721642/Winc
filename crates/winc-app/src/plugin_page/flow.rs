@@ -26,7 +26,7 @@ const ROW_GAP: f32 = 8.0;
 /// 标签条与打开的标签页之间的间距（逻辑像素）。
 const TAB_GAP: f32 = 12.0;
 /// 标签条上标题文字两侧的留白（逻辑像素）。
-pub(crate) const TAB_PAD: f32 = 12.0;
+pub(crate) const TAB_PAD: f32 = 8.0;
 /// 折叠面板中标题之间、标题与打开的内容之间的间距（逻辑像素）。
 const HEAD_GAP: f32 = 4.0;
 
@@ -157,6 +157,7 @@ fn key_walk(
             children,
             max_height,
             grow,
+            float_above,
             backdrop,
             open,
             rail,
@@ -165,7 +166,7 @@ fn key_walk(
             if let Some(backdrop) = backdrop {
                 images(&backdrop.source).hash(hasher);
             }
-            if (max_height.is_some() || *grow) && node.id.is_none() {
+            if (max_height.is_some() || *grow || *float_above) && node.id.is_none() {
                 path.hash(hasher);
             }
             if *rail || !*open || node.id.is_some() {
@@ -262,6 +263,8 @@ impl Flow<'_> {
         let NodeKind::Button {
             text,
             compact,
+            primary,
+            subtle,
             chip,
             dismiss,
             icon,
@@ -271,16 +274,20 @@ impl Flow<'_> {
             return width;
         };
         if *chip {
-            let small = (self.size - 1.5).max(10.0);
+            let small = (self.size - 1.0).max(10.0);
             let pad_l = if icon.is_some() { 24.0 } else { 8.0 };
             let pad_r = if *dismiss { 22.0 } else { 8.0 };
-            let w = self.m.text(Font::ui(small), text) + pad_l + pad_r;
-            return w.min(width).ceil().max(24.0);
+            let w = self.m.text(Font::ui(small), text) + pad_l + pad_r + 4.0;
+            return w.min(200.0).min(width).ceil().max(24.0);
         }
         if *compact {
             return BUTTON_H.min(width);
         }
         let extra = if icon.is_some() { 22.0 } else { 0.0 };
+        if *subtle && !*primary {
+            let w = self.m.text(Font::ui(self.size), text) + extra + 16.0;
+            return w.min(width).ceil();
+        }
         let w = (self.m.text(Font::ui(self.size), text) + extra + 2.0 * DIALOG_BUTTON_PAD)
             .max(DIALOG_BUTTON_W);
         w.min(width).ceil()
@@ -423,6 +430,7 @@ impl Flow<'_> {
                 fills => ((width - taken - gaps) / fills as f32).floor().max(least),
             };
             let (mut left, mut tallest) = (x, 0.0f32);
+            let mut placed: Vec<(usize, usize, usize, usize, f32)> = Vec::with_capacity(line.len());
             for at in line {
                 if self.pending {
                     break;
@@ -431,13 +439,40 @@ impl Flow<'_> {
                     .unwrap_or(fill)
                     .min(x + width - left)
                     .max(1.0);
+                let r_start = rows.len();
+                let a_start = self.anchors.len();
                 path.push(at as u16);
                 self.row = self.widths[base + at].map(|_| width);
                 let h = self.node(&nodes[at], path, (left, top, w), rows);
                 self.row = None;
                 path.pop();
+                placed.push((r_start, rows.len(), a_start, self.anchors.len(), h));
                 tallest = tallest.max(h);
                 left += w + gap;
+            }
+            if !self.pending && tallest > 0.0 {
+                // 单行横排（图标、文字、按钮、下拉等）按整行高度垂直居中；
+                // 多行横排（折行文本旁配图标）将矮元素与首行文字中心对齐。
+                let align_h = if tallest <= BUTTON_H + 4.0 {
+                    tallest
+                } else {
+                    text_line(self.size).max(20.0)
+                };
+                for (r_start, r_end, a_start, a_end, h) in placed {
+                    if h > 0.0 && h < align_h {
+                        let dy = ((align_h - h) / 2.0).round();
+                        if dy > 0.0 {
+                            for row in &mut rows[r_start..r_end] {
+                                row.y += dy;
+                            }
+                            for pos in &mut self.anchors[a_start..a_end] {
+                                if pos.route == self.route {
+                                    pos.y += dy;
+                                }
+                            }
+                        }
+                    }
+                }
             }
             top += tallest;
         }
@@ -677,7 +712,7 @@ impl Flow<'_> {
                         spinner: true,
                         bleed: false,
                     };
-                    (kind, 20.0, 16.0)
+                    (kind, text_h.max(20.0), 16.0)
                 } else {
                     let Some(caption) = self.lines(node, text, width, body) else {
                         return 0.0;
@@ -801,6 +836,7 @@ impl Flow<'_> {
                 surface,
                 rail,
                 flush,
+                float_above,
                 open,
                 max_height,
                 anchor_end,
@@ -818,13 +854,14 @@ impl Flow<'_> {
                     return 0.0;
                 }
                 let gap = gap.map(f32::from);
-                let grows = *grow && self.grows && !*row;
+                let grows = *grow && self.grows && !*row && !*float_above;
                 let outer = std::mem::replace(&mut self.grows, grows);
                 // 不单独成行的纵排容器沿用外层的居中，其余容器只看自己的设置。
                 let inherits = card.is_none()
                     && !*surface
                     && !*rail
                     && !*flush
+                    && !*float_above
                     && reveal >= 1.0
                     && max_height.is_none()
                     && !grows;
@@ -847,33 +884,32 @@ impl Flow<'_> {
                     }
                     return h;
                 }
-                let scrolls = max_height.is_some() || grows;
+                let scrolls = max_height.is_some() || grows || *float_above;
                 let limit = match grows {
                     true => f32::INFINITY,
                     false => max_height.map_or(f32::INFINITY, |h| h as f32),
                 };
-                // 卡片留 12 像素内边距，无边框表面留 10 像素，引导轨上下留 2 像素，
-                // 齐平紧凑行上下留 4 像素、左右零缩进，可点击或选中的普通容器留 6 像素。
-                let pad = if card.is_some() {
-                    12.0_f32.min((limit - 1.0) / 2.0)
-                } else if *surface {
-                    10.0_f32.min((limit - 1.0) / 2.0)
+                // 卡片、表面与悬浮弹层上下留 8px、左右留 10px；引导轨上下 2px、左缩进 30px；
+                // 紧凑交互行（flush / 可点击 / 选中）上下 4px、左右 8px，确保悬停胶囊四周呼吸感均匀不贴边。
+                let pad = if *float_above || card.is_some() || *surface {
+                    8.0_f32.min((limit - 1.0) / 2.0)
                 } else if *rail {
                     2.0_f32.min((limit - 1.0) / 2.0)
-                } else if *flush {
+                } else if *flush || click.is_some() || *selected {
                     4.0_f32.min((limit - 1.0) / 2.0)
-                } else if click.is_some() || *selected {
-                    6.0_f32.min((limit - 1.0) / 2.0)
                 } else {
                     0.0
                 };
                 let (left_inset, right_inset) = if *rail {
                     (RAIL_PAD.min((width - 1.0).max(0.0)), 0.0)
-                } else if *flush {
-                    (0.0, 0.0)
-                } else {
-                    let inset = pad.min((width - 1.0) / 2.0);
+                } else if *float_above || card.is_some() || *surface {
+                    let inset = 10.0_f32.min((width - 1.0) / 2.0);
                     (inset, inset)
+                } else if *flush || click.is_some() || *selected {
+                    let inset = 8.0_f32.min((width - 1.0) / 2.0);
+                    (inset, inset)
+                } else {
+                    (0.0, 0.0)
                 };
                 // 滚动条叠在内容的右缘，不占用内容的宽度，各列的左右边缘因此一致。
                 let inner = (width - left_inset - right_inset).max(1.0);
@@ -925,29 +961,39 @@ impl Flow<'_> {
                 } else {
                     natural
                 };
-                (
-                    RowKind::Container {
-                        end: *anchor_end && scrolls,
-                        grow: grows,
-                        middle: (grows && *center).then_some(0.0),
-                        key,
-                        click,
-                        drop,
-                        selected: *selected,
-                        hover_reveal: *hover_reveal,
-                        card: *card,
-                        surface: *surface,
-                        rail: *rail,
-                        flush: *flush,
-                        reveal,
-                        pad,
-                        backdrop,
-                        full,
-                        content: Arc::new(content),
-                    },
-                    height,
-                    width,
-                )
+                let container = RowKind::Container {
+                    end: *anchor_end && scrolls,
+                    grow: grows,
+                    middle: (grows && *center).then_some(0.0),
+                    key,
+                    click,
+                    drop,
+                    selected: *selected,
+                    hover_reveal: *hover_reveal,
+                    card: *card,
+                    surface: *surface,
+                    rail: *rail,
+                    flush: *flush,
+                    float_above: *float_above,
+                    reveal,
+                    pad,
+                    backdrop,
+                    full,
+                    content: Arc::new(content),
+                };
+                if *float_above {
+                    rows.push(PageRow {
+                        anchor: self.anchor,
+                        x,
+                        y,
+                        h: natural,
+                        w: width,
+                        kind: container,
+                        target: None,
+                    });
+                    return 0.0;
+                }
+                (container, height, width)
             }
             NodeKind::Tabs { .. } => {
                 let outer = std::mem::replace(&mut self.grows, false);
@@ -1086,6 +1132,7 @@ impl Flow<'_> {
                                 surface: false,
                                 rail: true,
                                 flush: false,
+                                float_above: false,
                                 reveal,
                                 pad,
                                 backdrop: None,

@@ -594,6 +594,13 @@ impl App {
                     page.focus = None;
                     page.view.selection = None;
                 }
+                self.send_page_event(
+                    doc,
+                    PageEvent::Key {
+                        id: String::new(),
+                        key: "escape",
+                    },
+                );
             }
             _ => {}
         }

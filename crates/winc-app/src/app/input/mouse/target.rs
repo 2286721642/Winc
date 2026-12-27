@@ -858,6 +858,22 @@ impl App {
         if let Some(action) = hit(&self.hits.placeholder, x, y) {
             return Target::Placeholder(action);
         }
+        if let Some((_, range)) = self
+            .hits
+            .page_popovers
+            .iter()
+            .rev()
+            .find(|(rect, _)| rect.contains(x, y))
+        {
+            if let Some(index) = range.clone().find(|&i| {
+                self.hits.plugin_page.get(i).is_some_and(|(rect, _)| {
+                    rect.contains(x, y) && self.page_hit_at(i, (x, y)).is_some()
+                })
+            }) {
+                return Target::PluginPage(index);
+            }
+            return Target::Blocked;
+        }
         if let Some(index) = self
             .hits
             .plugin_page
