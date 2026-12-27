@@ -881,6 +881,7 @@ fn draw_row(
             card,
             surface,
             rail,
+            flush,
             reveal,
             key,
             pad,
@@ -938,7 +939,7 @@ fn draw_row(
                 paint.base = base.mix(p.text, if p.dark { 0.05 } else { 0.038 });
                 frame.rect_clipped(rect, 8.0, paint.base, area);
             } else if *rail {
-                let line = Rect::new(rect.x + 5.0, rect.y + 2.0, 1.0, (rect.h - 4.0).max(0.0));
+                let line = Rect::new(rect.x + 8.0, rect.y + 2.0, 1.0, (rect.h - 4.0).max(0.0));
                 frame.rect(line.intersect(area), app.palette.separator);
             }
             let radius = if card.is_some() || *surface {
@@ -946,12 +947,23 @@ fn draw_row(
             } else {
                 RADIUS_ROW
             };
+            let bg_rect = if *flush {
+                let left = (rect.x - 6.0).max(area.x + 2.0);
+                Rect::new(
+                    left,
+                    rect.y,
+                    (rect.w + 12.0).min((area.right() - 2.0 - left).max(0.0)),
+                    rect.h,
+                )
+            } else {
+                rect
+            };
             if *selected {
-                frame.rect_clipped(rect, radius, app.palette.selected, area);
+                frame.rect_clipped(bg_rect, radius, app.palette.selected, area);
                 paint.base = super::workspace::panel::over(paint.base, app.palette.selected);
             }
-            if click.is_some() && region_hovered(app, rect.intersect(area)) {
-                frame.rect_clipped(rect, radius, app.palette.hover, area);
+            if click.is_some() && region_hovered(app, bg_rect.intersect(area)) {
+                frame.rect_clipped(bg_rect, radius, app.palette.hover, area);
                 paint.base = super::workspace::panel::over(paint.base, app.palette.hover);
             }
             if let Some((source, (w, h))) = backdrop {
@@ -1088,7 +1100,9 @@ fn draw_row(
         RowKind::Anim(key, anim, width, scale) => {
             media::animation(app, frame, paint, (key, anim), rect, (*width, *scale))
         }
-        RowKind::Code(runs) => draw_code(app, frame, paint, runs, rect, clip),
+        RowKind::Code(runs, action) => {
+            draw_code(app, frame, paint, runs, action.as_ref(), rect, clip)
+        }
         RowKind::Link { lines, key, target } => {
             let accent = app.palette.accent;
             let font = Font::ui(size);
@@ -1544,10 +1558,11 @@ fn draw_input(
 
 /// 在 `rect` 内绘制代码块：圆角底色和各行着色的等宽文字，裁剪到 `area`。
 fn draw_code(
-    app: &App,
+    app: &mut App,
     frame: &mut Frame<'_>,
     paint: &RowPaint,
     runs: &CodeLines,
+    action: Option<&crate::app::plugins::pages::CodeAction>,
     rect: Rect,
     area: Rect,
 ) {
@@ -1572,6 +1587,39 @@ fn draw_code(
             let at = (x + run.x, baseline);
             frame.text(font, at, &run.text, p.token(run.kind), area);
         }
+    }
+    if let Some(action) = action {
+        let btn_size = 24.0;
+        let btn_x = rect.right() - btn_size - 6.0;
+        let btn_y = if runs.len() <= 1 {
+            rect.y + ((rect.h - btn_size) / 2.0).round()
+        } else {
+            rect.y + 6.0
+        };
+        let btn = Rect::new(btn_x, btn_y, btn_size, btn_size);
+        let at = app.hits.plugin_page.len();
+        let hovered = app.pointer.hover == Hover::PluginPage(at);
+        let ink = if hovered {
+            app.palette.text
+        } else {
+            app.palette.text_muted
+        };
+        let btn_clip = btn.intersect(area);
+        if hovered {
+            frame.rect_clipped(btn, RADIUS_ROW, app.palette.hover, area);
+        }
+        draw_coloured_icon(app, frame, &action.icon, ink, btn_clip, |_| center(btn));
+        app.hits.plugin_page.push((
+            btn_clip,
+            PageHit {
+                stamp: paint.stamp,
+                doc: paint.doc,
+                id: Arc::clone(&action.id),
+                url: None,
+                kind: HitKind::Button,
+                tip: action.tooltip.clone(),
+            },
+        ));
     }
 }
 

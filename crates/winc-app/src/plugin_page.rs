@@ -63,8 +63,8 @@ const HEADING_LEADING: f32 = 1.4;
 pub(crate) const BUTTON_H: f32 = 28.0;
 /// 紧凑药丸标签按钮的高度（逻辑像素）。
 pub(crate) const CHIP_H: f32 = 24.0;
-/// 左侧竖线引导轨容器的左缩进（逻辑像素），与披露箭头及工具图标对齐。
-pub(crate) const RAIL_PAD: f32 = 16.0;
+/// 左侧竖线引导轨容器的左缩进（逻辑像素），与披露箭头及 16px 工具图标文字齐平。
+pub(crate) const RAIL_PAD: f32 = 22.0;
 /// 轻量内联披露折叠标题的高度（逻辑像素）。
 pub(crate) const DISCLOSURE_H: f32 = 24.0;
 pub(crate) const TAB_H: f32 = 30.0;
@@ -156,8 +156,8 @@ pub(crate) enum RowKind {
     Muted(Lines),
     /// 带样式的段落。
     Rich(RichLines),
-    /// 代码块，值为各行，每行是按位置排列的着色段。
-    Code(CodeLines),
+    /// 代码块，值为各行（每行是按位置排列的着色段）及可选的右侧行内动作按钮。
+    Code(CodeLines, Option<crate::app::plugins::pages::CodeAction>),
     /// 链接。
     Link {
         /// 折行后的各行文字。
@@ -209,6 +209,8 @@ pub(crate) enum RowKind {
         surface: bool,
         /// 是否用左侧 1px 细竖线引导轨样式绘制。
         rail: bool,
+        /// 是否用左齐平紧凑行样式绘制（不缩进内容，悬停底色向外扩出）。
+        flush: bool,
         /// 展开收起过渡比例（1.0 为完全展开，< 1.0 时裁剪并淡入淡出）。
         reveal: f32,
         /// 上下内边距。

@@ -151,16 +151,26 @@ pub(super) fn draw_head(
     if subtle {
         let angle = disclosure_angle(app, paint.doc, key, index, open);
         let p = &app.palette;
+        let bg_x = (rect.x - 6.0).max(area.x + 2.0);
+        let bg = Rect::new(
+            bg_x,
+            rect.y,
+            (rect.w + 12.0).min((area.right() - 2.0 - bg_x).max(0.0)),
+            rect.h,
+        );
+        if hovered {
+            frame.rect_clipped(bg, RADIUS_ROW, p.hover, area);
+        }
         let ink = if hovered { p.text } else { p.text_muted };
         draw_rotating_chevron(
             frame,
-            (rect.x + 5.0, rect.y + rect.h / 2.0),
+            (rect.x + 8.0, rect.y + rect.h / 2.0),
             angle,
             ink,
             area,
         );
-        let text_x = rect.x + 16.0;
-        let room = (rect.w - 16.0).max(0.0);
+        let text_x = rect.x + 22.0;
+        let room = (rect.w - 22.0).max(0.0);
         let label = clipped(&mut paint.labels, frame, title, size, room);
         ui_text(frame, app, text_x, rect, label, ink, area);
     } else {

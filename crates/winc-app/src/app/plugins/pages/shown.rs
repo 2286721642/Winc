@@ -834,6 +834,7 @@ impl PluginPage {
                 &mut |node, _| {
                     match &node.kind {
                     NodeKind::Media(media) => media.hotspots.iter().any(|spot| spot.id.as_deref() == Some(id)),
+                    NodeKind::Code { action: Some(action), .. } => &*action.id == id,
                     NodeKind::Rich(rich) => node.linked.iter().any(|&i| {
                         matches!(&rich.spans[i].style.link, Some(LinkTarget::Click(key)) if &**key == id)
                     }),

@@ -34,9 +34,9 @@ pub(crate) use shown::{
     title_mark,
 };
 pub(crate) use tree::{
-    MAX_CODE_INPUTS, MAX_CONTROLS, MAX_DEPTH, MAX_INPUTS, MAX_METADATA, MAX_NODES, MAX_PAGE_TEXT,
-    MAX_VIEWS, NodeKind, Nodes, PageNode, PageTree, RichText, Span, SpanColor, SpanStyle,
-    TextTarget, Tone, tabs_key,
+    CodeAction, MAX_CODE_INPUTS, MAX_CONTROLS, MAX_DEPTH, MAX_INPUTS, MAX_METADATA, MAX_NODES,
+    MAX_PAGE_TEXT, MAX_VIEWS, NodeKind, Nodes, PageNode, PageTree, RichText, Span, SpanColor,
+    SpanStyle, TextTarget, Tone, tabs_key,
 };
 pub(super) use typeset::record_controls;
 pub(crate) use typeset::{

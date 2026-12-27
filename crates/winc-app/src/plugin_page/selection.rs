@@ -57,7 +57,7 @@ impl PageRow {
                 let font = rich_font(size, lines.mono, lines.style(run.span)?);
                 Some(run.start + caret(font, run.text, pad + run.x)?)
             }
-            RowKind::Code(lines) => {
+            RowKind::Code(lines, _) => {
                 if pick.strict && (y < size || y >= self.h - size) {
                     return None;
                 }

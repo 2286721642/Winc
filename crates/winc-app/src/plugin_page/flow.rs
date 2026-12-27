@@ -330,8 +330,9 @@ impl Flow<'_> {
                 Some(prev) => bottom + gap.unwrap_or_else(|| between(prev, kind)),
                 None => bottom,
             };
+            let growing = matches!(node.kind, NodeKind::Box { grow: true, .. }) && self.grows;
             let h = self.node(node, path, (x, top, width), rows);
-            if h > 0.0 {
+            if h > 0.0 || growing {
                 line = match (kind, rows.last()) {
                     (Gap::Button, Some(row)) => Some((row.x + row.w, top)),
                     _ => None,
@@ -618,14 +619,19 @@ impl Flow<'_> {
                 };
                 (RowKind::Rich(lines), h, width)
             }
-            NodeKind::Code { text, language } => {
+            NodeKind::Code {
+                text,
+                language,
+                action,
+            } => {
                 let pad = size;
-                let room = (width - 2.0 * pad).max(size);
+                let reserve = if action.is_some() { 28.0 } else { 0.0 };
+                let room = (width - 2.0 * pad - reserve).max(size);
                 let runs = code_runs(text, language, room, size, |font, text| {
                     self.m.text(font, text)
                 });
                 let h = 2.0 * pad + runs.len() as f32 * code_line(size);
-                (RowKind::Code(runs), h, width)
+                (RowKind::Code(runs, action.clone()), h, width)
             }
             NodeKind::Link { text, url } => {
                 let target = match (url, &node.id) {
@@ -794,6 +800,7 @@ impl Flow<'_> {
                 card,
                 surface,
                 rail,
+                flush,
                 open,
                 max_height,
                 anchor_end,
@@ -817,6 +824,7 @@ impl Flow<'_> {
                 let inherits = card.is_none()
                     && !*surface
                     && !*rail
+                    && !*flush
                     && reveal >= 1.0
                     && max_height.is_none()
                     && !grows;
@@ -844,13 +852,16 @@ impl Flow<'_> {
                     true => f32::INFINITY,
                     false => max_height.map_or(f32::INFINITY, |h| h as f32),
                 };
-                // 卡片留 12 像素内边距，无边框表面留 10 像素，引导轨上下留 2 像素，可点击或选中的容器留 6 像素。
+                // 卡片留 12 像素内边距，无边框表面留 10 像素，引导轨上下留 2 像素，
+                // 齐平紧凑行上下留 4 像素、左右零缩进，可点击或选中的普通容器留 6 像素。
                 let pad = if card.is_some() {
                     12.0_f32.min((limit - 1.0) / 2.0)
                 } else if *surface {
                     10.0_f32.min((limit - 1.0) / 2.0)
                 } else if *rail {
                     2.0_f32.min((limit - 1.0) / 2.0)
+                } else if *flush {
+                    4.0_f32.min((limit - 1.0) / 2.0)
                 } else if click.is_some() || *selected {
                     6.0_f32.min((limit - 1.0) / 2.0)
                 } else {
@@ -858,6 +869,8 @@ impl Flow<'_> {
                 };
                 let (left_inset, right_inset) = if *rail {
                     (RAIL_PAD.min((width - 1.0).max(0.0)), 0.0)
+                } else if *flush {
+                    (0.0, 0.0)
                 } else {
                     let inset = pad.min((width - 1.0) / 2.0);
                     (inset, inset)
@@ -925,6 +938,7 @@ impl Flow<'_> {
                         card: *card,
                         surface: *surface,
                         rail: *rail,
+                        flush: *flush,
                         reveal,
                         pad,
                         backdrop,
@@ -1071,6 +1085,7 @@ impl Flow<'_> {
                                 card: None,
                                 surface: false,
                                 rail: true,
+                                flush: false,
                                 reveal,
                                 pad,
                                 backdrop: None,

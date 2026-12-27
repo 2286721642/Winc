@@ -439,10 +439,29 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
         "code" => {
             let language = (item.get("language").and_then(Json::as_str))
                 .map_or_else(String::new, |language| clip(language, MAX_LANGUAGE));
+            let action = item.get("action").and_then(|act| {
+                let id = act
+                    .get("id")
+                    .and_then(Json::as_str)
+                    .filter(|s| super::messages::valid_id(s))?;
+                let icon = reader.icons.get(act.get("icon")?)?;
+                let tooltip = act
+                    .get("tooltip")
+                    .and_then(Json::as_str)
+                    .map(|s| plain(s, MAX_TOOLTIP, true))
+                    .filter(|s| !s.trim().is_empty())
+                    .map(Arc::from);
+                Some(super::super::pages::CodeAction {
+                    id: Arc::from(id),
+                    icon,
+                    tooltip,
+                })
+            });
             if !flag(item, "editable") {
                 return Some(NodeKind::Code {
                     text: text()?,
                     language,
+                    action,
                 });
             }
             let source = item.get("text")?.as_str()?;
@@ -451,6 +470,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 return Some(NodeKind::Code {
                     text: format!("{label}\n{}", clip(source, MAX_TEXT)),
                     language,
+                    action,
                 });
             }
             Some(NodeKind::Input {
@@ -580,6 +600,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
             let card = style == Some("card");
             let surface = style == Some("surface");
             let rail = style == Some("rail");
+            let flush = style == Some("flush");
             let open = item.get("open").and_then(Json::as_bool).unwrap_or(true);
             Some(NodeKind::Box {
                 activate: flag(item, "activate"),
@@ -589,6 +610,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 card: card.then(|| flag(item, "selected")),
                 surface,
                 rail,
+                flush,
                 open,
                 anchor_end: item.get("anchor").and_then(Json::as_str) == Some("end"),
                 grow: flag(item, "grow"),

@@ -163,6 +163,17 @@ impl RichText {
     }
 }
 
+/// 代码块右上角的可选行内动作按钮（如复制到剪贴板、粘贴到终端）。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct CodeAction {
+    /// 点击时发回插件的标识。
+    pub id: Arc<str>,
+    /// 图标。
+    pub icon: super::ButtonImage,
+    /// 悬停提示。
+    pub tooltip: Option<Arc<str>>,
+}
+
 /// 节点的种类和内容。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum NodeKind {
@@ -184,6 +195,8 @@ pub(crate) enum NodeKind {
         text: String,
         /// 语言标识，没有指定时为空串。
         language: String,
+        /// 右侧可选的紧凑图标按钮。
+        action: Option<CodeAction>,
     },
     /// 链接。
     Link {
@@ -289,6 +302,8 @@ pub(crate) enum NodeKind {
         surface: bool,
         /// 是否用左侧 1px 细竖线引导轨样式绘制。
         rail: bool,
+        /// 是否用左齐平紧凑行样式绘制（不缩进内容，悬停底色向外扩出）。
+        flush: bool,
         /// 是否展开（为假时收起为零高度，配合标识平滑过渡）。
         open: bool,
         /// 容器的高度上限，单位为逻辑像素。
