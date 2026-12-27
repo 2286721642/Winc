@@ -29,9 +29,9 @@ use crate::app::Focus;
 use crate::app::plugins::page_input::{HitKind, PageDrop, PageHit};
 use crate::app::plugins::pages::{IconPixels, LinkTarget, PageField, PageState, Reveal, Tone};
 use crate::plugin_page::{
-    BUTTON_H, CodeLines, LIST_GAP, LIST_MARKER_GAP, Labels, LayoutKey, ListItem, PROGRESS_H,
-    PageBars, PageLayout, PageMeasure, PageRow, RowKind, TypesetJob, code_line, code_size,
-    heading_line, heading_size, page_column, page_pad, text_line,
+    BUTTON_H, CODE_PAD_X, CODE_PAD_Y, CodeLines, LIST_GAP, LIST_MARKER_GAP, Labels, LayoutKey,
+    ListItem, PROGRESS_H, PageBars, PageLayout, PageMeasure, PageRow, RowKind, TypesetJob,
+    code_line, code_size, heading_line, heading_size, page_column, page_pad, text_line,
 };
 
 /// 多行输入框显示的最少和最多行数，文字折行后的行数在这个范围内时框随之长高。
@@ -1411,7 +1411,7 @@ fn draw_row(
                         if !seamless {
                             field_box(app, frame, rect, app.palette.editor_bg, false, false);
                         }
-                        let inset = if seamless { 4.0 } else { DIALOG_FIELD_INSET };
+                        let inset = if seamless { 6.0 } else { DIALOG_FIELD_INSET };
                         let text = rect.inset(inset, 0.0);
                         ui_text(frame, app, text.x, text, label, app.palette.text_dim, text);
                     });
@@ -1592,7 +1592,7 @@ fn draw_input(
             let text = rect.inset(DIALOG_FIELD_INSET, 0.0);
             return draw_form_field(app, frame, text, &mut input.field, placeholder, focused);
         }
-        let inset = if seamless { 4.0 } else { DIALOG_FIELD_INSET };
+        let inset = if seamless { 6.0 } else { DIALOG_FIELD_INSET };
         let text = rect.inset(inset, FIELD_PAD);
         cache.draw(app, frame, text, input, placeholder, focused)
     });
@@ -1612,25 +1612,43 @@ fn draw_code(
     area: Rect,
 ) {
     let p = &app.palette;
-    // 底色与 Markdown 预览中的代码块相同。
+    // 底色与细边框和卡片体系保持一致。
     let fill = p.text.alpha(if p.dark { 0.05 } else { 0.04 });
     frame.rect_clipped(rect, 6.0, fill, area);
+    frame.stroke_rounded(
+        rect.inset(0.5, 0.5),
+        5.5,
+        cpui_render::StrokeStyle::new(1.0),
+        p.separator,
+        area,
+    );
     let size = app.fonts.ui;
     let (font, line) = (Font::mono(code_size(size)), code_line(size));
     let m = frame.metrics(font);
-    let (x, top) = (rect.x + size, rect.y + size);
-    let skipped = ((area.y - top) / line).floor().max(0.0) as usize;
+    let (x, top) = (rect.x + CODE_PAD_X, rect.y + CODE_PAD_Y);
+    let text_clip = if action.is_some() {
+        Rect::new(rect.x, rect.y, (rect.w - 34.0).max(0.0), rect.h).intersect(area)
+    } else {
+        area
+    };
+    let skipped = ((text_clip.y - top) / line).floor().max(0.0) as usize;
     for (i, runs) in runs.iter().enumerate().skip(skipped) {
         let row = Rect::new(x, top + i as f32 * line, rect.w, line);
-        if row.y >= area.bottom() {
+        if row.y >= text_clip.bottom() {
             break;
         }
         let baseline = super::baseline_in(row, m.ascent, m.descent);
         for run in runs {
             let band = Rect::new(x + run.x, row.y, row.w, line);
-            paint.highlight(frame, (font, &run.text, run.start), band, area, p.selection);
+            paint.highlight(
+                frame,
+                (font, &run.text, run.start),
+                band,
+                text_clip,
+                p.selection,
+            );
             let at = (x + run.x, baseline);
-            frame.text(font, at, &run.text, p.token(run.kind), area);
+            frame.text(font, at, &run.text, p.token(run.kind), text_clip);
         }
     }
     if let Some(action) = action {

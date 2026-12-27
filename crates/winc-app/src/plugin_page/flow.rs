@@ -659,13 +659,12 @@ impl Flow<'_> {
                 language,
                 action,
             } => {
-                let pad = size;
-                let reserve = if action.is_some() { 28.0 } else { 0.0 };
-                let room = (width - 2.0 * pad - reserve).max(size);
+                let reserve = if action.is_some() { 30.0 } else { 0.0 };
+                let room = (width - 2.0 * CODE_PAD_X - reserve).max(size);
                 let runs = code_runs(text, language, room, size, |font, text| {
                     self.m.text(font, text)
                 });
-                let h = 2.0 * pad + runs.len() as f32 * code_line(size);
+                let h = 2.0 * CODE_PAD_Y + runs.len() as f32 * code_line(size);
                 (RowKind::Code(runs, action.clone()), h, width)
             }
             NodeKind::Link { text, url } => {

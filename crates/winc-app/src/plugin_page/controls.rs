@@ -3,8 +3,8 @@
 use super::*;
 use crate::app::plugins::pages::controls::SelectKind;
 
-/// 紧凑下拉菜单两侧的留白（逻辑像素）。
-pub(crate) const COMPACT_PAD: f32 = 6.0;
+/// 紧凑下拉菜单两侧的留白（逻辑像素），与页面其他交互胶囊保持统一的 8px 呼吸感。
+pub(crate) const COMPACT_PAD: f32 = 8.0;
 /// 紧凑下拉菜单中图标所占的宽度，含与文字之间的间距（逻辑像素）。
 pub(crate) const COMPACT_ICON: f32 = 20.0;
 /// 紧凑下拉菜单中文字与箭头之间的间距（逻辑像素）。
