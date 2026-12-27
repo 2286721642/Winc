@@ -7,7 +7,7 @@
 )]
 
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -31,13 +31,12 @@ const SKIP: [&str; 5] = ["PWD", "OLDPWD", "SHLVL", "_", "WINC_RESOLVING_ENVIRONM
 /// 进程从终端启动时（见 [`super::started_from_terminal`]），直接使用继承来的环境，否则运行一次
 /// 交互式登录 shell，取它打印出的环境：nvm、pyenv 这类版本的初始化通常写在 `.zshrc` 里，只有
 /// 交互式 shell 才会读取。
-/// Windows 上使用继承来的环境与系统当前记录的环境变量合并的结果（见
-/// [`winc_backend::local::environment`]）。运行 shell 最多等待 [`SHELL_TIMEOUT`]，取不到时回退到
+/// Windows 上使用 [`local`] 的结果。运行 shell 最多等待 [`SHELL_TIMEOUT`]，取不到时回退到
 /// 继承来的环境，并在 `PATH` 之后补上存在的常见安装目录。
 pub(super) fn resolve() -> Vars {
     // Windows 上没有登录 shell 的概念。
     if cfg!(not(unix)) || super::started_from_terminal() {
-        return winc_backend::local::environment();
+        return local();
     }
 
     let shell = std::env::var_os("SHELL")
@@ -50,6 +49,41 @@ pub(super) fn resolve() -> Vars {
             eprintln!("winc: 无法取得登录 shell 的环境（{e}），外部程序按默认的 PATH 找");
             fallback()
         }
+    }
+}
+
+/// 返回不运行登录 shell 时所用的环境（见 [`winc_backend::local::environment`]），Windows 上在
+/// `PATH` 末尾补上 fnm 默认版本的 Node 所在的目录。
+///
+/// fnm 只在终端的启动脚本中把 Node 加入 `PATH`，系统记录的环境中没有它。
+pub(super) fn local() -> Vars {
+    let mut vars = winc_backend::local::environment();
+    if cfg!(windows) {
+        add_fnm(&mut vars);
+    }
+    vars
+}
+
+/// 在 `vars` 的 `PATH` 末尾补上 fnm 默认版本的目录，没有设置默认版本时不改变。
+///
+/// fnm 的目录依次为 `FNM_DIR`、`%APPDATA%\fnm` 和 `%USERPROFILE%\.fnm`。
+fn add_fnm(vars: &mut Vars) {
+    let dir = |name, sub| Some(Path::new(super::value_of(vars, name, true)?).join(sub));
+    let default = [
+        dir("FNM_DIR", ""),
+        dir("APPDATA", "fnm"),
+        dir("USERPROFILE", ".fnm"),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|dir| dir.join("aliases").join("default"))
+    .find(|dir| dir.is_absolute() && dir.is_dir());
+    let path = vars
+        .iter_mut()
+        .find(|(name, _)| name.eq_ignore_ascii_case("PATH"));
+    if let (Some(dir), Some((_, path))) = (default, path) {
+        path.push(";");
+        path.push(dir);
     }
 }
 
