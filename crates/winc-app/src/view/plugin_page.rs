@@ -1057,13 +1057,20 @@ fn draw_row(
                 clip,
             );
             let thin = permille.is_none() && caption.iter().next().is_none();
-            let bar_h = if thin { 2.0 } else { PROGRESS_H };
-            let track = Rect::new(x, y + row.h - bar_h, row.w, bar_h);
             let p = &app.palette;
-            let track_color = if thin { p.separator } else { p.switch_off };
-            let radius = bar_h / 2.0;
-            frame.rect_clipped(track, radius, track_color, area);
             let fill = tone.map_or(p.accent, |tone| tone_color(app, tone));
+            let (track, bar_rect, radius) = if thin {
+                let top = y.round();
+                let rule = Rect::new(x, top, row.w, 1.0);
+                frame.rect(rule.intersect(area), p.separator);
+                let band = Rect::new(x, top, row.w, 2.0);
+                (band, band, 1.0)
+            } else {
+                let track = Rect::new(x, y + row.h - PROGRESS_H, row.w, PROGRESS_H);
+                let radius = PROGRESS_H / 2.0;
+                frame.rect_clipped(track, radius, p.switch_off, area);
+                (track, track, radius)
+            };
             match permille {
                 Some(permille) => {
                     let filled = (track.w * f32::from(*permille) / 1000.0).round();
@@ -1073,20 +1080,21 @@ fn draw_row(
                     }
                 }
                 None => {
-                    static EPOCH: std::sync::OnceLock<std::time::Instant> =
-                        std::sync::OnceLock::new();
-                    let t = (EPOCH
-                        .get_or_init(std::time::Instant::now)
-                        .elapsed()
-                        .as_secs_f32()
-                        % 1.2)
-                        / 1.2;
-                    let eased = 0.5 - 0.5 * (t * std::f32::consts::PI).cos();
-                    let span = (track.w * 0.28).clamp(32.0, 180.0).min(track.w);
-                    let start = track.x - span + (track.w + span) * eased;
-                    let bar = Rect::new(start, track.y, span, track.h);
-                    frame.rect_clipped(bar, radius, fill, track.intersect(area));
-                    if track.intersect(area).h > 0.0 {
+                    let clip = bar_rect.intersect(area);
+                    if clip.w > 0.0 && clip.h > 0.0 {
+                        static EPOCH: std::sync::OnceLock<std::time::Instant> =
+                            std::sync::OnceLock::new();
+                        let t = (EPOCH
+                            .get_or_init(std::time::Instant::now)
+                            .elapsed()
+                            .as_secs_f32()
+                            % 1.2)
+                            / 1.2;
+                        let eased = 0.5 - 0.5 * (t * std::f32::consts::PI).cos();
+                        let span = (bar_rect.w * 0.28).clamp(32.0, 180.0).min(bar_rect.w);
+                        let start = bar_rect.x - span + (bar_rect.w + span) * eased;
+                        let bar = Rect::new(start, bar_rect.y, span, bar_rect.h);
+                        frame.rect_clipped(bar, radius, fill, clip);
                         app.request_redraw();
                     }
                 }

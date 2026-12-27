@@ -631,7 +631,7 @@ impl Flow<'_> {
                     return 0.0;
                 };
                 let bar_h = match (permille.is_none(), caption.is_empty()) {
-                    (true, true) => 2.0,
+                    (true, true) => 1.0,
                     _ => PROGRESS_H,
                 };
                 let above = match caption.is_empty() {
