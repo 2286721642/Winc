@@ -885,9 +885,20 @@ fn draw_row(
             click,
             drop,
             selected,
+            hover_reveal,
             full,
             ..
         } => {
+            if *hover_reveal {
+                let shown = region_hovered(app, rect.intersect(area))
+                    || paint
+                        .ring_key()
+                        .is_some_and(|key| container_has_focus(&content.rows, key));
+                if !shown {
+                    push_hit(app, (rect, area), doc, empty_id(), HitKind::Inert);
+                    return;
+                }
+            }
             let base = paint.base;
             let outer_card = paint.in_card;
             if let Some(selected) = card {
@@ -993,6 +1004,8 @@ fn draw_row(
             paint.in_card = outer_card;
             if let Some(id) = click {
                 push_hit(app, (rect, area), doc, Arc::clone(id), HitKind::Region);
+            } else if *hover_reveal {
+                push_hit(app, (rect, area), doc, empty_id(), HitKind::Inert);
             }
             if let Some(id) = drop {
                 push_drop(app, (rect, area), doc, Arc::clone(id));
@@ -1334,6 +1347,17 @@ fn push_link(app: &mut App, (rect, area): (Rect, Rect), doc: DocumentId, target:
 /// 色调 `tone` 所用的颜色。
 pub(super) fn tone_color(app: &App, tone: Tone) -> Color {
     tone.color(&app.palette)
+}
+
+/// 容器内是否包含当前键盘聚焦的控件（用于悬停显现容器支持键盘导航）。
+fn container_has_focus(rows: &[PageRow], key: &str) -> bool {
+    rows.iter().any(|row| {
+        row.holds(key)
+            || match &row.kind {
+                RowKind::Container { content, .. } => container_has_focus(&content.rows, key),
+                _ => false,
+            }
+    })
 }
 
 /// 卡片容器内是否直接包含当前正在输入的输入框（不跨越内层卡片）。

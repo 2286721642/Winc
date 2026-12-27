@@ -190,6 +190,8 @@ pub(crate) enum RowKind {
         click: Option<Arc<str>>,
         /// 是否用选中行的底色绘制，只用于非卡片容器。
         selected: bool,
+        /// 仅在指针悬停或内部控件聚焦时绘制内容。
+        hover_reveal: bool,
         /// 接收放下的文件时发回插件的标识。
         drop: Option<Arc<str>>,
         /// 卡片的选中状态。

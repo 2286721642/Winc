@@ -66,6 +66,12 @@ impl Flow<'_> {
             }
             Widget::Slider { .. } => 272.0,
             Widget::Select {
+                kind: SelectKind::Menu,
+                compact: true,
+                icon: Some(_),
+                ..
+            } => BUTTON_H,
+            Widget::Select {
                 compact: true,
                 options,
                 selected,
@@ -88,7 +94,7 @@ impl Flow<'_> {
                     .fold(0.0f32, f32::max)
                     .ceil();
                 match kind {
-                    SelectKind::Dropdown => (widest + 44.0).max(112.0),
+                    SelectKind::Dropdown | SelectKind::Menu => (widest + 44.0).max(112.0),
                     SelectKind::Buttons => {
                         let slot = (widest + 24.0).max(48.0);
                         columns = ((room / slot) as usize).clamp(1, options.len());

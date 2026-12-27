@@ -70,6 +70,8 @@ impl InputKeys {
 pub(crate) enum SelectKind {
     /// 下拉菜单。
     Dropdown,
+    /// 动作菜单（无勾选状态，点击项即触发）。
+    Menu,
     /// 单选钮。
     Radio,
     /// 单选列表。
@@ -407,7 +409,7 @@ impl PluginPage {
             return None;
         };
         match kind {
-            SelectKind::Dropdown => None,
+            SelectKind::Dropdown | SelectKind::Menu => None,
             SelectKind::Multi if self.controls.cursors.contains_key(id) => {
                 self.controls.cursors.get(id).copied()
             }

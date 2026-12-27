@@ -743,6 +743,7 @@ impl Flow<'_> {
                 anchor_end,
                 grow,
                 center,
+                hover_reveal,
                 backdrop,
                 click,
                 selected,
@@ -756,7 +757,8 @@ impl Flow<'_> {
                 let inherits = card.is_none() && max_height.is_none() && !grows;
                 let click = node.id.clone().filter(|_| *click);
                 let drop = node.id.clone().filter(|_| *drop);
-                let plain = inherits && click.is_none() && drop.is_none() && !*selected;
+                let plain =
+                    inherits && click.is_none() && drop.is_none() && !*selected && !*hover_reveal;
                 let centers = !*row && (*center || inherits && self.center);
                 let outer_center = std::mem::replace(&mut self.center, centers);
                 let mut layout = |flow: &mut Self, pos, out: &mut Vec<PageRow>| match row {
@@ -841,6 +843,7 @@ impl Flow<'_> {
                         click,
                         drop,
                         selected: *selected,
+                        hover_reveal: *hover_reveal,
                         card: *card,
                         pad,
                         backdrop,
