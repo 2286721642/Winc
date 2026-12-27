@@ -35,7 +35,7 @@ use crate::plugin_page::{
 };
 
 /// 多行输入框显示的最少和最多行数，文字折行后的行数在这个范围内时框随之长高。
-const FIELD_LINES: (usize, usize) = (3, 12);
+const FIELD_LINES: (usize, usize) = (4, 12);
 /// 多行输入框中文字到框上下边缘的距离（逻辑像素）。
 const FIELD_PAD: f32 = 2.0;
 /// 容器内的控件的焦点环可以超出容器绘制范围的距离（逻辑像素）。
@@ -359,6 +359,8 @@ struct RowPaint {
     background: bool,
     /// 页面的底色。
     base: Color,
+    /// 当前是否正绘制在卡片容器内：其中的多行输入框直接融入卡片，不再重复画内层边框。
+    in_card: bool,
     /// 页面是否停靠在侧栏、面板等处。这样的页面中，占满正文列的树形列表铺到页面两侧。
     docked: bool,
     bars: PageBars,
@@ -764,6 +766,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         editing_room,
         background: background.is_some(),
         base,
+        in_card: false,
         docked,
         hscroll,
         shown: std::mem::take(&mut layout.shown),
@@ -886,12 +889,22 @@ fn draw_row(
             ..
         } => {
             let base = paint.base;
+            let outer_card = paint.in_card;
             if let Some(selected) = card {
                 let p = &app.palette;
                 paint.base = base.mix(p.text, if p.dark { 0.05 } else { 0.035 });
-                let border = if *selected { p.accent } else { p.popup_border };
+                let typing_inside = paint
+                    .typing
+                    .as_deref()
+                    .is_some_and(|key| card_has_typing(&content.rows, key));
+                let border = if *selected || typing_inside {
+                    p.accent
+                } else {
+                    p.popup_border
+                };
                 frame.rect_clipped(rect, 8.0, paint.base, area);
                 frame.stroke_rounded(rect, 8.0, cpui_render::StrokeStyle::new(1.0), border, area);
+                paint.in_card = true;
             }
             let radius = if card.is_some() { 8.0 } else { RADIUS_ROW };
             if *selected {
@@ -970,6 +983,7 @@ fn draw_row(
             paint.area = area;
             paint.ring = outer;
             paint.base = base;
+            paint.in_card = outer_card;
             if let Some(id) = click {
                 push_hit(app, (rect, area), doc, Arc::clone(id), HitKind::Region);
             }
@@ -1173,13 +1187,16 @@ fn draw_row(
             if let Some(cache) = paint.wraps.get_mut(&**id)
                 && let Some(input) = paint.inputs.get_mut(cache.index)
             {
+                let seamless = input.field.is_multiline() && paint.in_card;
                 if !focused
                     && input.field.is_multiline()
                     && rect.inset(0.0, FIELD_PAD).intersect(area).h <= 0.0
                 {
-                    frame.within(area, |frame| {
-                        field_box(app, frame, rect, app.palette.editor_bg, false, false)
-                    });
+                    if !seamless {
+                        frame.within(area, |frame| {
+                            field_box(app, frame, rect, app.palette.editor_bg, false, false)
+                        });
+                    }
                     return;
                 }
                 let preedit = if focused {
@@ -1197,8 +1214,11 @@ fn draw_row(
                         t!("plugin-page-field-show")
                     };
                     frame.within(area, |frame| {
-                        field_box(app, frame, rect, app.palette.editor_bg, false, false);
-                        let text = rect.inset(DIALOG_FIELD_INSET, 0.0);
+                        if !seamless {
+                            field_box(app, frame, rect, app.palette.editor_bg, false, false);
+                        }
+                        let inset = if seamless { 2.0 } else { DIALOG_FIELD_INSET };
+                        let text = rect.inset(inset, 0.0);
                         ui_text(frame, app, text.x, text, label, app.palette.text_dim, text);
                     });
                     let pane = paint.background.then_some(app.editor.panes.focused);
@@ -1227,6 +1247,7 @@ fn draw_row(
                         placeholder,
                         (rect, area, paint.ring),
                         focused,
+                        seamless,
                     );
                 });
                 paint.room = paint.room.saturating_sub(cache.bytes());
@@ -1287,6 +1308,19 @@ pub(super) fn tone_color(app: &App, tone: Tone) -> Color {
     tone.color(&app.palette)
 }
 
+/// 卡片容器内是否直接包含当前正在输入的输入框（不跨越内层卡片）。
+fn card_has_typing(rows: &[PageRow], key: &str) -> bool {
+    rows.iter().any(|row| match &row.kind {
+        RowKind::Input { id, caption, .. } => !caption.disabled && **id == *key,
+        RowKind::Container {
+            card: None,
+            content,
+            ..
+        } => card_has_typing(&content.rows, key),
+        _ => false,
+    })
+}
+
 /// 绘制输入框并更新输入法光标位置。
 fn draw_input(
     app: &mut App,
@@ -1295,16 +1329,20 @@ fn draw_input(
     placeholder: &str,
     (rect, area, ring): (Rect, Rect, Rect),
     focused: bool,
+    seamless: bool,
 ) {
-    frame.within(ring, |frame| {
-        field_box(app, frame, rect, app.palette.editor_bg, focused, false)
-    });
+    if !seamless {
+        frame.within(ring, |frame| {
+            field_box(app, frame, rect, app.palette.editor_bg, focused, false)
+        });
+    }
     let caret = frame.within(area, |frame| {
         if !input.field.is_multiline() {
             let text = rect.inset(DIALOG_FIELD_INSET, 0.0);
             return draw_form_field(app, frame, text, &mut input.field, placeholder, focused);
         }
-        let text = rect.inset(DIALOG_FIELD_INSET, FIELD_PAD);
+        let inset = if seamless { 2.0 } else { DIALOG_FIELD_INSET };
+        let text = rect.inset(inset, FIELD_PAD);
         cache.draw(app, frame, text, input, placeholder, focused)
     });
     if focused {
