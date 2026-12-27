@@ -896,6 +896,13 @@ fn draw_row(
                 let typing_inside = paint
                     .typing
                     .as_deref()
+                    .filter(|key| {
+                        paint
+                            .wraps
+                            .get(*key)
+                            .and_then(|c| paint.inputs.get(c.index))
+                            .is_some_and(|input| input.field.is_multiline())
+                    })
                     .is_some_and(|key| card_has_typing(&content.rows, key));
                 let border = if *selected || typing_inside {
                     p.accent
@@ -994,7 +1001,6 @@ fn draw_row(
         RowKind::Heading(lines) => {
             let font = Font::ui(heading_size(size)).bold();
             draw_lines(
-                app,
                 frame,
                 (lines.iter().map(|(_, text)| text), font, heading_line(size)),
                 (x, y),
@@ -1040,7 +1046,6 @@ fn draw_row(
             let accent = app.palette.accent;
             let font = Font::ui(size);
             draw_lines(
-                app,
                 frame,
                 (lines.iter().map(|(_, text)| text), font, text_line(size)),
                 (x, y),
@@ -1063,7 +1068,6 @@ fn draw_row(
         } => {
             let font = Font::ui(size);
             draw_lines(
-                app,
                 frame,
                 (caption.iter().map(|(_, text)| text), font, text_line(size)),
                 (x, y),
@@ -1402,16 +1406,9 @@ fn draw_list(
         if top + h > area.y {
             let marker = std::iter::once(item.marker.as_str());
             let at = left + indent - LIST_MARKER_GAP - frame.measure(font, &item.marker);
-            draw_lines(
-                app,
-                frame,
-                (marker, font, line),
-                (at, top),
-                p.text_muted,
-                area,
-            );
+            draw_lines(frame, (marker, font, line), (at, top), p.text_muted, area);
             let body = (item.lines.iter().map(|(_, text)| text), font, line);
-            draw_lines(app, frame, body, (left + indent, top), p.text, area);
+            draw_lines(frame, body, (left + indent, top), p.text, area);
         }
         top += h + LIST_GAP;
     }
@@ -1419,7 +1416,6 @@ fn draw_list(
 
 /// 从 (`left`, `y`) 起逐行绘制 `lines`，每行高 `line` 逻辑像素，只绘制与 `area` 相交的行。
 fn draw_lines<'a>(
-    _app: &App,
     frame: &mut Frame<'_>,
     (lines, font, line): (impl Iterator<Item = &'a str>, Font, f32),
     (left, y): (f32, f32),
