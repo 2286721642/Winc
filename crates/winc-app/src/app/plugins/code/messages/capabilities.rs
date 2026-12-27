@@ -334,9 +334,12 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("separator", "id bleed"),
                 (
                     "button",
-                    "id text primary subtle disabled tooltip icon compact",
+                    "id text primary subtle style dismiss disabled tooltip icon compact",
                 ),
-                ("code", "id text language editable label disabled tooltip"),
+                (
+                    "code",
+                    "id text language editable label disabled tooltip action action.id action.icon action.tooltip",
+                ),
                 ("link", "id text url"),
                 ("list", "id items ordered"),
                 ("progress", "id kind value text tone bleed"),
@@ -347,7 +350,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("checkbox", "id label tooltip disabled value toggle"),
                 (
                     "select",
-                    "id label tooltip disabled kind options value compact icon opens",
+                    "id label tooltip disabled kind options options.label options.group value compact icon opens",
                 ),
                 (
                     "slider",
@@ -368,9 +371,12 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "box",
-                    "id direction gap children style selected maxHeight anchor grow align activate backdrop click drop reveal",
+                    "id direction gap children style selected maxHeight anchor grow align activate backdrop click drop reveal open float",
                 ),
-                ("tabs", "id kind titles children selected bleed"),
+                (
+                    "tabs",
+                    "id kind titles children selected bleed loading closable",
+                ),
                 (
                     "tree",
                     "id selected items items.id items.text items.detail items.icon items.file items.mark items.count items.tooltip items.expanded items.expandable items.items",
@@ -384,7 +390,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("select", "value"),
                 ("slider", "value"),
                 ("play", "value playing repeat"),
-                ("tabs", "selected"),
+                ("tabs", "selected close"),
                 ("tree", "selected expanded"),
             ]),
         ),

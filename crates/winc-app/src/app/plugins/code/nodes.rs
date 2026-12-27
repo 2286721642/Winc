@@ -323,7 +323,12 @@ fn exceeds_limits(item: &Json) -> bool {
         }
         "text" => over("text", MAX_RICH),
         "code" => {
-            over("language", MAX_LANGUAGE) || (!flag(item, "editable") && over("text", MAX_TEXT))
+            over("language", MAX_LANGUAGE)
+                || (!flag(item, "editable") && over("text", MAX_TEXT))
+                || item.get("action").is_some_and(|act| {
+                    act.get("id").is_some_and(|s| long(s, MAX_ID))
+                        || act.get("tooltip").is_some_and(|s| long(s, MAX_TOOLTIP))
+                })
         }
         "heading" | "button" | "progress" | "link" => over("text", MAX_TEXT),
         "list" => strings("items", MAX_LIST_ITEMS, MAX_TEXT),
