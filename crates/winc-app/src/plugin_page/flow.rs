@@ -1079,7 +1079,6 @@ impl Flow<'_> {
                     if let Some((shown, reveal)) = animated
                         && shown == at
                     {
-                        top += (HEAD_GAP * reveal).round();
                         let left_inset = RAIL_PAD.min((width - 1.0).max(0.0));
                         let inner = (width - left_inset).max(1.0);
                         let pad = 2.0;
@@ -1096,51 +1095,54 @@ impl Flow<'_> {
                         if let Some(level) = level {
                             self.route[level] = 0;
                         }
-                        let content = Laid {
-                            widths: Vec::new(),
-                            anchors: Vec::new(),
-                            bounds: Laid::bounds(&nested),
-                            rows: nested,
-                            h,
-                            fields: Vec::new(),
-                            sections: Vec::new(),
-                            images: HashMap::new(),
-                        };
-                        let natural = h + 2.0 * pad;
-                        let height = if reveal < 1.0 {
-                            (natural * reveal).round().max(1.0)
-                        } else {
-                            natural
-                        };
-                        rows.push(PageRow {
-                            anchor: self.anchor,
-                            target: None,
-                            x,
-                            y: top,
-                            h: height,
-                            w: width,
-                            kind: RowKind::Container {
-                                end: false,
-                                grow: false,
-                                middle: None,
-                                key: None,
-                                click: None,
-                                drop: None,
-                                selected: false,
-                                hover_reveal: false,
-                                card: None,
-                                surface: false,
-                                rail: true,
-                                flush: false,
-                                float_above: false,
-                                reveal,
-                                pad,
-                                backdrop: None,
-                                full: false,
-                                content: Arc::new(content),
-                            },
-                        });
-                        top += height;
+                        if !nested.is_empty() {
+                            top += (HEAD_GAP * reveal).round();
+                            let content = Laid {
+                                widths: Vec::new(),
+                                anchors: Vec::new(),
+                                bounds: Laid::bounds(&nested),
+                                rows: nested,
+                                h,
+                                fields: Vec::new(),
+                                sections: Vec::new(),
+                                images: HashMap::new(),
+                            };
+                            let natural = h + 2.0 * pad;
+                            let height = if reveal < 1.0 {
+                                (natural * reveal).round().max(1.0)
+                            } else {
+                                natural
+                            };
+                            rows.push(PageRow {
+                                anchor: self.anchor,
+                                target: None,
+                                x,
+                                y: top,
+                                h: height,
+                                w: width,
+                                kind: RowKind::Container {
+                                    end: false,
+                                    grow: false,
+                                    middle: None,
+                                    key: None,
+                                    click: None,
+                                    drop: None,
+                                    selected: false,
+                                    hover_reveal: false,
+                                    card: None,
+                                    surface: false,
+                                    rail: true,
+                                    flush: false,
+                                    float_above: false,
+                                    reveal,
+                                    pad,
+                                    backdrop: None,
+                                    full: false,
+                                    content: Arc::new(content),
+                                },
+                            });
+                            top += height;
+                        }
                     }
                 } else if open == Some(at) {
                     top += HEAD_GAP;
