@@ -124,9 +124,9 @@ fn draw_rotating_chevron(
 ) {
     let (sin, cos) = angle.sin_cos();
     let rot = |dx: f32, dy: f32| (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos);
-    let p0 = rot(-1.6, -3.2);
-    let p1 = rot(1.8, 0.0);
-    let p2 = rot(-1.6, 3.2);
+    let p0 = rot(-2.2, -3.8);
+    let p1 = rot(2.0, 0.0);
+    let p2 = rot(-2.2, 3.8);
     let strokes = [
         cpui_render::Stroke::Line(p0.0, p0.1, p1.0, p1.1),
         cpui_render::Stroke::Line(p1.0, p1.1, p2.0, p2.1),

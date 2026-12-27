@@ -68,8 +68,8 @@ pub(crate) const CODE_PAD_X: f32 = 10.0;
 pub(crate) const CODE_PAD_Y: f32 = 8.0;
 /// 左侧竖线引导轨容器的左缩进（逻辑像素），与披露箭头及 16px 工具图标文字齐平。
 pub(crate) const RAIL_PAD: f32 = 30.0;
-/// 轻量内联披露折叠标题的高度（逻辑像素）。
-pub(crate) const DISCLOSURE_H: f32 = 24.0;
+/// 轻量内联披露折叠标题的高度（逻辑像素），与单行交互工具行保持一致（28px）。
+pub(crate) const DISCLOSURE_H: f32 = 28.0;
 pub(crate) const TAB_H: f32 = 30.0;
 /// 列表相邻两项之间的间距（逻辑像素）。
 pub(crate) const LIST_GAP: f32 = 4.0;
