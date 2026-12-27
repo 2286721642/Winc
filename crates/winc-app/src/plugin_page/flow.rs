@@ -13,7 +13,7 @@ use super::*;
 use crate::app::plugins::pages::{
     MAX_BOX, NodeKind, Nodes, PageNode, link_key, tab_title, tabs_key, title_mark,
 };
-use winc_theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W, DIALOG_FIELD_H};
+use winc_theme::{DIALOG_BUTTON_PAD, DIALOG_BUTTON_W};
 
 /// 同一排相邻两个按钮之间的间距（逻辑像素）。
 const BUTTON_GAP: f32 = 8.0;
@@ -697,7 +697,7 @@ impl Flow<'_> {
                         });
                         h
                     }
-                    false => DIALOG_FIELD_H,
+                    false => BUTTON_H,
                 };
                 let kind = RowKind::Input {
                     caption: caption.clone(),

@@ -1347,13 +1347,14 @@ fn draw_list(
 
 /// 从 (`left`, `y`) 起逐行绘制 `lines`，每行高 `line` 逻辑像素，只绘制与 `area` 相交的行。
 fn draw_lines<'a>(
-    app: &App,
+    _app: &App,
     frame: &mut Frame<'_>,
     (lines, font, line): (impl Iterator<Item = &'a str>, Font, f32),
     (left, y): (f32, f32),
     color: Color,
     area: Rect,
 ) {
+    let m = frame.metrics(font);
     let skipped = ((area.y - y) / line).floor().max(0.0) as usize;
     for (i, text) in lines.enumerate().skip(skipped) {
         let row = Rect::new(left, y + i as f32 * line, area.w, line);
@@ -1361,7 +1362,7 @@ fn draw_lines<'a>(
             break;
         }
         if !text.is_empty() {
-            let baseline = ui_baseline(app, row, font.size);
+            let baseline = super::baseline_in(row, m.ascent, m.descent);
             frame.text(font, (left, baseline), text, color, area);
         }
     }
