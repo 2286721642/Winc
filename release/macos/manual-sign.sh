@@ -29,14 +29,27 @@ work_root="$root/target/manual-sign"
 fail() { echo "manual-sign: $*" >&2; exit 1; }
 need_cmd() { command -v "$1" >/dev/null 2>&1 || fail "missing required command: $1"; }
 
-mounts=()
+# Resolve a user-supplied file or directory path before `cd "$root"` so relative paths from any
+# working directory stay valid.
+resolve_path() {
+  local p="$1"
+  [[ -e "$p" ]] || fail "not found: $p"
+  if [[ -d "$p" ]]; then
+    (cd "$p" && pwd -P)
+  else
+    printf '%s/%s\n' "$(cd "$(dirname "$p")" && pwd -P)" "$(basename "$p")"
+  fi
+}
+
+active_mount=""
 tmps=()
 cleanup() {
   local p
-  for p in ${mounts[@]+"${mounts[@]}"}; do
-    hdiutil detach -quiet "$p" || hdiutil detach -force -quiet "$p" || true
-    rmdir "$p" 2>/dev/null || true
-  done
+  if [[ -n "$active_mount" ]]; then
+    hdiutil detach -quiet "$active_mount" || hdiutil detach -force -quiet "$active_mount" || true
+    rmdir "$active_mount" 2>/dev/null || true
+    active_mount=""
+  fi
   for p in ${tmps[@]+"${tmps[@]}"}; do
     rm -rf "$p" || true
   done
@@ -103,8 +116,8 @@ case "$cmd" in
     ;;
 
   wrap-dmg)
-    input="${1:?usage: manual-sign.sh wrap-dmg <signed-app.zip|signed.app>}"
-    [[ -e "$input" ]] || fail "not found: $input"
+    raw_input="${1:?usage: manual-sign.sh wrap-dmg <signed-app.zip|signed.app>}"
+    input="$(resolve_path "$raw_input")"
     need_cmd cargo; need_cmd ditto; need_cmd codesign; need_cmd xcrun; need_cmd lipo; need_cmd plutil; need_cmd zip
     cd "$root"
 
@@ -149,6 +162,13 @@ case "$cmd" in
     shift
     (($# >= 1)) || fail "provide at least one signed .dmg or .dmg.zip"
     need_cmd gh; need_cmd node; need_cmd ditto; need_cmd hdiutil; need_cmd codesign; need_cmd lipo; need_cmd plutil
+
+    inputs=()
+    for raw_item in "$@"; do
+      resolved="$(resolve_path "$raw_item")"
+      [[ -f "$resolved" ]] || fail "not a file: $raw_item"
+      inputs+=("$resolved")
+    done
     cd "$root"
 
     [[ "$run_id" =~ ^[0-9]+$ ]] || fail "run_id must be numeric (got '$run_id')"
@@ -170,24 +190,26 @@ case "$cmd" in
     uploads=()
     release_version=""
 
-    for item in "$@"; do
-      [[ -f "$item" ]] || fail "not found: $item"
+    for item in "${inputs[@]}"; do
       if [[ "$item" == *.zip ]]; then
         ex="$(mktemp -d)"
         tmps+=("$ex")
         ditto -x -k "$item" "$ex"
-        dmg="$(find "$ex" -name '*.dmg' -type f | head -n 1)"
-        [[ -s "$dmg" ]] || fail "no .dmg found inside $item"
+        dmgs=()
+        while IFS= read -r found; do
+          [[ -n "$found" ]] && dmgs+=("$found")
+        done < <(find "$ex" -path '*/__MACOSX' -prune -o -type f -name '*.dmg' ! -name '._*' -print)
+        ((${#dmgs[@]} == 1)) && [[ -s "${dmgs[0]}" ]] || fail "expected one .dmg inside $item (found ${#dmgs[@]})"
+        dmg="${dmgs[0]}"
       elif [[ "$item" == *.dmg ]]; then
         dmg="$item"
       else
         fail "expected .dmg or .dmg.zip (got $item)"
       fi
 
-      mount="$(mktemp -d)"
-      mounts+=("$mount")
-      hdiutil attach -nobrowse -noautoopen -readonly -quiet -mountpoint "$mount" "$dmg"
-      apps=("$mount"/*.app)
+      active_mount="$(mktemp -d)"
+      hdiutil attach -nobrowse -noautoopen -readonly -quiet -mountpoint "$active_mount" "$dmg"
+      apps=("$active_mount"/*.app)
       ((${#apps[@]} == 1)) && [[ -d "${apps[0]}" ]] || fail "expected one .app inside $dmg"
       app="${apps[0]}"
       team="$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p' || true)"
@@ -201,9 +223,9 @@ case "$cmd" in
       esac
       LC_ALL=C grep -aqF -- "$WINC_REMOTE_SERVERS" "$app/Contents/MacOS/winc" \
         || fail "$dmg does not match WINC_REMOTE_SERVERS from run $run_id"
-      hdiutil detach -quiet "$mount"
-      rmdir "$mount"
-      mounts=("${mounts[@]:0:${#mounts[@]}-1}")
+      hdiutil detach -quiet "$active_mount"
+      rmdir "$active_mount"
+      active_mount=""
 
       if [[ -z "$release_version" ]]; then
         release_version="$version"
@@ -232,9 +254,11 @@ case "$cmd" in
       if (matches[0]) process.stdout.write(String(matches[0].id));
     ')"
 
+    prerelease=false
+    [[ "$release_version" == *-* ]] && prerelease=true
     if [[ -z "$draft_id" ]]; then
       gh api --method POST "repos/$repo/releases" --input - <<JSON >/dev/null
-{"tag_name":"$tag","target_commitish":"$run_sha","name":"$tag","draft":true,"prerelease":false,"body":""}
+{"tag_name":"$tag","target_commitish":"$run_sha","name":"$tag","draft":true,"prerelease":$prerelease,"body":""}
 JSON
       echo "Created draft release $tag pinned to ${run_sha:0:12}."
     else

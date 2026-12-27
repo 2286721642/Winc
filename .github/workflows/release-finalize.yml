@@ -68,7 +68,7 @@ jobs:
             -f run_id="$RUN_ID" \
             -f release_tag="$RELEASE_TAG" \
             -f macos_runner="$MACOS_RUNNER"
-          echo "Finalize for run $RUN_ID dispatched on $target_ref." >> "$GITHUB_STEP_SUMMARY"
+          echo "Finalize for run ${RUN_ID:-auto} dispatched on $target_ref." >> "$GITHUB_STEP_SUMMARY"
 
   prepare:
     name: Prepare shared inputs
