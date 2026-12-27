@@ -196,6 +196,7 @@ impl App {
             Some(root) if winc_editor::same_folder(&root, &folder) => {
                 if let Some(project) = &project {
                     self.apply_project(project);
+                    self.folders_changed();
                 }
                 self.show_files();
             }
@@ -331,6 +332,7 @@ impl App {
         self.apply_compact_folders();
         self.apply_tree_sort_order();
         self.apply_tree_details();
+        self.disk.project_watch = project.as_ref().and_then(|p| p.watch);
         if let Some(project) = &project {
             self.load_project(project);
         }
@@ -512,6 +514,7 @@ impl App {
             });
         }
         self.editor.workspace = None;
+        self.disk.project_watch = None;
         self.panels.tree.scans = Default::default();
         self.prune_config_problems();
         self.code_watch_host();
