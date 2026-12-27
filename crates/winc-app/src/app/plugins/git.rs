@@ -665,7 +665,7 @@ impl App {
                         Err(error) => errors.push(error),
                     }
                 }
-                if self.plugin_install_failed(errors) {
+                if self.plugin_install_failed(errors, !prepared.is_empty()) {
                     if let Some(plugins) = &mut self.plugins {
                         plugins.updates.pending.extend(prepared);
                     }
@@ -687,7 +687,7 @@ impl App {
                         DialogPart::Branch
                     };
                     self.request_redraw();
-                } else if self.plugin_install_failed(vec![error]) {
+                } else if self.plugin_install_failed(vec![error], false) {
                     return;
                 }
             }

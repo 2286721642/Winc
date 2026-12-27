@@ -1452,7 +1452,7 @@ impl App {
             Ok(PluginOperation::Created(result)) => self.new_plugin_created(result),
             Ok(_) => {}
             Err(error) => {
-                if !self.plugin_install_failed(vec![error]) {
+                if !self.plugin_install_failed(vec![error], false) {
                     self.plugin_update_installed(None);
                 }
             }
