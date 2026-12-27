@@ -66,6 +66,11 @@ impl App {
                     }
                 }
             }
+            MenuTarget::PageImage(doc, source) => {
+                if command == MenuCommand::CopyImage {
+                    self.copy_page_image(doc, &source);
+                }
+            }
             MenuTarget::PreviewProviders(doc, choices, _) => {
                 if self.editor.active().is_some_and(|d| d.id == doc)
                     && let MenuCommand::PageOption(i) = command

@@ -13,6 +13,8 @@ pub enum MenuTarget {
     ),
     /// 页面文字所在的标签和可选的输入框内容版本。
     PageCopy(DocumentId, Option<u64>),
+    /// 插件页面上右键点中的图片。
+    PageImage(DocumentId, crate::app::plugins::pages::MediaSource),
     /// 插件页面下拉菜单的标签、标识、打开时的选项和选中项。
     PageSelect(DocumentId, String, std::sync::Arc<[String]>, Option<u16>),
     /// 点击插件的标注后弹出的菜单。
