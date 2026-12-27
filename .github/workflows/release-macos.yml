@@ -89,7 +89,9 @@ jobs:
         run: |
           expected_arch=$([[ "$ARCH" == arm64 ]] && echo arm64 || echo x86_64)
           for binary in "target/$TARGET/release/winc" "target/$TARGET/release/winc-pty"; do
-            file -b "$binary" | grep -q "Mach-O 64-bit executable $expected_arch"
+            desc="$(file -b "$binary")"
+            echo "$(basename "$binary"): $desc"
+            echo "$desc" | grep -Eq "Mach-O 64-bit (executable $expected_arch|$expected_arch executable)"
           done
       - name: Stage compiled binaries
         run: |
@@ -263,7 +265,7 @@ jobs:
           The Rust binaries are already compiled in artifact \`macos-compiled-$ARCH\`.
 
           - **Retry in CI**: Click **Re-run failed jobs** to retry only \`Package and sign\` without recompiling.
-          - **Sign locally**: Download artifact \`macos-unsigned-$ARCH\`, sign & notarize locally into \`Winc-$version-macos-$ARCH.dmg\`, upload it to the draft release for \`v$version\`, and run **Release · Finalize** with \`release_tag: v$version\` and \`run_id: ${GITHUB_RUN_ID}\`.
+          - **Sign locally**: Download artifact \`macos-unsigned-$ARCH\`, sign & notarize locally into \`Winc-$version-macos-$ARCH.dmg\`, upload it to the draft release for \`v$version\`, and run **Release · Finalize** with \`run_id: ${GITHUB_RUN_ID}\`.
           EOF
           fi
       - name: Upload unsigned fallback artifacts

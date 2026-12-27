@@ -3,26 +3,30 @@ name: Release · Finalize
 # Complete a release after signing one or both macOS DMGs locally:
 #   1. Download `macos-unsigned-{arm64,x64}` from the failed `Release` run (or sign your own copy).
 #   2. Sign and notarize locally into `Winc-<version>-macos-{arm64,x64}.dmg` and upload them to the
-#      draft release for `<release_tag>`.
-#   3. Run this workflow with `release_tag` and `run_id` (the `Release` workflow run ID).
+#      draft release for `v<version>`.
+#   3. Run this workflow with `run_id` (the `Release` workflow run ID). Leave `release_tag` empty
+#      for standard `main` draft releases (where the public tag does not exist yet), or pass a tag
+#      explicitly (e.g. a nightly tag).
 #
 # For each macOS architecture, CI reuses `release-assets-macos-<arch>` from `run_id` when it
 # already succeeded; otherwise it downloads the locally signed DMG from the draft release, runs
 # strict Developer ID + notarization + Gatekeeper + remote-server-manifest verification on macOS,
 # signs and cross-verifies the Sparkle appcast, merges the Linux/Windows/Server assets from
-# `run_id`, recomputes SHA256SUMS, and updates the draft release.
+# `run_id`, recomputes SHA256SUMS, and updates the draft release (pinning `target_commitish` to
+# `run_id`'s commit so GitHub creates the public tag atomically only when published).
 
 on:
   workflow_dispatch:
     inputs:
-      release_tag:
-        description: "Release tag to finalize (e.g. v0.4.0)"
-        required: true
-        type: string
       run_id:
-        description: "Workflow run ID of the Release run for this tag"
+        description: "Workflow run ID of the Release run to finalize"
         required: true
         type: string
+      release_tag:
+        description: "Optional tag (e.g. v0.4.0); leave empty to finalize the current main draft release"
+        required: false
+        type: string
+        default: ""
       macos_runner:
         description: "Runner for macOS verification and appcast signing; auto follows RELEASE_MACOS_RUNNER"
         type: choice
@@ -38,10 +42,10 @@ concurrency:
 
 jobs:
   dispatch:
-    name: Dispatch finalize on tag
+    name: Dispatch finalize on release ref
     if: >-
       github.repository == 'DEEIX-AI/Winc'
-      && inputs.release_tag != '' && github.ref_type != 'tag'
+      && github.ref != 'refs/heads/main' && github.ref_type != 'tag'
     runs-on: ubuntu-24.04
     permissions:
       actions: write
@@ -54,20 +58,26 @@ jobs:
           RUN_ID: ${{ inputs.run_id }}
           MACOS_RUNNER: ${{ inputs.macos_runner }}
         run: |
-          gh workflow run release-finalize.yml --ref "refs/tags/$RELEASE_TAG" \
-            -f release_tag="$RELEASE_TAG" \
+          set -euo pipefail
+          target_ref="refs/heads/main"
+          if [[ -n "$RELEASE_TAG" ]] && gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            target_ref="refs/tags/$RELEASE_TAG"
+          fi
+          gh workflow run release-finalize.yml --ref "$target_ref" \
             -f run_id="$RUN_ID" \
+            -f release_tag="$RELEASE_TAG" \
             -f macos_runner="$MACOS_RUNNER"
-          echo "Finalize for $RELEASE_TAG (run $RUN_ID) dispatched in its tag context." >> "$GITHUB_STEP_SUMMARY"
+          echo "Finalize for run $RUN_ID dispatched on $target_ref." >> "$GITHUB_STEP_SUMMARY"
 
   prepare:
     name: Prepare shared inputs
     if: >-
       github.repository == 'DEEIX-AI/Winc'
-      && github.ref_type == 'tag'
+      && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
     uses: ./.github/workflows/release-prepare.yml
     with:
-      release-tag: ${{ inputs.release_tag || github.ref_name }}
+      release-tag: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+      publish-main: ${{ github.ref == 'refs/heads/main' }}
 
   validate:
     name: Validate source release run
@@ -99,7 +109,7 @@ jobs:
             throw new Error(`run ${run.id} is ${run.path}, expected .github/workflows/release.yml`);
           }
           if (run.head_sha !== process.env.SOURCE_SHA) {
-            throw new Error(`run ${run.id} built ${run.head_sha}, expected tag commit ${process.env.SOURCE_SHA}`);
+            throw new Error(`run ${run.id} built ${run.head_sha}, expected release commit ${process.env.SOURCE_SHA}`);
           }
           const pages = JSON.parse(process.env.ARTIFACTS_JSON);
           const names = new Set(

@@ -74,6 +74,7 @@ jobs:
     uses: ./.github/workflows/release-prepare.yml
     with:
       release-tag: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+      publish-main: ${{ github.ref == 'refs/heads/main' && (inputs.targets == '' || inputs.targets == 'all') }}
 
   remote-servers:
     name: Remote servers
@@ -110,8 +111,12 @@ jobs:
             file -b "$binary" | grep -q '^ELF 64-bit'
           done
           darwin=target/remote-server/winc-server-Darwin
-          file -b "$darwin-arm64" | grep -q 'Mach-O 64-bit executable arm64'
-          file -b "$darwin-x86_64" | grep -q 'Mach-O 64-bit executable x86_64'
+          for arch in arm64 x86_64; do
+            desc="$(file -b "$darwin-$arch")"
+            echo "$(basename "$darwin-$arch"): $desc"
+            # Linux `file` prints "Mach-O 64-bit arm64 executable"; macOS prints "Mach-O 64-bit executable arm64".
+            echo "$desc" | grep -Eq "Mach-O 64-bit (executable $arch|$arch executable)"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: remote-servers
