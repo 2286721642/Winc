@@ -657,6 +657,7 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
                 subtle,
                 bleed: !accordion && flag(item, "bleed"),
                 loading: !accordion && flag(item, "loading"),
+                closable: !accordion && flag(item, "closable"),
                 titles: Arc::new(titles),
                 selected,
                 children: Default::default(),

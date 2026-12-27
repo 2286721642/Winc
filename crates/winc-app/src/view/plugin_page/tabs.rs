@@ -18,7 +18,14 @@ pub(super) fn draw_strip(
     app: &mut App,
     frame: &mut Frame<'_>,
     paint: &mut RowPaint,
-    (key, titles, open, bleed, loading): (&Arc<str>, &[TabTitle], Option<u16>, bool, bool),
+    (key, titles, open, bleed, loading, closable): (
+        &Arc<str>,
+        &[TabTitle],
+        Option<u16>,
+        bool,
+        bool,
+        bool,
+    ),
     rect: Rect,
 ) {
     let (size, area) = (app.fonts.ui, paint.area);
@@ -36,15 +43,52 @@ pub(super) fn draw_strip(
     for (at, title) in titles.iter().enumerate() {
         let tab = Rect::new(rect.x + title.x, rect.y + title.y, title.w, TAB_H);
         let chosen = open == Some(at as u16);
-        let hovered = app.pointer.hover == Hover::PluginPage(app.hits.plugin_page.len());
+        let base_hit = app.hits.plugin_page.len();
+        let (close_hovered, tab_hovered) = if closable {
+            (
+                app.pointer.hover == Hover::PluginPage(base_hit),
+                app.pointer.hover == Hover::PluginPage(base_hit + 1),
+            )
+        } else {
+            (false, app.pointer.hover == Hover::PluginPage(base_hit))
+        };
+        let hovered = tab_hovered || close_hovered;
         if hovered && !chosen {
             frame.rect_clipped(tab.inset(0.0, 3.0), RADIUS_ROW, app.palette.hover, area);
         }
         let p = &app.palette;
-        let color = if chosen { p.text } else { p.text_muted };
-        let room = (tab.w - 2.0 * TAB_PAD).max(0.0);
+        let color = if chosen || hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        let right_pad = if closable { 24.0 } else { TAB_PAD };
+        let room = (tab.w - TAB_PAD - right_pad).max(0.0);
         let label = clipped(&mut paint.labels, frame, &title.text, size, room);
         ui_text(frame, app, tab.x + TAB_PAD, tab, label, color, area);
+        if closable {
+            let close_rect = Rect::new(
+                tab.right() - 21.0,
+                tab.y + ((tab.h - 18.0) / 2.0).round(),
+                18.0,
+                18.0,
+            );
+            let show_close = chosen || hovered;
+            if show_close {
+                if close_hovered {
+                    frame.rect_clipped(close_rect, RADIUS_ROW, p.hover, area);
+                }
+                let close_ink = if close_hovered { p.text } else { p.text_dim };
+                icons::close(frame, center(close_rect), 7.0, close_ink, area);
+            }
+            push_hit(
+                app,
+                (close_rect, area),
+                paint.doc,
+                Arc::clone(key),
+                HitKind::TabClose(at as u16, title.mark),
+            );
+        }
         if chosen {
             let line = Rect::new(tab.x, tab.bottom() - UNDERLINE, tab.w, UNDERLINE);
             frame.rect(line.intersect(area), app.palette.accent);

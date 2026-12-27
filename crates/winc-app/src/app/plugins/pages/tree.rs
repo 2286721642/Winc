@@ -333,6 +333,8 @@ pub(crate) enum NodeKind {
         bleed: bool,
         /// 标签条底部是否绘制平滑滑动的加载进度条。
         loading: bool,
+        /// 标签条中每个标签右侧是否显示内联关闭按钮。
+        closable: bool,
         /// 各子节点的标题。
         titles: Arc<Vec<String>>,
         /// 插件给出的打开的子节点，折叠面板可以都不打开。

@@ -1027,6 +1027,7 @@ impl Flow<'_> {
             subtle,
             bleed,
             loading,
+            closable,
             titles,
             selected,
             children,
@@ -1155,7 +1156,12 @@ impl Flow<'_> {
         let mut list = Vec::with_capacity(count);
         for at in 0..count {
             let text = title(at);
-            let w = (self.m.text(font, &text) + 2.0 * TAB_PAD).ceil().min(width);
+            let extra = if *closable {
+                TAB_PAD + 24.0
+            } else {
+                2.0 * TAB_PAD
+            };
+            let w = (self.m.text(font, &text) + extra).ceil().min(width);
             if left > 0.0 && left + w > width {
                 (left, line) = (0.0, line + TAB_H);
             }
@@ -1174,6 +1180,7 @@ impl Flow<'_> {
             open: open.map(|at| at as u16),
             bleed: *bleed,
             loading: *loading,
+            closable: *closable,
         };
         let h = line + TAB_H;
         rows.push(PageRow {

@@ -301,6 +301,8 @@ pub(crate) enum RowKind {
         bleed: bool,
         /// 底部分隔线上是否绘制加载进度滑条。
         loading: bool,
+        /// 每个标签右侧是否绘制内联关闭按钮。
+        closable: bool,
     },
     /// 折叠面板中的一个标题。
     AccordionHead {

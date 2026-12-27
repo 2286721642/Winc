@@ -1466,12 +1466,13 @@ fn draw_row(
             open,
             bleed,
             loading,
+            closable,
         } => {
             tabs::draw_strip(
                 app,
                 frame,
                 paint,
-                (key, titles, *open, *bleed, *loading),
+                (key, titles, *open, *bleed, *loading, *closable),
                 rect,
             );
         }
