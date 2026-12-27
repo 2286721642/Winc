@@ -228,7 +228,9 @@ impl App {
             MenuTarget::PageCopy(..) => vec![MenuEntry::Item(MenuCommand::Copy, true)],
             MenuTarget::PageImage(..) => vec![MenuEntry::Item(MenuCommand::CopyImage, true)],
             MenuTarget::PreviewProviders(_, options, _) => targets::page_options(options.len()),
-            MenuTarget::PageSelect(_, _, options, _) => targets::page_options(options.len()),
+            MenuTarget::PageSelect(_, _, options, groups, _) => {
+                targets::page_grouped_options(options.len(), groups.as_deref())
+            }
             MenuTarget::PluginNotes(menu) => menu.entries(),
             &MenuTarget::AddLanguage(task) => {
                 let listed = match task {

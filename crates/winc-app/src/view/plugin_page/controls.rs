@@ -152,6 +152,7 @@ pub(super) fn draw(
             ref options,
             ref icon,
             up,
+            ..
         } => {
             let hover = hit(app, paint, caption, id, rect, HitKind::Dropdown, None);
             let open = app.page_menu_open(paint.doc, id);

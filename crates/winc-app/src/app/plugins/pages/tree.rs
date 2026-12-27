@@ -224,6 +224,10 @@ pub(crate) enum NodeKind {
         primary: bool,
         /// 是否用轻量无底色样式绘制（悬停时显现底色）。
         subtle: bool,
+        /// 是否用紧凑药丸标签样式绘制（自动换行、高度 24px）。
+        chip: bool,
+        /// 药丸标签右侧是否绘制内联关闭「×」记号。
+        dismiss: bool,
         /// 是否不可点击。
         disabled: bool,
         /// 悬停时的提示。
@@ -283,6 +287,10 @@ pub(crate) enum NodeKind {
         card: Option<bool>,
         /// 是否用无边框轻底色表面绘制。
         surface: bool,
+        /// 是否用左侧 1px 细竖线引导轨样式绘制。
+        rail: bool,
+        /// 是否展开（为假时收起为零高度，配合标识平滑过渡）。
+        open: bool,
         /// 容器的高度上限，单位为逻辑像素。
         max_height: Option<u32>,
         /// 滚动容器在末尾时随新增内容滚动。
@@ -306,6 +314,8 @@ pub(crate) enum NodeKind {
         subtle: bool,
         /// 标签条底部分隔线是否铺满面板左右边缘。
         bleed: bool,
+        /// 标签条底部是否绘制平滑滑动的加载进度条。
+        loading: bool,
         /// 各子节点的标题。
         titles: Arc<Vec<String>>,
         /// 插件给出的打开的子节点，折叠面板可以都不打开。
@@ -899,6 +909,9 @@ impl PageTree {
             let Some(&child) = path.get(level + 1) else {
                 return Some(node);
             };
+            if matches!(node.kind, NodeKind::Box { open: false, .. }) {
+                return None;
+            }
             if let NodeKind::Tabs {
                 accordion,
                 selected,

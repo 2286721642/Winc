@@ -88,13 +88,27 @@ fn select(item: &Json, icons: &PageIcons) -> Option<Widget> {
     } else {
         MAX_OPTIONS
     };
-    let options = item
-        .get("options")?
-        .as_array()?
-        .iter()
-        .take(limit)
-        .map(|s| Some(plain(s.as_str()?, MAX_TEXT, false)))
-        .collect::<Option<Vec<_>>>()?;
+    let mut options = Vec::new();
+    let mut groups = Vec::new();
+    let mut has_group = false;
+    for entry in item.get("options")?.as_array()?.iter().take(limit) {
+        if let Some(s) = entry.as_str() {
+            options.push(plain(s, MAX_TEXT, false));
+            groups.push(None);
+        } else {
+            let label = entry.get("label").and_then(Json::as_str)?;
+            options.push(plain(label, MAX_TEXT, false));
+            let group = entry
+                .get("group")
+                .and_then(Json::as_str)
+                .map(|g| plain(g, MAX_TEXT, false))
+                .filter(|g| !g.trim().is_empty());
+            if group.is_some() {
+                has_group = true;
+            }
+            groups.push(group);
+        }
+    }
     if options.is_empty() {
         return None;
     }
@@ -133,6 +147,7 @@ fn select(item: &Json, icons: &PageIcons) -> Option<Widget> {
     Some(Widget::Select {
         kind,
         options: options.into(),
+        groups: (popup && has_group).then(|| groups.into()),
         selected,
         compact,
         icon,

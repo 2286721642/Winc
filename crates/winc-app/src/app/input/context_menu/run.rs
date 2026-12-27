@@ -86,7 +86,7 @@ impl App {
                     self.plugin_note_chosen(&notes, index);
                 }
             }
-            MenuTarget::PageSelect(doc, id, options, _) => {
+            MenuTarget::PageSelect(doc, id, options, ..) => {
                 if let MenuCommand::PageOption(index) = command {
                     self.choose_page_option(doc, &id, &options, index);
                 }

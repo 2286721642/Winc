@@ -164,6 +164,7 @@ impl App {
                 Widget::Select {
                     kind: kind @ (SelectKind::Dropdown | SelectKind::Menu),
                     options,
+                    groups,
                     selected,
                     up,
                     ..
@@ -176,7 +177,13 @@ impl App {
                 let picked = (*kind == SelectKind::Dropdown)
                     .then(|| selected.first().copied())
                     .flatten();
-                let target = MenuTarget::PageSelect(doc, id.to_owned(), options.clone(), picked);
+                let target = MenuTarget::PageSelect(
+                    doc,
+                    id.to_owned(),
+                    options.clone(),
+                    groups.clone(),
+                    picked,
+                );
                 return self.open_button_menu(MenuButton::PageSelect, target, menu_below(rect));
             }
             (Widget::Select { .. }, HitKind::Option(at, _)) => {

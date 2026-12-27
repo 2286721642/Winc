@@ -244,6 +244,8 @@ pub struct MenuItem<'a> {
     pub enabled: bool,
     /// 是否在左边打勾（多选的菜单，例如保存时跳过哪些语言）。
     pub checked: bool,
+    /// 是否为不可选中的分组标题（macOS 14+ 使用 `sectionHeaderWithTitle:`）。
+    pub header: bool,
     /// 是否是前一项的备选项：按住 ⌥ 时代替前一项显示（`setAlternate:`）。
     ///
     /// 前一项不能有快捷键，
@@ -340,9 +342,13 @@ unsafe fn fill_menu(
 ) -> Option<Retained<AnyObject>> {
     let action = Sel::register(MENU_ACTION);
     // `setSubtitle:` 从 macOS 14.4 起才有；更早的系统把小字接在标题后面。
-    // SAFETY: `instancesRespondToSelector:` 是公开的类方法，只读查询，参数是有效的 selector。
+    // `sectionHeaderWithTitle:` 从 macOS 14 起才有；更早的系统回退为禁用的标题项。
+    // SAFETY: `instancesRespondToSelector:` / `respondsToSelector:` 是公开的类方法，只读查询。
     let subtitles: bool =
         unsafe { msg_send![class!(NSMenuItem), instancesRespondToSelector: sel!(setSubtitle:)] };
+    // SAFETY: `respondsToSelector:` 是公开的类方法，只读查询，参数是有效的 selector。
+    let section_headers: bool =
+        unsafe { msg_send![class!(NSMenuItem), respondsToSelector: sel!(sectionHeaderWithTitle:)] };
     let mut checked = None;
 
     // SAFETY: NSMenuItem、NSMenu 的公开 API，由调用方保证 `menu`、`target` 有效且在主线程调用；
@@ -353,6 +359,21 @@ unsafe fn fill_menu(
                 add_separator(menu);
                 continue;
             };
+            if item.header {
+                if section_headers && let Some(title) = ns_string(item.title) {
+                    let header: *mut AnyObject =
+                        msg_send![class!(NSMenuItem), sectionHeaderWithTitle: &*title];
+                    if let Some(header) = Retained::retain(header) {
+                        let () = msg_send![menu, addItem: &*header];
+                        continue;
+                    }
+                }
+                if let Some(entry) = menu_item(item.title, None, "") {
+                    let () = msg_send![&*entry, setEnabled: false];
+                    let () = msg_send![menu, addItem: &*entry];
+                }
+                continue;
+            }
             let title = match item.subtitle {
                 Some(subtitle) if !subtitles => format!("{} — {subtitle}", item.title),
                 _ => item.title.to_owned(),

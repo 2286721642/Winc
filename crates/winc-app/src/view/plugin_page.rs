@@ -501,6 +501,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     if !page.controls.patches.is_empty() || !view.picks.is_empty() {
         view.sync_picks(&page.controls.patches);
     }
+    let fold_animating = view.sync_folds(&tree);
     let previous_scroll = page.scroll;
     let mut focus = focused.then(|| page.focus.take()).flatten();
     let mut typing = typing.then(|| page.focus.take()).flatten();
@@ -634,7 +635,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
             layout
         }
     };
-    if layout.pending {
+    if layout.pending || fold_animating {
         app.request_redraw();
     }
     layout.pane = pane;
@@ -879,6 +880,8 @@ fn draw_row(
             end,
             card,
             surface,
+            rail,
+            reveal,
             key,
             pad,
             backdrop,
@@ -934,6 +937,9 @@ fn draw_row(
                 let p = &app.palette;
                 paint.base = base.mix(p.text, if p.dark { 0.05 } else { 0.038 });
                 frame.rect_clipped(rect, 8.0, paint.base, area);
+            } else if *rail {
+                let line = Rect::new(rect.x + 5.0, rect.y + 2.0, 1.0, (rect.h - 4.0).max(0.0));
+                frame.rect(line.intersect(area), app.palette.separator);
             }
             let radius = if card.is_some() || *surface {
                 8.0
@@ -988,19 +994,24 @@ fn draw_row(
                 .unwrap_or(if *end { max } else { 0.0 });
             let top = track.y - (offset * frame.scale()).round() / frame.scale();
             let clip = track.intersect(area);
+            let animating = *reveal < 1.0;
             // 内容在起点或终点时，该侧之外没有被滚走的行，可以让焦点环向外多画一圈。
             let (above, below) = (offset <= 0.0, offset >= max);
             let bleed = |on: bool| if on { FOCUS_BLEED } else { 0.0 };
-            let ring = Rect::new(
-                clip.x - FOCUS_BLEED,
-                clip.y - bleed(above),
-                clip.w + 2.0 * FOCUS_BLEED,
-                clip.h + bleed(above) + bleed(below),
-            )
-            .intersect(paint.ring);
+            let ring = if animating {
+                rect.intersect(area)
+            } else {
+                Rect::new(
+                    clip.x - FOCUS_BLEED,
+                    clip.y - bleed(above),
+                    clip.w + 2.0 * FOCUS_BLEED,
+                    clip.h + bleed(above) + bleed(below),
+                )
+                .intersect(paint.ring)
+            };
             let outer = std::mem::replace(&mut paint.ring, ring);
             paint.area = clip;
-            frame.within(ring, |frame| {
+            let draw_children = |app: &mut App, frame: &mut Frame<'_>, paint: &mut RowPaint| {
                 content.visible(clip.y - top, clip.bottom() - top, |child| {
                     draw_row(app, frame, paint, child, top + child.y, images);
                 });
@@ -1011,6 +1022,14 @@ fn draw_row(
                             .show(app, Some((key, *end)), track, clip, offset, max)
                 {
                     draw_thumb(frame, &app.palette, thumb, look);
+                }
+            };
+            frame.within(ring, |frame| {
+                if animating {
+                    let opacity = (0.35 + 0.65 * *reveal).clamp(0.0, 1.0);
+                    frame.with_opacity(opacity, |frame| draw_children(app, frame, paint));
+                } else {
+                    draw_children(app, frame, paint);
                 }
             });
             paint.area = area;
@@ -1146,23 +1165,7 @@ fn draw_row(
                     }
                 }
                 None => {
-                    let clip = bar_rect.intersect(area);
-                    if clip.w > 0.0 && clip.h > 0.0 {
-                        static EPOCH: std::sync::OnceLock<std::time::Instant> =
-                            std::sync::OnceLock::new();
-                        let t = (EPOCH
-                            .get_or_init(std::time::Instant::now)
-                            .elapsed()
-                            .as_secs_f32()
-                            % 1.2)
-                            / 1.2;
-                        let eased = 0.5 - 0.5 * (t * std::f32::consts::PI).cos();
-                        let span = (bar_rect.w * 0.28).clamp(32.0, 180.0).min(bar_rect.w);
-                        let start = bar_rect.x - span + (bar_rect.w + span) * eased;
-                        let bar = Rect::new(start, bar_rect.y, span, bar_rect.h);
-                        frame.rect_clipped(bar, radius, fill, clip);
-                        app.request_redraw();
-                    }
+                    draw_indeterminate_bar(app, frame, bar_rect, radius, fill, area);
                 }
             }
         }
@@ -1171,60 +1174,116 @@ fn draw_row(
             text,
             primary,
             subtle,
+            chip,
+            dismiss,
             disabled,
             tip,
             icon,
             compact,
         } => {
-            let rect = Rect::new(x, y, row.w, BUTTON_H);
+            let rect = Rect::new(x, y, row.w, row.h);
             let at = app.hits.plugin_page.len();
             let hovered = !disabled && app.pointer.hover == Hover::PluginPage(at);
-            let role = match primary {
-                true => ButtonRole::Primary,
-                false => ButtonRole::Normal,
-            };
-            let ghost = *subtle && !primary;
-            let (fill, ink) = if ghost {
-                if *disabled {
-                    (None, app.palette.text_dim)
-                } else if hovered {
-                    (Some(app.palette.hover), app.palette.text)
+            let button_clip = rect.intersect(area);
+            if *chip {
+                let p = &app.palette;
+                let fill = if hovered {
+                    p.hover
                 } else {
-                    (None, app.palette.text_muted)
+                    p.text.alpha(if p.dark { 0.06 } else { 0.045 })
+                };
+                frame.rect_clipped(rect, RADIUS_ROW, fill, area);
+                frame.stroke_rounded(
+                    rect.inset(0.5, 0.5),
+                    RADIUS_ROW - 0.5,
+                    cpui_render::StrokeStyle::new(1.0),
+                    p.separator,
+                    area,
+                );
+                let ink = if *disabled {
+                    p.text_dim
+                } else if hovered {
+                    p.text
+                } else {
+                    p.text_muted
+                };
+                let small = app.fonts.ui_small;
+                let mut text_x = rect.x + 8.0;
+                if let Some(icon) = icon
+                    && draw_coloured_icon(app, frame, icon, ink, button_clip, |_| {
+                        (rect.x + 13.0, rect.y + rect.h / 2.0)
+                    })
+                {
+                    text_x = rect.x + 24.0;
+                }
+                let pad_r = if *dismiss { 22.0 } else { 8.0 };
+                let room = (rect.right() - pad_r - text_x).max(0.0);
+                let label = clipped(&mut paint.labels, frame, text, small, room);
+                frame.text(
+                    Font::ui(small),
+                    (text_x, ui_baseline(app, rect, small)),
+                    label,
+                    if *disabled { p.text_dim } else { p.text },
+                    button_clip,
+                );
+                if *dismiss {
+                    let close_ink = if hovered { p.text } else { p.text_dim };
+                    icons::close(
+                        frame,
+                        (rect.right() - 10.0, rect.y + rect.h / 2.0),
+                        7.0,
+                        close_ink,
+                        button_clip,
+                    );
                 }
             } else {
-                let (fill, ink) = action_colours(&app.palette, role, !disabled, hovered);
-                (Some(fill), ink)
-            };
-            let button_clip = rect.intersect(area);
-            let drawn = icon.as_ref().is_some_and(|icon| {
-                draw_coloured_icon(app, frame, icon, ink, button_clip, |frame| {
-                    if let Some(fill) = fill {
-                        frame.rect_clipped(rect, RADIUS_ROW, fill, area);
+                let role = match primary {
+                    true => ButtonRole::Primary,
+                    false => ButtonRole::Normal,
+                };
+                let ghost = *subtle && !primary;
+                let (fill, ink) = if ghost {
+                    if *disabled {
+                        (None, app.palette.text_dim)
+                    } else if hovered {
+                        (Some(app.palette.hover), app.palette.text)
+                    } else {
+                        (None, app.palette.text_muted)
                     }
-                    let (cx, cy) = center(rect);
-                    let mut left = cx - 8.0;
-                    if !compact {
-                        let room = (rect.w - 2.0 * DIALOG_BUTTON_PAD - 22.0).max(0.0);
-                        let label = clipped(&mut paint.labels, frame, text, size, room);
-                        left = (cx - (frame.measure(Font::ui(size), label) + 22.0) / 2.0).round();
-                        ui_text(frame, app, left + 22.0, rect, label, ink, button_clip);
-                    }
-                    (left + 8.0, cy)
-                })
-            });
-            if !drawn {
-                let room = (rect.w - 2.0 * DIALOG_BUTTON_PAD).max(0.0);
-                let label = clipped(&mut paint.labels, frame, text, size, room);
-                if ghost {
-                    if let Some(fill) = fill {
-                        frame.rect_clipped(rect, RADIUS_ROW, fill, area);
-                    }
-                    let text_w = frame.measure(Font::ui(size), label);
-                    let text_x = (rect.x + (rect.w - text_w) / 2.0).round();
-                    ui_text(frame, app, text_x, rect, label, ink, button_clip);
                 } else {
-                    draw_action_button(app, frame, rect, label, role, !disabled, hovered);
+                    let (fill, ink) = action_colours(&app.palette, role, !disabled, hovered);
+                    (Some(fill), ink)
+                };
+                let drawn = icon.as_ref().is_some_and(|icon| {
+                    draw_coloured_icon(app, frame, icon, ink, button_clip, |frame| {
+                        if let Some(fill) = fill {
+                            frame.rect_clipped(rect, RADIUS_ROW, fill, area);
+                        }
+                        let (cx, cy) = center(rect);
+                        let mut left = cx - 8.0;
+                        if !compact {
+                            let room = (rect.w - 2.0 * DIALOG_BUTTON_PAD - 22.0).max(0.0);
+                            let label = clipped(&mut paint.labels, frame, text, size, room);
+                            left =
+                                (cx - (frame.measure(Font::ui(size), label) + 22.0) / 2.0).round();
+                            ui_text(frame, app, left + 22.0, rect, label, ink, button_clip);
+                        }
+                        (left + 8.0, cy)
+                    })
+                });
+                if !drawn {
+                    let room = (rect.w - 2.0 * DIALOG_BUTTON_PAD).max(0.0);
+                    let label = clipped(&mut paint.labels, frame, text, size, room);
+                    if ghost {
+                        if let Some(fill) = fill {
+                            frame.rect_clipped(rect, RADIUS_ROW, fill, area);
+                        }
+                        let text_w = frame.measure(Font::ui(size), label);
+                        let text_x = (rect.x + (rect.w - text_w) / 2.0).round();
+                        ui_text(frame, app, text_x, rect, label, ink, button_clip);
+                    } else {
+                        draw_action_button(app, frame, rect, label, role, !disabled, hovered);
+                    }
                 }
             }
             if paint.focused(id) {
@@ -1347,8 +1406,15 @@ fn draw_row(
             titles,
             open,
             bleed,
+            loading,
         } => {
-            tabs::draw_strip(app, frame, paint, (key, titles, *open, *bleed), rect);
+            tabs::draw_strip(
+                app,
+                frame,
+                paint,
+                (key, titles, *open, *bleed, *loading),
+                rect,
+            );
         }
         RowKind::AccordionHead {
             key,
@@ -1366,6 +1432,34 @@ fn draw_row(
             rect,
         ),
     }
+}
+
+/// 绘制平滑往返滑动的不确定加载条，并持续请求下一帧重绘。
+pub(super) fn draw_indeterminate_bar(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    bar_rect: Rect,
+    radius: f32,
+    fill: Color,
+    area: Rect,
+) {
+    let clip = bar_rect.intersect(area);
+    if clip.w <= 0.0 || clip.h <= 0.0 {
+        return;
+    }
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let t = (EPOCH
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f32()
+        % 1.2)
+        / 1.2;
+    let eased = 0.5 - 0.5 * (t * std::f32::consts::PI).cos();
+    let span = (bar_rect.w * 0.28).clamp(32.0, 180.0).min(bar_rect.w);
+    let start = bar_rect.x - span + (bar_rect.w + span) * eased;
+    let bar = Rect::new(start, bar_rect.y, span, bar_rect.h);
+    frame.rect_clipped(bar, radius, fill, clip);
+    app.request_redraw();
 }
 
 fn empty_id() -> Arc<str> {

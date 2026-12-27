@@ -18,7 +18,7 @@ pub(super) fn draw_strip(
     app: &mut App,
     frame: &mut Frame<'_>,
     paint: &mut RowPaint,
-    (key, titles, open, bleed): (&Arc<str>, &[TabTitle], Option<u16>, bool),
+    (key, titles, open, bleed, loading): (&Arc<str>, &[TabTitle], Option<u16>, bool, bool),
     rect: Rect,
 ) {
     let (size, area) = (app.fonts.ui, paint.area);
@@ -29,6 +29,10 @@ pub(super) fn draw_strip(
     };
     let rule = Rect::new(rule_x, rect.bottom() - 1.0, rule_w, 1.0);
     frame.rect(rule.intersect(area), app.palette.separator);
+    if loading {
+        let band = Rect::new(rule_x, rect.bottom() - 2.0, rule_w, 2.0);
+        super::draw_indeterminate_bar(app, frame, band, 1.0, app.palette.accent, area);
+    }
     for (at, title) in titles.iter().enumerate() {
         let tab = Rect::new(rect.x + title.x, rect.y + title.y, title.w, TAB_H);
         let chosen = open == Some(at as u16);
