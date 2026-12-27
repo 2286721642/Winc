@@ -1056,14 +1056,40 @@ fn draw_row(
                 color,
                 clip,
             );
-            let track = Rect::new(x, y + row.h - PROGRESS_H, row.w, PROGRESS_H);
+            let thin = permille.is_none() && caption.iter().next().is_none();
+            let bar_h = if thin { 2.0 } else { PROGRESS_H };
+            let track = Rect::new(x, y + row.h - bar_h, row.w, bar_h);
             let p = &app.palette;
-            frame.rect_clipped(track, PROGRESS_H / 2.0, p.switch_off, area);
-            let filled = (track.w * f32::from(*permille) / 1000.0).round();
-            if filled > 0.0 {
-                let bar = Rect::new(track.x, track.y, filled, track.h);
-                let fill = tone.map_or(p.accent, |tone| tone_color(app, tone));
-                frame.rect_clipped(bar, PROGRESS_H / 2.0, fill, area);
+            let track_color = if thin { p.separator } else { p.switch_off };
+            let radius = bar_h / 2.0;
+            frame.rect_clipped(track, radius, track_color, area);
+            let fill = tone.map_or(p.accent, |tone| tone_color(app, tone));
+            match permille {
+                Some(permille) => {
+                    let filled = (track.w * f32::from(*permille) / 1000.0).round();
+                    if filled > 0.0 {
+                        let bar = Rect::new(track.x, track.y, filled, track.h);
+                        frame.rect_clipped(bar, radius, fill, area);
+                    }
+                }
+                None => {
+                    static EPOCH: std::sync::OnceLock<std::time::Instant> =
+                        std::sync::OnceLock::new();
+                    let t = (EPOCH
+                        .get_or_init(std::time::Instant::now)
+                        .elapsed()
+                        .as_secs_f32()
+                        % 1.2)
+                        / 1.2;
+                    let eased = 0.5 - 0.5 * (t * std::f32::consts::PI).cos();
+                    let span = (track.w * 0.28).clamp(32.0, 180.0).min(track.w);
+                    let start = track.x - span + (track.w + span) * eased;
+                    let bar = Rect::new(start, track.y, span, track.h);
+                    frame.rect_clipped(bar, radius, fill, track.intersect(area));
+                    if track.intersect(area).h > 0.0 {
+                        app.request_redraw();
+                    }
+                }
             }
         }
         RowKind::Button {

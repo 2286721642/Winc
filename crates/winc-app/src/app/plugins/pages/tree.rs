@@ -201,8 +201,8 @@ pub(crate) enum NodeKind {
     },
     /// 进度条。
     Progress {
-        /// 进度，千分之几，范围 0 到 1000。
-        permille: u16,
+        /// 进度，千分之几，范围 0 到 1000；为 `None` 时表示不确定进度的加载条。
+        permille: Option<u16>,
         /// 条上方的说明，可以为空串。
         text: String,
         /// 条的色调，没有时用强调色。

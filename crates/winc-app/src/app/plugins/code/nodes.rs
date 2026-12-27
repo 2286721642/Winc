@@ -477,12 +477,19 @@ fn kind(item: &Json, id: Option<&str>, reader: &mut Reader) -> Option<NodeKind> 
             })
         }
         "progress" => {
-            let value = item.get("value")?.as_number()?;
-            if value.is_nan() {
-                return None;
-            }
+            let permille = match item.get("value") {
+                Some(Json::Null) => None,
+                Some(value) => {
+                    let value = value.as_number()?;
+                    if value.is_nan() {
+                        return None;
+                    }
+                    Some((value.clamp(0.0, 1.0) * 1000.0).round() as u16)
+                }
+                None => return None,
+            };
             Some(NodeKind::Progress {
-                permille: (value.clamp(0.0, 1.0) * 1000.0).round() as u16,
+                permille,
                 text: text().unwrap_or_default(),
                 tone: tone(item),
             })

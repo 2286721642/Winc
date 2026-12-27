@@ -630,6 +630,10 @@ impl Flow<'_> {
                 let Some(caption) = self.lines(node, text, width, body) else {
                     return 0.0;
                 };
+                let bar_h = match (permille.is_none(), caption.is_empty()) {
+                    (true, true) => 2.0,
+                    _ => PROGRESS_H,
+                };
                 let above = match caption.is_empty() {
                     true => 0.0,
                     false => caption.len() as f32 * text_h + PROGRESS_GAP,
@@ -639,7 +643,7 @@ impl Flow<'_> {
                     caption,
                     tone: *tone,
                 };
-                (kind, above + PROGRESS_H, width)
+                (kind, above + bar_h, width)
             }
             NodeKind::Button {
                 text,

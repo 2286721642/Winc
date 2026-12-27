@@ -171,8 +171,8 @@ pub(crate) enum RowKind {
     },
     /// 进度条。
     Progress {
-        /// 进度，千分之几。
-        permille: u16,
+        /// 进度，千分之几；为 `None` 时表示不确定进度的加载条。
+        permille: Option<u16>,
         /// 条上方折行后的说明，没有说明时为空。
         caption: Lines,
         /// 条的色调。
