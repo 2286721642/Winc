@@ -145,9 +145,9 @@ fn draw_failed(
     area: Rect,
 ) {
     let (left, width) = page_column(area, false);
-    let pad = app.plugin_page(doc).map_or(0.0, page_pad);
+    let (pad_top, _) = app.plugin_page(doc).map_or((0.0, 0.0), page_pad);
     let message = failure_label(app, frame, doc, message, width);
-    let row = Rect::new(left, area.y + pad, width, 20.0);
+    let row = Rect::new(left, area.y + pad_top, width, 20.0);
     ui_text(
         frame,
         app,
@@ -487,7 +487,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     let (tree, sidebar) = (Arc::clone(tree), page.sidebar || page.section);
     let docked = page.docked();
     let (left, width) = page_column(area, tree.wide);
-    let pad = page_pad(page);
+    let (pad_top, pad_bottom) = page_pad(page);
     let mut bars = cached
         .as_mut()
         .map(|old| std::mem::take(&mut old.bars))
@@ -550,7 +550,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
                     crate::app::plugins::pages::NodeKind::Box { grow: true, .. }
                 )
             })
-            .then(|| (area.h - 2.0 * pad).max(0.0)),
+            .then(|| (area.h - pad_top - pad_bottom).max(0.0)),
     };
     // 图片的内容只随节点、图片库和配色变化，切回被缓存的标签且位置记录已被释放时也重新登记。
     let needs_places =
@@ -677,11 +677,11 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         typing.as_deref().map(Arc::from)
     };
     app.page_image_layout(&layout, rebuilt);
-    layout.max_scroll = (layout.display_height() + 2.0 * pad - area.h).max(0.0);
+    layout.max_scroll = (layout.display_height() + pad_top + pad_bottom - area.h).max(0.0);
     if key.height.is_some() && layout.max_scroll < 0.01 {
         layout.max_scroll = 0.0;
     }
-    layout.viewport = (area.h, pad);
+    layout.viewport = (area.h, pad_top);
     if rebuilt && !view.anchors.is_empty() && app.page_scrolling(&view) {
         view.anchors.clear();
     }
@@ -722,7 +722,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
                         .get(id)
                         .and_then(|cache| cache.reveal_caret(inputs.get_mut(cache.index)?));
                     page.view.anchors.clear();
-                    layout.reveal(page, id, caret, (area.h, pad));
+                    layout.reveal(page, id, caret, (area.h, pad_top, pad_bottom));
                 }
             }
             controls = std::mem::take(&mut page.controls);
@@ -740,8 +740,8 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     let thumb = bars.show(app, None, area, area, scroll, layout.max_scroll);
     // 滚动位置取整到物理像素，触控板的小数位移不使文字逐帧模糊。
     let scroll = (scroll * frame.scale()).round() / frame.scale();
-    let top = area.y + pad - scroll;
-    layout.placement = (left, area.y + pad, frame.scale());
+    let top = area.y + pad_top - scroll;
+    layout.placement = (left, area.y + pad_top, frame.scale());
     let editing_room = typing.as_ref().map_or(0, |_| room.min(reserve));
     let mut paint = RowPaint {
         selecting,

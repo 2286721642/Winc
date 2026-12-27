@@ -49,7 +49,7 @@ const SIDE_PAD: f32 = 32.0;
 const SIDE_PAD_NARROW: f32 = 14.0;
 /// 标签和预览中页面上下的留白。
 const TAB_PAGE_PAD: f32 = 16.0;
-/// 编辑区右边的面板中页面上下的留白（与窄页左右留白对称）。
+/// 编辑区右边的面板中页面底部的留白（与窄页左右留白对称；顶部与窗口顶栏按钮居中对齐）。
 const PANEL_PAGE_PAD: f32 = 14.0;
 /// 终端停靠栏中页面上下的留白。
 const DOCK_PAGE_PAD: f32 = 8.0;
@@ -685,7 +685,7 @@ pub(crate) struct PageLayout {
     pub height: f32,
     /// 上次绘制时内容滚动的上限（逻辑像素）。
     pub max_scroll: f32,
-    /// 上次绘制时的视口高度和页面上下的留白。
+    /// 上次绘制时的视口高度和页面顶部的留白。
     pub viewport: (f32, f32),
     /// 页面和各层容器的可见滚动条。
     pub bars: PageBars,
@@ -705,17 +705,22 @@ pub(crate) fn page_column(area: Rect, wide: bool) -> (f32, f32) {
     (left, width)
 }
 
-/// 返回页面 `page` 的内容上下的留白（逻辑像素），随页面所在的位置取值。侧栏视图和收缩栏的内容
-/// 紧接标题行，与文件树到标题行的间距相同。
-pub(crate) fn page_pad(page: &PluginPage) -> f32 {
+/// 返回页面 `page` 内容顶部和底部的留白 `(top, bottom)`（逻辑像素），随页面所在的位置取值。
+/// 侧栏视图和收缩栏的内容紧接标题行，与文件树到标题行的间距相同；编辑区右边的面板首行与窗口
+/// 顶栏水平对齐（顶部留白匹配 `TOP_BAR` 中按钮的居中偏移），底部与窄页左右留白对称。
+pub(crate) fn page_pad(page: &PluginPage) -> (f32, f32) {
     if page.sidebar || page.section {
-        winc_theme::SIDEBAR_LIST_GAP
+        let pad = winc_theme::SIDEBAR_LIST_GAP;
+        (pad, pad)
     } else if page.panel {
-        PANEL_PAGE_PAD
+        (
+            ((winc_theme::TOP_BAR - BUTTON_H) / 2.0).round(),
+            PANEL_PAGE_PAD,
+        )
     } else if page.dock {
-        DOCK_PAGE_PAD
+        (DOCK_PAGE_PAD, DOCK_PAGE_PAD)
     } else {
-        TAB_PAGE_PAD
+        (TAB_PAGE_PAD, TAB_PAGE_PAD)
     }
 }
 
