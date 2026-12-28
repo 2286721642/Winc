@@ -810,3 +810,50 @@ fn disconnect_keeps_the_same_connection_until_the_last_window_leaves() {
     assert!(!remote::is_connected(&target));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn shared_recovery_respects_cancel_and_refreshes_each_workspace_after_login() {
+    use std::time::{Duration, Instant};
+
+    let _connections = remote_test();
+    let dir = search_folder("ssh-resume");
+    let target = loopback("ssh-resume");
+    let (mut winc, a, b) = shared_host(&target, &dir);
+    remote::disconnect(&target);
+
+    winc.app(a).check_remote(None);
+    let shared = winc.app(a).link.shared.clone();
+    let attempt = || {
+        shared
+            .recovering(&target, remote::Abort::default())
+            .unwrap()
+    };
+    let now = Instant::now();
+    attempt().send(false).unwrap();
+    let wake = now + Duration::from_secs(2);
+    assert_eq!(winc.retry_remotes(now), Some(wake));
+    let second = winc.app(b);
+    assert!(matches!(
+        second.notices.action(),
+        Some(crate::app::NoticeAction::Reconnect(folder)) if Some(folder.as_path()) == second.editor.root()
+    ));
+    winc.app(b).check_remote(None);
+    assert_eq!(winc.retry_remotes(now), Some(wake));
+
+    // 用户取消后，稍晚到达的网络错误不能重新启动重试。
+    let late = attempt();
+    shared.pause_recovery(&target);
+    late.send(false).unwrap();
+    winc.app(a).check_remote(None);
+    assert_eq!(winc.retry_remotes(wake), None);
+
+    std::fs::write(dir.join("changed.txt"), "").unwrap();
+    std::fs::write(dir.join("src/changed.rs"), "").unwrap();
+    remote::register(target.clone(), loopback_connection());
+    assert_eq!(winc.retry_remotes(wake), None);
+    row_of(winc.app(a), "changed.txt");
+    row_of(winc.app(b), "changed.rs");
+    assert!(winc.app(b).notices.action().is_none());
+    remote::disconnect(&target);
+    let _ = std::fs::remove_dir_all(dir);
+}
