@@ -584,9 +584,6 @@ impl App {
                     };
                 DialogLayout::compute(window, false, options)
             }
-            // 勾选项借用已有的部件：推送时 `Copy` 是「推送标签」，`Track` 是「强制推送」，
-            // `NewWindow` 是「不再询问」，拉取时 `Copy` 是「变基」。推送到某个提交为止总要确认，
-            // 没有「不再询问」。
             Some(FormKind::Transfer(form)) if form.is_multi_push() => {
                 let commit_lines: Vec<usize> = form
                     .repos
@@ -596,14 +593,8 @@ impl App {
                 DialogLayout::multi_push(window, &commit_lines, form.scroll)
             }
             Some(FormKind::Transfer(form)) => {
-                let options: &[DialogPart] = match form.direction {
-                    Direction::Push(_) if !matches!(form.source, PushSource::Commit(_)) => {
-                        &[DialogPart::Copy, DialogPart::Track, DialogPart::NewWindow]
-                    }
-                    Direction::Push(_) => &[DialogPart::Copy, DialogPart::Track],
-                    Direction::Pull => &[DialogPart::Copy],
-                };
-                let mut layout = DialogLayout::push(window, form.rows, options);
+                let name = dialog.map_or("", |d| d.name.text().trim());
+                let mut layout = DialogLayout::push(window, form.rows, form.options(name));
                 if form.direction == Direction::Pull {
                     layout.place_choose(layout.branch);
                 }
@@ -730,7 +721,8 @@ impl App {
             };
         }
         let name = dialog.name.text().trim();
-        let invalid = invalid_revision(name);
+        let invalid = invalid_revision(name)
+            || (dialog.review_target() && name == winc_editor::git::REVIEW_PREFIX);
         let remote = dialog.base.clone().unwrap_or_else(|| form.remote.clone());
         let pull = form.direction == Direction::Pull;
         let tracking = format!("{remote}/{name}");
@@ -1373,6 +1365,7 @@ impl App {
                     dialog.error = None;
                 }
             }
+            DialogPart::Checkout if self.toggle_review_target() => {}
             DialogPart::Copy | DialogPart::NewWindow | DialogPart::Checkout | DialogPart::Track => {
                 if let Some(dialog) = &mut self.overlays.form_dialog {
                     let option = match part {
@@ -1417,6 +1410,10 @@ impl App {
         let Some(dialog) = &mut self.overlays.form_dialog else {
             return;
         };
+        if dialog.review_target() {
+            dialog.track = false;
+            dialog.new_window = false;
+        }
         let FormKind::Transfer(form) = &mut dialog.kind else {
             return;
         };

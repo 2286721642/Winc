@@ -182,7 +182,10 @@ impl App {
         let (name, publish) = (branch.name, branch.upstream.is_none());
         if self.config.git_confirm_push == Some(false) {
             let what = t!("git-op-push-branch", name = name.as_str());
-            self.git_operate(what, move |git, root| git.push_branch(root, &name, publish));
+            self.git_operate_then(what, move |git, root| {
+                git.push_branch(root, &name, publish)
+                    .map(|summary| (summary, Then::Pushed))
+            });
             return;
         }
         // 发布的远程按该分支的配置在后台选出；读不出时按 `origin` 或第一个远程确认。
@@ -307,7 +310,7 @@ impl App {
     /// 推送对话框按了主按钮：把 `source` 推到 `remote` 的分支 `target`，`tags` 为真时一并推送
     /// 全部标签；勾选了「不再询问」（`never`）时写入配置。
     ///
-    /// 推送当前分支、目标仍是打开时的 `defaults`、也不推送标签时与直接推送相同
+    /// 推送当前分支、目标仍是打开时的默认分支、也不推送标签时与直接推送相同
     /// （[`App::run_push`]）。发布到分支时把目标设为上游。`expected` 指定强制推送时目标的预期提交号，
     /// 不受「不再询问」影响，下次推送不会沿用。
     pub(in crate::app) fn submit_push(
@@ -324,6 +327,8 @@ impl App {
         }
         if source == PushSource::Head
             && !tags
+            // 评审引用必须按确认时的完整目标推送，不能重新读配置选到普通分支。
+            && !target.starts_with("refs/")
             && expected.is_none()
             && (&remote, &target) == (&defaults.0, &defaults.1)
         {
@@ -347,7 +352,7 @@ impl App {
                 git.push_to(root, (&to.0, to.1, to.2), tags, track, expected.as_deref())
             };
             if !sync {
-                return push(git).map(|summary| (summary, Then::Nothing));
+                return push(git).map(|summary| (summary, Then::Pushed));
             }
             keep_changes(git, root, t!("git-op-pull"), |git| {
                 git.pull(root, rebase)?;
@@ -366,7 +371,7 @@ impl App {
         if repos.is_empty() {
             return;
         }
-        self.git_operate(t!("git-op-push").into(), move |git, _| {
+        self.git_operate_then(t!("git-op-push").into(), move |git, _| {
             let mut failed = Vec::new();
             for repo in &repos {
                 let track = repo.publish && !repo.target.starts_with("refs/");
@@ -385,7 +390,7 @@ impl App {
                 let failed = failed.join(t!("common-list-separator"));
                 return Err(t!("git-push-others-failed", failed = failed));
             }
-            Ok(String::new())
+            Ok((String::new(), Then::Pushed))
         });
     }
 
@@ -460,7 +465,7 @@ impl App {
                     None => git.push(root, true),
                 };
                 let pushed = push_with_others(git, root, own, &others, declined);
-                pushed.map(|summary| (summary, Then::Nothing))
+                pushed.map(|summary| (summary, Then::Pushed))
             },
         );
     }

@@ -286,7 +286,7 @@ impl PushPreview {
     ///
     /// # Errors
     ///
-    /// 读不出会送出的提交时返回 `git` 给出的原因。
+    /// 读不出其他分支的目标或指定提交的预览时返回 `git` 给出的原因。
     pub fn read(
         git: &winc_editor::git::Git,
         root: &Path,
@@ -326,7 +326,11 @@ impl PushPreview {
             _ => None,
         };
         let outgoing = Self::outgoing(&intent, destination.as_ref().or(published.as_ref()));
-        let commits = git.outgoing(root, outgoing, &source.rev(), commit::PUSH_PREVIEW)?;
+        // 预览失败仍保留已解析的目标，不能把评审引用回退到普通上游分支。
+        let commits = match git.outgoing(root, outgoing, &source.rev(), commit::PUSH_PREVIEW) {
+            Err(e) if matches!(source, commit::PushSource::Commit(_)) => return Err(e),
+            result => result.unwrap_or_default(),
+        };
         Ok(Self {
             intent,
             source,
@@ -336,13 +340,15 @@ impl PushPreview {
         })
     }
 
-    /// 默认目标和手动输入的分支使用相同的预览规则。评审引用没有远程跟踪分支，按上游计算。
+    /// 默认目标与手动输入使用相同的预览规则。Gerrit 评审按实际目标分支预览。
     fn outgoing<'a>(
         intent: &commit::PushIntent,
         target: Option<&'a (String, String)>,
     ) -> git::Outgoing<'a> {
         if let Some((remote, branch)) = target
-            && (!branch.starts_with("refs/") || branch.starts_with("refs/heads/"))
+            && (!branch.starts_with("refs/")
+                || branch.starts_with("refs/heads/")
+                || branch.starts_with(git::REVIEW_PREFIX))
         {
             return git::Outgoing::To { remote, branch };
         }

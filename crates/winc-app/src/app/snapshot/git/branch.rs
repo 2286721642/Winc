@@ -181,6 +181,40 @@ fn pushing_another_branch_pushes_that_branch() {
     press_alert(&mut app, 0);
     assert_eq!(rev(&remote, "refs/heads/fresh"), rev(&root, "fresh"));
     assert_eq!(rev(&root, "fresh@{upstream}"), rev(&root, "fresh"));
+
+    // 确认前更改配置也不能把评审提交写进远端主分支。
+    let base = rev(&remote, "refs/heads/main");
+    git_in(
+        &root,
+        &["config", "remote.origin.push", "HEAD:refs/for/main"],
+    );
+    app.git_refresh();
+    app.push_to();
+    paint(&mut app);
+    let review = |app: &App| app.overlays.form_dialog.as_ref().unwrap().review_target();
+    assert!(review(&app));
+    let toggle = |app: &mut App| {
+        let layout = app.dialog_layout();
+        let (_, row) = layout
+            .options
+            .iter()
+            .find(|(part, _)| *part == DialogPart::Checkout)
+            .unwrap();
+        app.click_form_dialog(row.x + 4.0, row.y + 4.0);
+    };
+    toggle(&mut app);
+    assert!(!review(&app));
+    toggle(&mut app);
+    assert!(review(&app));
+    git_in(&root, &["config", "--unset", "remote.origin.push"]);
+    press_alert(&mut app, 0);
+    assert_eq!(rev(&remote, "refs/for/main"), rev(&root, "main"));
+    assert_eq!(rev(&remote, "refs/heads/main"), base);
+    assert!(
+        app.notices
+            .text()
+            .is_some_and(|text| text.contains("refs/for/main"))
+    );
     let _ = std::fs::remove_dir_all(&remote);
     let _ = std::fs::remove_dir_all(&root);
 }

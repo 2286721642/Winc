@@ -7,6 +7,9 @@
 
 use super::*;
 
+/// Gerrit 的评审目标前缀。
+pub const REVIEW_PREFIX: &str = "refs/for/";
+
 /// 同一轮刷新内读取的远程和当前分支设置。
 #[derive(Debug, Default)]
 pub struct SyncSettings {
@@ -49,7 +52,7 @@ pub struct TransferPreview {
     pub subjects: Vec<String>,
     /// 包含超出显示上限的提交。
     pub total: usize,
-    /// 预览失败时为 `None`。有效预览中，空串只允许创建新引用，否则须匹配远程跟踪分支的提交号。
+    /// 预览失败或评审引用为 `None`。空串只允许创建新引用，否则须匹配远程跟踪分支的提交号。
     pub expected: Option<String>,
 }
 
@@ -412,22 +415,26 @@ impl Git {
             return Err(winc_i18n::t!("git-rebase-not-on-branch").to_owned());
         }
         let (range, expected) = match target {
-            Outgoing::Upstream => (vec![format!("@{{upstream}}..{head}")], String::new()),
+            Outgoing::Upstream => (vec![format!("@{{upstream}}..{head}")], Some(String::new())),
             Outgoing::Publish => (
                 [head, "--not", "--remotes"].map(String::from).into(),
-                String::new(),
+                Some(String::new()),
             ),
             Outgoing::To { remote, branch } => {
                 if remote.starts_with('-') || branch.starts_with('-') {
                     return Err(winc_i18n::t!("git-push-no-remote").to_owned());
                 }
+                // Gerrit 用 % 分隔评审选项。目标分支用于计算提交范围，不是评审引用的强推租约。
+                let review = branch.strip_prefix(REVIEW_PREFIX);
+                let branch =
+                    review.map_or(branch, |name| name.split('%').next().unwrap_or_default());
                 let expected = self.tracking_tip(root, remote, branch)?;
                 let range = if expected.is_empty() {
                     vec![head.into(), "--not".into(), format!("--remotes={remote}")]
                 } else {
                     vec![format!("{expected}..{head}")]
                 };
-                (range, expected)
+                (range, review.is_none().then_some(expected))
             }
         };
         self.subjects(root, &range, limit, expected)
@@ -484,7 +491,7 @@ impl Git {
         if tip.is_empty() {
             return Err(winc_i18n::t!("git-pull-form-branch-missing").to_owned());
         }
-        self.subjects(root, &[format!("HEAD..{tip}")], limit, tip)
+        self.subjects(root, &[format!("HEAD..{tip}")], limit, Some(tip))
     }
 
     /// 返回 `range` 中最新的至多 `limit` 个提交的标题（最新的在前）和提交总数。
@@ -493,7 +500,7 @@ impl Git {
         root: &Path,
         range: &[String],
         limit: usize,
-        expected: String,
+        expected: Option<String>,
     ) -> Result<TransferPreview, String> {
         let cancel = Cancel::default();
         let total = self.count(root, range, &cancel)?;
@@ -507,7 +514,7 @@ impl Git {
         Ok(TransferPreview {
             subjects: subjects.lines().map(str::to_owned).collect(),
             total,
-            expected: Some(expected),
+            expected,
         })
     }
 
