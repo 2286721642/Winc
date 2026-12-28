@@ -53,6 +53,8 @@ pub enum MenuTarget {
     Tree(Option<PathBuf>),
     /// 标签栏中的一个标签。
     Tab(DocumentId),
+    /// 比较命令的当前标签和可选的左栏标签。
+    CompareTabs(DocumentId, Vec<DocumentId>),
     /// 编辑区中当前标签的文字。
     Editor(DocumentId),
     /// 当前标签显示的图片（图片、SVG 的预览，含分栏预览右侧的 SVG）。

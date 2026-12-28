@@ -148,7 +148,10 @@ impl App {
             // 块把手菜单里的各项：标题随操作而定。
             MenuCommand::MarkdownBlock(op) => MenuLabel::plain(op.label()),
             MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),
-            MenuCommand::ShowTab(i) | MenuCommand::CompareWithTab(i) => self.tab_list_label(i),
+            MenuCommand::ShowTab(i) => self.tab_list_label(i),
+            MenuCommand::CompareWithTab(id) => self
+                .tab_index(id)
+                .map_or_else(|| MenuLabel::plain(""), |i| self.tab_list_label(i)),
             MenuCommand::ShowTableSheet(i) => {
                 let name = self
                     .active_table()
@@ -162,8 +165,8 @@ impl App {
                     MenuLabel::plain(name)
                 }
             }
-            MenuCommand::CompareWithActive => {
-                let name = self.editor.active().map(|doc| doc.name().into_owned());
+            MenuCommand::CompareWithActive(id) => {
+                let name = self.editor.document(id).map(|doc| doc.name().into_owned());
                 let name = name.unwrap_or_default();
                 MenuLabel::plain(&t!("menu-compare-with-tab", name = name))
             }

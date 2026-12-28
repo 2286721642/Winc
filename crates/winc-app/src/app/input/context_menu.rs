@@ -256,7 +256,7 @@ pub enum MenuCommand {
     /// 文件树里多选时：在编辑区打开选中的各个文件（目录跳过）；搜索结果里：打开这一行所在的
     /// 文件，匹配行还选中这一处。
     OpenFiles,
-    /// 文件树或标签栏里正好选中两个文件时，并排比较它们。
+    /// 并排比较文件树中选中的两个文件。
     CompareFiles,
     /// 保存右键点击的标签。
     Save,
@@ -457,11 +457,12 @@ pub enum MenuCommand {
     /// 将文件与指定 Git 分支或标签中的版本比较。
     CompareWithBranch,
     CompareWithPrevious,
-    /// 标签菜单中的一项：把这个标签与当前标签比较。
-    CompareWithActive,
-    /// 标签菜单「与其他标签比较」中的一项：把这个标签与第 `i` 个标签比较，参数为 `documents` 的
-    /// 下标。
-    CompareWithTab(usize),
+    /// 按打开菜单时的显示顺序比较选中的两个标签。
+    CompareSelectedTabs([DocumentId; 2]),
+    /// 与打开菜单时的当前标签比较。
+    CompareWithActive(DocumentId),
+    /// 与指定标签比较。用文档标识，避免菜单打开后标签移动或关闭导致比较对象错位。
+    CompareWithTab(DocumentId),
     /// 设置中「添加语言…」菜单的一项，参数为语言在 `winc_syntax::languages()` 中的序号（从 0 起）。
     Language(usize),
     /// 设置中「排除的语言」菜单的一项：切换某种语言保存时是否跳过格式化和修复，
