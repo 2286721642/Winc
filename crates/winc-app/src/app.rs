@@ -1397,6 +1397,7 @@ impl App {
     /// 在每帧绘制之前推进搜索：继续搜索一个时间片（上一帧之后按键时查过的这一帧不再续查）；
     /// 等待中的跳转已有结果时执行跳转，并按搜索结果过滤行。
     pub(in crate::app) fn advance_search(&mut self) {
+        self.sync_document_find();
         self.bars.search.begin_frame();
         self.preview.table_search.begin_frame();
         self.search_frame();
