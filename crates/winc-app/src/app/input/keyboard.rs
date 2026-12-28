@@ -89,6 +89,9 @@ impl App {
         if event.state != ElementState::Pressed {
             return;
         }
+        if self.pointer.drag.pending_selection() && !is_modifier(&event.logical_key) {
+            self.end_pointer_drag();
+        }
         self.clear_ime_empty_wait();
         // 模态提示框先于下层的筛选、取色和拖动处理按键。
         let altgr = self.types_altgr(event);
