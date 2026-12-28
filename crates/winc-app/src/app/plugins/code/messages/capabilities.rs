@@ -431,6 +431,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "winc/setSelection",
                     "document revision selections.start selections.end selections.reversed applied",
                 ),
+                ("winc/scrollEditor", "document line place applied"),
                 ("winc/input", "tab version"),
                 ("winc/change", "tab item version"),
                 ("winc/viewLayout", "view snapshot page tab id input"),

@@ -1,5 +1,5 @@
 //! 代码插件读取和修改文本文档的请求：`winc/getEditor` 与 `winc/applyEdit`。设置选区的
-//! `winc/setSelection` 见 `selection` 模块。
+//! `winc/setSelection` 和 `winc/scrollEditor` 见 `selection` 模块。
 //!
 //! 读取和修改的文字以 [`PLUGIN_TEXT_LIMIT`] 为上限。
 
@@ -235,7 +235,10 @@ impl App {
         // 语言请求的应答按请求方法核对工作区；参数有误时也要如此，因此同时按方法名判断。
         let editor_request = matches!(
             &request,
-            Ok(Request::GetEditor { .. } | Request::ApplyEdit(_) | Request::SetSelection(_))
+            Ok(Request::GetEditor { .. }
+                | Request::ApplyEdit(_)
+                | Request::SetSelection(_)
+                | Request::ScrollEditor(_))
         ) || matches!(method, "winc/lspRequest" | "winc/lspServers");
         let result = match request {
             Err(reason) => Err(Failure::Params(reason)),
@@ -276,6 +279,9 @@ impl App {
             Ok(Request::ApplyEdit(edit)) => self.code_apply_edit(plugin, &edit, received, receipt),
             Ok(Request::SetSelection(request)) => {
                 self.code_set_selection(plugin, &request, receipt)
+            }
+            Ok(Request::ScrollEditor(request)) => {
+                self.code_scroll_editor(plugin, &request, receipt)
             }
             Ok(Request::Host(request)) => {
                 return self.code_host(plugin, id, method, request, received, receipt);

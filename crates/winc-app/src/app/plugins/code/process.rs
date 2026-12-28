@@ -712,6 +712,7 @@ impl App {
                 Request::GetEditor { .. } => self.code_document().map(|doc| doc.id),
                 Request::ApplyEdit(edit) => Some(DocumentId(edit.document)),
                 Request::SetSelection(request) => Some(DocumentId(request.document)),
+                Request::ScrollEditor(request) => Some(DocumentId(request.document)),
                 Request::Language(request) => Some(DocumentId(request.document())),
                 Request::Buffers(request) => self.buffer_target(request),
                 _ => None,

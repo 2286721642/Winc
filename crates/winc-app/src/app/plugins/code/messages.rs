@@ -144,6 +144,7 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/getEditor", get_editor),
     ("winc/applyEdit", apply_edit),
     ("winc/setSelection", selection::set_selection),
+    ("winc/scrollEditor", selection::scroll_editor),
     ("winc/run", host::run),
     ("winc/openTerminal", terminals::open),
     ("winc/terminalOutput", terminals::output),
@@ -950,6 +951,8 @@ pub(super) enum Request {
     ApplyEdit(EditRequest),
     /// `winc/setSelection`：设置文本文档的选区。
     SetSelection(selection::SelectionRequest),
+    /// `winc/scrollEditor`：滚动文本文档，不改变光标和选区。
+    ScrollEditor(selection::ScrollRequest),
     /// `winc/openFolder`：打开文件夹。
     OpenFolder {
         /// 插件给出的位置。

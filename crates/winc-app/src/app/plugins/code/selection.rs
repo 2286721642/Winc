@@ -1,5 +1,5 @@
-//! 设置选区的请求 `winc/setSelection`，以及光标、选区与可见行变化的通知
-//! `winc/selectionChanged`，后者由插件用 `winc/watchSelection` 开启。
+//! 设置选区的请求 `winc/setSelection`，只滚动的请求 `winc/scrollEditor`，以及光标、选区与可见行
+//! 变化的通知 `winc/selectionChanged`，后者由插件用 `winc/watchSelection` 开启。
 //!
 //! 只有开启了通知的进程才参与比较，没有这样的进程时每轮只多一次遍历。
 
@@ -77,6 +77,38 @@ pub(super) fn set_selection(params: &Json) -> Result<Request, Reason> {
     }))
 }
 
+/// `winc/scrollEditor` 的参数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ScrollRequest {
+    /// 文档在本窗口中的标识。
+    pub(super) document: u64,
+    /// 从 0 起的行号，超出文本时按最后一行。
+    line: usize,
+    /// 该行是否位于视口的顶部，否则位于中央。
+    top: bool,
+}
+
+/// 读取 `winc/scrollEditor` 的参数，`line` 从 1 起。
+pub(super) fn scroll_editor(params: &Json) -> Result<Request, Reason> {
+    let bad = |field| Reason::BadParams {
+        method: "winc/scrollEditor",
+        field,
+    };
+    let number = |field, min| {
+        messages::integer(params.get(field), min, messages::MAX_INTEGER).ok_or_else(|| bad(field))
+    };
+    Ok(Request::ScrollEditor(ScrollRequest {
+        document: number("document", 0.0)?,
+        line: number("line", 1.0)? as usize - 1,
+        top: match params.get("place") {
+            None | Some(Json::Null) => false,
+            Some(Json::String(place)) if place == "center" => false,
+            Some(Json::String(place)) if place == "top" => true,
+            Some(_) => return Err(bad("place")),
+        },
+    }))
+}
+
 /// 读取 `winc/watchSelection` 的参数。
 pub(super) fn watch_selection(params: &Json) -> Result<Inbound, Reason> {
     match params.get("enabled") {
@@ -135,10 +167,7 @@ impl App {
         if !receipt.valid() {
             return Err(Failure::Changed);
         }
-        let ready = self.code_command_surface_ready()
-            && self.ime.preedit.is_empty()
-            && !self.pointer.drag.on_text()
-            && !self.vim_confirming();
+        let ready = self.selection_ready();
         if ready {
             let select = |app: &mut App| {
                 if let Some(doc) = app.editor.document_mut(id) {
@@ -178,6 +207,65 @@ impl App {
             self.request_redraw();
         }
         Ok(Json::object([("applied", Json::Bool(ready))]))
+    }
+
+    /// 用户没有在组字、拖动文本或逐处确认替换，且插件的命令现在可以执行。
+    fn selection_ready(&self) -> bool {
+        self.code_command_surface_ready()
+            && self.ime.preedit.is_empty()
+            && !self.pointer.drag.on_text()
+            && !self.vim_confirming()
+    }
+
+    /// 执行插件 `plugin` 的 `winc/scrollEditor`：滚动显示着该文档的窗格，前台窗格优先。
+    ///
+    /// 要求获准的 `commands` 权限，不改变焦点、标签、光标和选区，也不展开折叠的行。文档没有
+    /// 显示，或现在不能设置选区时不滚动，应答的 `applied` 为假。
+    pub(super) fn code_scroll_editor(
+        &mut self,
+        plugin: &str,
+        request: &ScrollRequest,
+        receipt: &workspace::Receipt,
+    ) -> Result<Json, Failure> {
+        if !self.code_has_permission(plugin, &Permission::Commands) {
+            return Err(Failure::Denied);
+        }
+        let id = DocumentId(request.document);
+        let shown = (self.editor.document(id)).is_some_and(text_document);
+        if !shown || !receipt.valid() {
+            return Err(Failure::Changed);
+        }
+        let active = self.editor.active().is_some_and(|doc| doc.id == id);
+        let pane = (self.background_panes().into_iter()).find(|&pane| {
+            (self.editor.panes.other(pane)).is_some_and(|tabs| tabs.active == Some(id))
+        });
+        let applied = self.selection_ready() && (active || pane.is_some());
+        if applied {
+            match pane.filter(|_| !active) {
+                Some(pane) => self.with_pane(pane, |app| app.scroll_line_to(request)),
+                None => self.scroll_line_to(request),
+            }
+            self.request_redraw();
+        }
+        Ok(Json::object([("applied", Json::Bool(applied))]))
+    }
+
+    /// 把当前文档滚动到 `request` 指定的行，距离较远时平滑滚动。
+    fn scroll_line_to(&mut self, request: &ScrollRequest) {
+        let visible = self.visible_lines() as f64;
+        let max = self.max_scroll_line();
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let before = doc.scroll_line;
+        let line = request.line.min(doc.text().line_count().saturating_sub(1));
+        let row = doc.row_of(line) as f64;
+        let to = match request.top {
+            true => row,
+            false => row + 0.5 - visible / 2.0,
+        };
+        self.set_active_scroll(to.clamp(0.0, max));
+        self.glide_scroll(before);
     }
 
     /// 当前文本文档的光标状态，当前标签不是文本文档时为 `None`。
