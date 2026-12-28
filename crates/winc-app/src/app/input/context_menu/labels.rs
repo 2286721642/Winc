@@ -265,20 +265,17 @@ impl App {
                 MenuLabel::plain(key)
             }
             MenuCommand::PickSearchHistory(i) => {
-                let title = self
-                    .state
-                    .search_history
-                    .get(i)
-                    .map(|q| {
-                        let single: String =
-                            q.chars().map(|c| if c == '\n' { '↵' } else { c }).collect();
-                        if single.chars().count() > 48 {
-                            format!("{}…", single.chars().take(48).collect::<String>())
-                        } else {
-                            single
-                        }
-                    })
-                    .unwrap_or_default();
+                let target = self.overlays.context_menu.as_ref().map(|menu| &menu.target);
+                let Some(MenuTarget::SearchHistory(_, queries)) = target else {
+                    return MenuLabel::plain("");
+                };
+                let query = queries.get(i).map_or("", String::as_str);
+                let text = crate::field::single_line(query);
+                let mut chars = text.chars();
+                let mut title: String = chars.by_ref().take(48).collect();
+                if chars.next().is_some() {
+                    title.push('…');
+                }
                 MenuLabel {
                     title,
                     subtitle: None,

@@ -120,8 +120,8 @@ pub enum MenuButton {
     TableSheets,
     /// 编辑区有终端时标签栏的「+」：新建文件或终端。
     NewTab,
-    /// 查找条或全局搜索的搜索历史下拉按钮（`true` 为全局搜索）。
-    SearchHistory(bool),
+    /// 搜索历史下拉按钮。
+    SearchHistory(SearchHistorySource),
     /// 终端面板标签栏上的运行配置名。
     RunConfigs,
     /// 调试面板工具栏上的调试配置名。

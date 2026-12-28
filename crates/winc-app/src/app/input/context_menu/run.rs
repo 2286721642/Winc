@@ -850,8 +850,12 @@ impl App {
                 MenuCommand::RunEdit => self.edit_run_configs(),
                 _ => {}
             },
-            MenuTarget::SearchHistory(global) => match command {
-                MenuCommand::PickSearchHistory(i) => self.pick_search_history(global, i),
+            MenuTarget::SearchHistory(source, queries) => match command {
+                MenuCommand::PickSearchHistory(i) => {
+                    if let Some(query) = queries.get(i) {
+                        self.pick_search_history(source, query);
+                    }
+                }
                 MenuCommand::ClearSearchHistory => self.clear_search_history(),
                 _ => {}
             },
