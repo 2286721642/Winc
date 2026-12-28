@@ -2,6 +2,7 @@
 //! 变量、服务程序的安装目录、目录监视和连上后转发的端口。
 
 use super::*;
+use crate::plugin::glob_matches;
 
 pub(in crate::config) const FIELDS: &[&str] = &[
     "lspCommands",
@@ -246,46 +247,16 @@ pub(crate) fn matches_ignored_host(patterns: &[String], target: &winc_backend::T
 fn matches_target(pattern: &str, target: &winc_backend::Target) -> bool {
     let full = target.as_str();
     let host = target.host();
-    if wildcard_matches(pattern, full) || wildcard_matches(pattern, &host) {
+    if glob_matches(pattern, full, true) || glob_matches(pattern, &host, true) {
         return true;
     }
     if !target.is_ssh() || pattern.contains('@') {
         return false;
     }
     let bare = host.rsplit_once('@').map_or(host.as_ref(), |(_, h)| h);
-    if wildcard_matches(pattern, bare) {
+    if glob_matches(pattern, bare, true) {
         return true;
     }
     let bare_full = full.rsplit_once('@').map_or(full, |(_, h)| h);
-    bare_full != bare && wildcard_matches(pattern, bare_full)
-}
-
-/// 通配符匹配：`*` 匹配任意个字符，`?` 匹配单个字符，比较时不区分 ASCII 大小写。
-fn wildcard_matches(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.chars().collect();
-    let t: Vec<char> = text.chars().collect();
-    let (mut pi, mut ti) = (0, 0);
-    let mut star = None;
-    let mut backtrack = 0;
-
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi].eq_ignore_ascii_case(&t[ti])) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star = Some(pi);
-            pi += 1;
-            backtrack = ti;
-        } else if let Some(star_at) = star {
-            pi = star_at + 1;
-            backtrack += 1;
-            ti = backtrack;
-        } else {
-            return false;
-        }
-    }
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
+    bare_full != bare && glob_matches(pattern, bare_full, true)
 }
