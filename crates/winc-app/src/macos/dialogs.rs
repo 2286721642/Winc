@@ -341,14 +341,11 @@ unsafe fn fill_menu(
     target: &AnyObject,
 ) -> Option<Retained<AnyObject>> {
     let action = Sel::register(MENU_ACTION);
-    // 全部项目带副标题时，AppKit 即使设了最小宽度也可能把子菜单裁到只剩一个字。
-    // 与不支持 `setSubtitle:` 的旧系统共用单行标题，保留重置操作等命令的完整说明。
+    // `setSubtitle:` 从 macOS 14.4 起才有；更早的系统把小字接在标题后面。
     // `sectionHeaderWithTitle:` 从 macOS 14 起才有；更早的系统回退为禁用的标题项。
     // SAFETY: `instancesRespondToSelector:` / `respondsToSelector:` 是公开的类方法，只读查询。
-    let supports_subtitles: bool =
+    let subtitles: bool =
         unsafe { msg_send![class!(NSMenuItem), instancesRespondToSelector: sel!(setSubtitle:)] };
-    let subtitles =
-        supports_subtitles && items.iter().flatten().any(|item| item.subtitle.is_none());
     // SAFETY: `respondsToSelector:` 是公开的类方法，只读查询，参数是有效的 selector。
     let section_headers: bool =
         unsafe { msg_send![class!(NSMenuItem), respondsToSelector: sel!(sectionHeaderWithTitle:)] };
@@ -420,7 +417,7 @@ unsafe fn fill_menu(
                 checked = Some(entry);
             }
         }
-        // 混排时按系统菜单字体实测标题与副标题宽度，避免 AppKit 低估菜单宽度。
+        // 按系统菜单字体实测标题与副标题宽度，避免 AppKit 低估菜单宽度。
         if subtitles && items.iter().flatten().any(|item| item.subtitle.is_some()) {
             let current: f64 = msg_send![menu, minimumWidth];
             let needed = subtitle_menu_min_width(items);
