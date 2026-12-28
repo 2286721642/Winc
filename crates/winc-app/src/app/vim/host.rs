@@ -234,6 +234,10 @@ impl Host for DocHost<'_> {
         self.doc.end_undo_group();
     }
 
+    fn break_undo(&mut self) {
+        self.doc.history.seal();
+    }
+
     fn read_only(&self) -> bool {
         self.doc.readonly_reason().is_some()
     }

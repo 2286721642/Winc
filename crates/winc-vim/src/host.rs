@@ -331,6 +331,9 @@ pub trait Host {
     /// 结束最近一次 [`Host::begin_group`] 开始的分组。
     fn end_group(&mut self);
 
+    /// 之后的修改另起一个撤销单元，在分组期间也是如此。
+    fn break_undo(&mut self);
+
     /// 是否不能修改文本。
     fn read_only(&self) -> bool {
         false

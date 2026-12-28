@@ -1063,6 +1063,7 @@ impl Vim {
             | Action::InsertIndent
             | Action::InsertOutdent
             | Action::InsertRegister
+            | Action::InsertBreakUndo
             | Action::InsertNormal
             | Action::InsertBelow
             | Action::InsertAbove => {}

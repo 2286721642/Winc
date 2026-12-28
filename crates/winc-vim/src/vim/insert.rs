@@ -307,6 +307,7 @@ impl Vim {
                     }
                 }
             }
+            Action::InsertBreakUndo => host.break_undo(),
             Action::InsertNormal if self.helix.on => {}
             Action::InsertNormal => self.suspend_insert(shared, host),
             _ => {}

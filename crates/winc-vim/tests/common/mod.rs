@@ -417,6 +417,10 @@ impl Host for TestHost {
         self.history.end_group();
     }
 
+    fn break_undo(&mut self) {
+        self.history.seal();
+    }
+
     fn read_only(&self) -> bool {
         self.read_only
     }
