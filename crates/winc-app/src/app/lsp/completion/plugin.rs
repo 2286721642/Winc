@@ -78,7 +78,7 @@ pub(super) struct PluginState {
 
 impl List {
     /// 触发字符处没有候选时，服务器仍可能在标识符开始后给出候选（如 Vue 的 `v-i`）。
-    /// 同一前缀的继续输入和迟到的应答共用此判断，普通补全的完整空应答可直接复用。
+    /// 继续输入和迟到的应答共用此判断，普通补全的完整空应答可直接复用。
     pub(super) fn refresh_after_input(&self, current: Cursor) -> Option<CompletionTrigger> {
         if current.revision == self.cursor.revision {
             return None;

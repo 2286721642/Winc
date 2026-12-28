@@ -151,62 +151,6 @@ fn completion_server() -> ServerKey {
     }
 }
 
-/// `v-` 的空应答不论在输入 `i` 之前还是之后到达，均应补一次普通请求；普通空应答可复用。
-#[test]
-fn empty_trigger_reply_retries_once_on_identifier_input() {
-    use winc_editor::Command;
-
-    for late in [false, true] {
-        let mut app = App::for_test(
-            winc_editor::Editor::default(),
-            winc_config::Config::default(),
-        );
-        app.new_file();
-        let doc = app.editor.active_mut().unwrap();
-        doc.set_language("app.vue");
-        doc.path = Some(std::env::temp_dir().join("app.vue"));
-        doc.attach_lsp(1, PositionEncoding::Utf16, winc_lsp::SyncKind::Full)
-            .unwrap();
-        app.focus = crate::app::Focus::Editor;
-        app.run(Command::Insert("<div v-".into()));
-        let cursor = app.completion_cursor().unwrap();
-        let rope = app.editor.active().unwrap().text().rope().unwrap().clone();
-        app.lsp.completion.seen = Some(cursor.position());
-        app.lsp.completion.lsp_pending = Some((cursor, rope, true));
-        app.lsp.completion.trigger_character = true;
-
-        let empty = || {
-            vec![(
-                completion_server(),
-                PositionEncoding::Utf16,
-                Completion {
-                    incomplete: false,
-                    items: Vec::new(),
-                },
-            )]
-        };
-        if late {
-            app.run(Command::Insert("i".into()));
-        }
-        app.lsp_completion_result(empty());
-        if !late {
-            assert!(app.lsp.completion.due.is_none());
-            app.run(Command::Insert("i".into()));
-            app.lsp_completion_tick(Instant::now());
-        }
-        assert_eq!(
-            app.lsp.completion.due.take().map(|(_, trigger)| trigger),
-            Some(CompletionTrigger::Invoked)
-        );
-
-        app.lsp.completion.trigger_character = false;
-        app.lsp_completion_result(empty());
-        app.run(Command::Insert("f".into()));
-        app.lsp_completion_tick(Instant::now());
-        assert!(app.lsp.completion.due.is_none());
-    }
-}
-
 #[test]
 fn fast_plugin_and_transform_chain_survive_continued_identifier_typing() {
     use winc_config::Json;

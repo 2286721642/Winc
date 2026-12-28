@@ -5,7 +5,9 @@
 
 use std::time::{Duration, Instant};
 
-use winc_lsp::{InteractiveResponse, PositionEncoding, Request, RequestError, RequestId, Response};
+use winc_lsp::{
+    Completion, InteractiveResponse, PositionEncoding, Request, RequestError, RequestId, Response,
+};
 
 use super::*;
 
@@ -855,13 +857,9 @@ impl App {
         }
         match pending.feature {
             Feature::Completion => {
-                let lists = (parts.into_iter())
-                    .filter_map(|part| match part.result {
-                        Ok(Response::Completion(Some(list))) => {
-                            Some((part.key, part.encoding, list))
-                        }
-                        _ => None,
-                    })
+                let lists = parts
+                    .into_iter()
+                    .filter_map(|part| completion_reply(part.key, part.encoding, part.result))
                     .collect();
                 self.lsp_completion_result(lists);
             }
@@ -1084,10 +1082,9 @@ impl App {
             }
 
             Feature::Completion => {
-                let lists = match result {
-                    Ok(Response::Completion(Some(list))) => vec![(key, encoding, list)],
-                    _ => Vec::new(),
-                };
+                let lists = completion_reply(key, encoding, result)
+                    .into_iter()
+                    .collect();
                 self.lsp_completion_result(lists);
             }
 
@@ -1152,6 +1149,22 @@ impl App {
             Ok(_) => false,
         }
     }
+}
+
+/// 协议中的 `null` 同样是完整的空补全列表。保留每台服务器的空应答，失败的请求不参与合并。
+fn completion_reply(
+    key: ServerKey,
+    encoding: PositionEncoding,
+    result: Result<Response, RequestError>,
+) -> Option<(ServerKey, PositionEncoding, Completion)> {
+    let Ok(Response::Completion(list)) = result else {
+        return None;
+    };
+    let list = list.unwrap_or(Completion {
+        incomplete: false,
+        items: Vec::new(),
+    });
+    Some((key, encoding, list))
 }
 
 /// 把各服务器的代码操作按顺序合在一起，每项带有给出它的服务器此次运行的唤醒标识。

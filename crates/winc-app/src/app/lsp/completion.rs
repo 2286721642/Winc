@@ -99,7 +99,7 @@ struct List {
     incomplete: bool,
     /// 是否已包含语言服务器的应答结果。
     has_lsp: bool,
-    /// 触发字符得到完整的空应答，后续输入标识符时需要普通补全。
+    /// 任一服务器对触发字符给出完整的空应答，后续输入标识符时需要普通补全。
     retry_after_trigger: bool,
     /// 候选按服务器给出的顺序字段排列。
     items: Vec<CompletionItem>,
@@ -577,7 +577,7 @@ impl App {
     /// 合并各服务器的候选（按服务器在文档中的顺序给出）并保存，再把匹配项交给现有补全列表。
     ///
     /// 候选中的范围换算为第一个服务器的位置编码；无法换算的候选舍去。
-    pub(in crate::app) fn lsp_completion_result(
+    pub(super) fn lsp_completion_result(
         &mut self,
         lists: Vec<(ServerKey, PositionEncoding, Completion)>,
     ) {
@@ -596,9 +596,11 @@ impl App {
             return;
         };
         let mut incomplete = false;
+        let mut empty_reply = false;
         let mut items = Vec::new();
         for (key, from, completion) in lists {
             incomplete |= completion.incomplete;
+            empty_reply |= !completion.incomplete && completion.items.is_empty();
             let source = Source::Server(Rc::new(key), from);
             let usable = completion
                 .items
@@ -626,7 +628,7 @@ impl App {
             encoding,
             incomplete,
             has_lsp: true,
-            retry_after_trigger: triggered && !incomplete && items.is_empty(),
+            retry_after_trigger: triggered && empty_reply,
             resolved: vec![false; items.len()],
             items,
             sources,
