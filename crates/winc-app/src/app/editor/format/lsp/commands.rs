@@ -4,14 +4,10 @@
 use super::*;
 
 impl App {
-    pub(super) fn lsp_task_index(&self, token: u64) -> Option<usize> {
-        (self.format.running.iter()).position(|r| r.lsp.as_ref().is_some_and(|c| c.token == token))
-    }
-
     /// 只取用户配置中的授权，不从项目、插件声明或服务器返回的操作类别推断权限。
     fn save_command_allowed(&self, key: &ServerKey, running: &Running, name: &str) -> bool {
         running.save
-            && !self.format.auto_saves.contains(&running.id)
+            && self.format.manual_save(running.id)
             && !name.is_empty()
             && self
                 .config
@@ -36,21 +32,12 @@ impl App {
         let can_resolve = self.lsp_server_caps(key)?.interactive.resolve_action;
         let mut first = None;
         for (index, action) in actions.iter().enumerate() {
-            let Some(candidate) = action.kind.as_deref() else {
-                continue;
-            };
-            if action.disabled.is_some() || !winc_lsp::code_action_kind_within(candidate, kind) {
-                continue;
-            }
-            if !action.edits_within(kind, can_resolve)
-                && !action
-                    .command
-                    .as_ref()
-                    .is_some_and(|cmd| self.save_command_allowed(key, running, &cmd.name))
-            {
+            if !action.can_apply_within(kind, can_resolve, |name| {
+                self.save_command_allowed(key, running, name)
+            }) {
                 continue;
             }
-            if candidate == kind {
+            if action.kind.as_deref() == Some(kind) {
                 return Some(index);
             }
             first.get_or_insert(index);
@@ -81,11 +68,16 @@ impl App {
             }
             allowed
         }) else {
-            let sent = sent.clone();
-            self.apply_lsp_fix_edit(at, key, encoding, &sent, action.edit);
+            let outcome = self.extract_fix_changes(id, key, encoding, sent, action.edit)
+                .map(|changes| FormatOutput::Rope(formatted_from_changes(changes, key.name())))
+                .ok_or_else(|| lsp_task_failed(Task::Fix));
+            self.formatting_done(id, outcome);
             return;
         };
-        if self.commit_save_edit(at, key, encoding, action.edit)
+        // 编辑和命令是一个操作。共享服务器忙时连同直接编辑一起跳过。
+        let available = self.lsp_hub().borrow().accepts_command(key, true);
+        if available
+            && self.commit_save_edit(at, key, encoding, action.edit)
             && self.request_lsp_format_task_to(
                 id,
                 key.clone(),

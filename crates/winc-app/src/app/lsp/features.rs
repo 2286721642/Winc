@@ -491,33 +491,28 @@ impl App {
         self.lsp_find_in(id, f)
     }
 
-    /// 格式化/修复请求 `token` 是否仍在等待任一服务器的应答。
-    pub(in crate::app) fn lsp_format_task_waiting(&self, token: u64) -> bool {
-        self.lsp.sessions.values().any(|session| {
-            session.requests.values().any(|pending| {
+    /// 同一格式化任务可以依次查询多台服务器，但同时只等待一个请求。
+    fn format_task_request(&self, token: u64) -> Option<(&ServerKey, Lane)> {
+        self.lsp.sessions.iter().find_map(|(key, session)| {
+            session.requests.iter().find_map(|(&lane, pending)| {
                 matches!(pending.feature, Feature::FormatTask { token: t, .. } if t == token)
+                    .then_some((key, lane))
             })
         })
     }
 
-    /// 取消格式化/修复请求 `token`，并返回对应的服务器键。
+    /// 格式化或修复请求是否仍在等待服务器的应答。
+    pub(in crate::app) fn lsp_format_task_waiting(&self, token: u64) -> bool {
+        self.format_task_request(token).is_some()
+    }
+
+    /// 取消格式化或修复请求，返回实际处理此请求的服务器。
     pub(in crate::app) fn lsp_format_task_cancel(&mut self, token: u64) -> Option<ServerKey> {
-        let mut found = None;
-        for (key, session) in &mut self.lsp.sessions {
-            let lane = session.requests.iter().find_map(|(&lane, pending)| {
-                matches!(pending.feature, Feature::FormatTask { token: t, .. } if t == token)
-                    .then_some(lane)
-            });
-            if let Some(pending) = lane.and_then(|lane| session.requests.remove(&lane)) {
-                found = Some((key.clone(), pending.id));
-                break;
-            }
-        }
-        if let Some((key, id)) = found {
-            self.lsp_hub().borrow_mut().cancel(&key, id);
-            return Some(key);
-        }
-        None
+        let (key, lane) = self.format_task_request(token)?;
+        let key = key.clone();
+        let pending = self.lsp.sessions.get_mut(&key)?.requests.remove(&lane)?;
+        self.lsp_hub().borrow_mut().cancel(&key, pending.id);
+        Some(key)
     }
 
     /// 返回服务器 `key` 协商的能力；服务器未就绪或正在关闭时返回 `None`。

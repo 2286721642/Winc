@@ -141,7 +141,9 @@ fn save_reuses_lsp_for_fix_all_and_formatting_when_unconfigured() {
     finish_server_fixture(app, dir);
 }
 
-/// 未授权的命令不能随保存执行。授权后，先同步直接编辑，再执行命令，整组拒绝跨文件和过期编辑。
+const SAVE_COMMAND: &str = r#"{"lsp":{"servers":{"fake-ls":{"commandsOnSave":["sample.fix"]}}}}"#;
+
+/// 手动接管自动保存时，先同步直接编辑，再执行授权命令，整组拒绝跨文件和过期编辑。
 #[test]
 fn manual_save_confines_authorized_commands_to_the_synced_document() {
     let (mut app, dir, trace) = ready("lsp-save-command");
@@ -158,20 +160,22 @@ fn manual_save_confines_authorized_commands_to_the_synced_document() {
     assert_eq!(count(&trace, "textDocument/codeAction"), 1);
     assert_eq!(count(&trace, "workspace/executeCommand"), 0);
 
-    let settings = r#"{"lsp":{"servers":{"fake-ls":{"commandsOnSave":["sample.fix"]}}}}"#;
     let (project, problems) =
-        winc_config::Config::parse_at(&dir.join(".winc/config.json"), settings, true);
+        winc_config::Config::parse_at(&dir.join(".winc/config.json"), SAVE_COMMAND, true);
     assert!(!problems.is_empty());
     assert!(
         project.unwrap().lsp_servers["fake-ls"]
             .commands_on_save
             .is_empty()
     );
-    app.config.lsp_servers = winc_config::Config::parse(settings).0.lsp_servers;
-    app.config
-        .code_actions_on_save
-        .global
-        .insert("source.fixAll".into(), explicit);
+    app.config.lsp_servers = winc_config::Config::parse(SAVE_COMMAND).0.lsp_servers;
+    app.config.fix_on_save = Some(true);
+    app.config.code_actions_on_save.global.insert(
+        "source.fixAll".into(),
+        winc_config::CodeActionOnSave::Always,
+    );
+    let id = app.editor.active().unwrap().id;
+    assert!(app.start_auto_save_code_actions(id));
     app.save_active();
     app.wait_formatting();
     app.save_active(); // 整理导入尚未完成，不得从头执行修复。
@@ -193,6 +197,42 @@ fn manual_save_confines_authorized_commands_to_the_synced_document() {
     assert!(
         log.find("textDocument/didChange").unwrap() < log.find("workspace/executeCommand").unwrap()
     );
+    finish_server_fixture(app, dir);
+}
+
+/// 命令超时后不能部分应用下一组操作，也不能把旧进程的编辑交给新命令。
+#[test]
+fn timed_out_save_command_keeps_its_server_isolated_until_restart() {
+    let (app, dir, key, trace) = server_app("lsp-save-command-busy", false);
+    let mut app = attach(app, key.clone());
+    let file = dir.join("short.rs");
+    let before = std::fs::read_to_string(&file).unwrap();
+    app.config.lsp_servers = winc_config::Config::parse(SAVE_COMMAND).0.lsp_servers;
+    let explicit = winc_config::CodeActionOnSave::Explicit;
+    app.config
+        .code_actions_on_save
+        .global
+        .insert("source.organizeImports".into(), explicit);
+    app.save_active();
+    wait_for(&mut app, |_| count(&trace, "workspace/executeCommand") == 1);
+
+    // 保存不再等待，服务器仍未确认取消。下一次保存收到的 edit + command 必须整组跳过。
+    app.format_progress_tick(Instant::now() + TIMEOUT);
+    let actions = &mut app.config.code_actions_on_save.global;
+    actions.clear();
+    actions.insert("source.fixAll".into(), explicit);
+    app.save_active();
+    app.wait_formatting();
+    assert_eq!(count(&trace, "codeAction/resolve"), 1);
+    assert_eq!(count(&trace, "workspace/executeCommand"), 1);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    assert_eq!(text(&app), before);
+
+    assert_eq!(count(&trace, "$/cancelRequest"), 1);
+    app.lsp_hub().borrow_mut().expire_save_command(&key);
+    wait_for(&mut app, |app| {
+        starts(&trace) == 2 && app.editor.active().unwrap().lsp_attached()
+    });
     finish_server_fixture(app, dir);
 }
 

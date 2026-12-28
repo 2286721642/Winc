@@ -189,6 +189,7 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
             ;;
         *'"method":"workspace/executeCommand"'*)
             case "$uri" in
+                *lsp-save-command-busy*) continue ;;
                 *lsp-save-command*)
                     edit='[{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":7}},"newText":"fixed"}]'
                     case "$body" in
