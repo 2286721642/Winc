@@ -5,6 +5,7 @@
 //! 赋值之前已有定义时是重新赋值，不算定义。C 系语言类型在前的声明另有写法。
 
 use std::path::Path;
+use std::sync::LazyLock;
 
 use regex::Regex;
 use ropey::Rope;
@@ -106,6 +107,7 @@ const REFERRING: &[&str] = &[
 ];
 
 /// 一种定义写法：类别和匹配后的检查。
+#[derive(Clone)]
 struct Form {
     kind: Kind,
     check: Check,
@@ -118,7 +120,7 @@ enum Check {
     None,
     /// 关键字引出的声明：所在的上下文只是提到名字时不算（[`only_names`]）。
     Keyword,
-    /// 只在 Protocol Buffers 文件中识别消息、服务、联合字段和 RPC 声明。
+    /// Protocol Buffers 的消息、服务、联合字段和 RPC 方法声明。
     Protobuf,
     /// 名字之前的单词不是语句关键字（[`NOT_RETURN_TYPES`]）。
     Statement,
@@ -137,6 +139,17 @@ enum Check {
     ModifiedField,
     /// 多行枚举的成员必须位于 `enum` 块内（[`in_enum`]），以区别逐行书写的实参；只看一行时不检查。
     Enumerator,
+}
+
+/// RPC 的请求和返回值只能引用消息类型。限定名和 `stream` 都属于括号内的类型表达式。
+pub(super) fn rpc_message_at(text: &Rope, caret: usize) -> bool {
+    // 只检查光标前的一小段签名，避免在长行或连续空白中扫描整个文件。括号内允许换行。
+    const MAX_PREFIX: usize = 512;
+    static RPC_TYPE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b(?:rpc[ \t]+\w+|returns)[ \t]*\(\s*(?:stream\s+)?[.\w]*$").unwrap()
+    });
+    text.get_slice(caret.saturating_sub(MAX_PREFIX)..caret)
+        .is_some_and(|prefix| RPC_TYPE.is_match(&prefix.to_string()))
 }
 
 /// 返回各种定义写法的正则（每条恰好含一个名为 `k<下标>` 的捕获组，括住名字）和对应的写法。
@@ -332,21 +345,21 @@ fn forms(name: &str, local: bool) -> Vec<(String, Form)> {
             },
         ));
     }
-    // 声明体可从下一行开始。字段的类型名即使与关键字同名，字段名之后也是 `=`。
-    for pattern in [
-        format!(r"\b(?:message|service|oneof)\s+(?P<NAME>{escaped})\s*(?:\{{|//|/\*|$)"),
-        format!(r"\brpc\s+(?P<NAME>{escaped})\s*(?:\(|//|/\*|$)"),
-    ] {
-        all.push((
-            pattern,
-            Form {
-                kind: Kind::Declaration,
-                check: Check::Protobuf,
-            },
-        ));
-    }
+    all.push(proto_form("(?:message|service|oneof)", &escaped, r"\{"));
+    all.push(proto_form("rpc", &escaped, r"\("));
     all.push(enumerator_form(&escaped));
     all
+}
+
+/// 声明体可从下一行开始；排除名字后跟等号的字段。
+fn proto_form(keyword: &str, name: &str, open: &str) -> (String, Form) {
+    (
+        format!(r"\b{keyword}\s+(?P<NAME>{name})\s*(?:{open}|//|/\*|$)"),
+        Form {
+            kind: Kind::Declaration,
+            check: Check::Protobuf,
+        },
+    )
 }
 
 /// 返回 C 系语言类型在前的声明写法，`name` 是转义过的名字。
@@ -464,6 +477,7 @@ fn combine(forms: &[(String, Form)], ignore_case: bool) -> String {
 }
 
 /// 某个名字的定义查找器。
+#[derive(Clone)]
 pub struct Finder {
     regex: Regex,
     name: String,
@@ -481,7 +495,16 @@ impl Finder {
         if name.is_empty() || name.chars().any(char::is_whitespace) {
             return None;
         }
-        let forms = forms(name, local);
+        Self::compile(name, ignore_case, forms(name, local))
+    }
+
+    /// 请求和返回类型只查消息声明，避免最近的同名方法或字段遮蔽类型。
+    pub(super) fn proto_message(name: &str) -> Option<Finder> {
+        let message = proto_form("message", &regex::escape(name), r"\{");
+        Self::compile(name, false, vec![message])
+    }
+
+    fn compile(name: &str, ignore_case: bool, forms: Vec<(String, Form)>) -> Option<Finder> {
         let regex = Regex::new(&combine(&forms, ignore_case)).ok()?;
         let forms = forms
             .into_iter()
