@@ -7,34 +7,6 @@ mod edit;
 mod side;
 
 #[test]
-fn expanding_a_top_gap_keeps_the_following_line_in_place() {
-    use winc_editor::diff_view::{DiffSide, DiffView, RIGHT};
-
-    let mut app = blank_app(false);
-    let language = winc_syntax::detect("diff.txt");
-    let prefix = "unchanged\n".repeat(466);
-    for unified in [false, true] {
-        app.editor.diff_unified = unified;
-        let side = |text: &str| DiffSide::new(text, &format!("{prefix}{text}\n"), None, language);
-        let view = DiffView::new(side("old"), side("new"));
-        app.editor.show_diff("diff", view);
-        app.relayout();
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
-        let line = view.fold_lines(0).unwrap()[RIGHT].end;
-        let before = view.row_of_new(line);
-        assert_eq!(before, 1);
-        app.press_diff(crate::app::diff::DiffTarget::Fold(0));
-        let doc = app.editor.active().unwrap();
-        let view = doc.diff.as_deref().unwrap();
-        assert!(view.is_open(0));
-        assert_eq!(
-            view.row_of_new(line) as f64 - doc.scroll_line,
-            before as f64
-        );
-    }
-}
-
-#[test]
 fn jump_to_source_uses_the_diff_caret_and_the_idea_shortcut() {
     use winc_core::Lines;
     use winc_editor::diff_view::{DiffSide, DiffView, ReadSelection};

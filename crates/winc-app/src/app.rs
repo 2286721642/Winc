@@ -155,7 +155,7 @@ use crate::view;
 use winc_layout::{
     Layout, PanelButton, RowAction, Scrollbar, SearchButton, Setting, SettingControl,
     SettingsLayout, SettingsPage, SettingsPart, SidebarView, THEME_CHOICES, TreeTool,
-    editor_content_height, scroll_to_show,
+    scroll_content_height, scroll_to_show,
 };
 use winc_theme::*;
 

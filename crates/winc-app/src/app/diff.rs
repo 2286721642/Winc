@@ -12,11 +12,11 @@ pub(in crate::app) use edit::{DeferredRevert, DeferredTyping};
 mod files;
 mod find;
 mod fold;
-pub(crate) use fold::{diff_content_height, diff_max_scroll};
 mod geometry;
 use geometry::diff_entry_in;
 pub(crate) use geometry::{
-    DiffHScroll, DiffLayout, diff_body_height, diff_parts, diff_top, replaces_hunks,
+    DiffHScroll, DiffLayout, diff_body_height, diff_max_scroll, diff_parts, diff_top,
+    replaces_hunks,
 };
 mod image;
 mod navigate;
