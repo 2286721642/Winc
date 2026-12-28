@@ -192,6 +192,9 @@ pub struct State {
     pub favorite_branches: BTreeMap<PathBuf, Vec<(bool, String)>>,
     /// 各仓库的自定义本地变更列表与勾选式提交下的勾选状态；键为仓库根目录，仅保存在本机。
     pub changelists: BTreeMap<PathBuf, RepoChangelists>,
+    /// 文件树是否隐藏以 `.` 开头的隐藏文件与目录；默认显示（`false`），仅作用于文件树视图，
+    /// 不改变 `files.exclude`。所有窗口共用，下次启动沿用。
+    pub hide_hidden_files: bool,
     /// PDF 预览是否隐藏页面缩略图栏；默认显示。所有窗口共用，下次启动沿用。
     pub pdf_thumbnails_hidden: bool,
     /// 深色主题下 PDF 预览是否保持页面原色（白底原图，避免照片反色失真）；默认按深色主题重着色。
@@ -691,6 +694,10 @@ impl State {
         state.commit_check_todo = root.get("commitCheckTodo").and_then(Json::as_bool) == Some(true);
         state.commit_reformat = root.get("commitReformat").and_then(Json::as_bool) == Some(true);
         state.commit_fix = root.get("commitFix").and_then(Json::as_bool) == Some(true);
+        state.hide_hidden_files = root
+            .get("hideHiddenFiles")
+            .and_then(Json::as_bool)
+            .unwrap_or(false);
         state.pdf_thumbnails_hidden = root
             .get("pdfThumbnailsHidden")
             .and_then(Json::as_bool)
@@ -952,6 +959,9 @@ impl State {
         }
         if self.commit_fix {
             fields.push(("commitFix", Json::Bool(true)));
+        }
+        if self.hide_hidden_files {
+            fields.push(("hideHiddenFiles", Json::Bool(true)));
         }
         if self.pdf_thumbnails_hidden {
             fields.push(("pdfThumbnailsHidden", Json::Bool(true)));

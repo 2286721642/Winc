@@ -296,6 +296,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::TreeRefresh => t!("workspace-tree-tool-refresh"),
         MenuCommand::TreeCollapseAll => t!("menu-tree-collapse-all"),
         MenuCommand::ToggleOpenEditors => t!("workspace-open-editors"),
+        MenuCommand::ToggleHiddenFiles => t!("workspace-show-hidden-files"),
         MenuCommand::ToggleOutlineSection => t!("workspace-outline-title"),
         MenuCommand::TreeLocate => t!("menu-tree-locate"),
         MenuCommand::TreeFilter => t!("menu-tree-filter"),

@@ -289,6 +289,7 @@ impl Action {
             PreviewSelected => "dakaijiaodianbaoliuzaiwenjianshu dkjdblzwjs",
             FindInFolder => "zaimuluzhongchazhao zmlzcz",
             CollapseAllFolders => "zhediesuoyoumulu zdsyml",
+            ToggleHiddenFiles => "xianshiyincangwenjian xsycwj",
             ToggleSidebar => "xianshihuoyincangcelan xshyccl",
             FocusSidebar => "jujiaodaocelan jjdcl",
             ShowFiles => "xianshihuoyincangwenjian xshycwj",

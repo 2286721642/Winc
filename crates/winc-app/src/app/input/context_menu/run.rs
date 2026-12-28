@@ -889,6 +889,7 @@ impl App {
             }
             MenuTarget::TreeTools => match command {
                 MenuCommand::ToggleOpenEditors => self.toggle_open_editors_visible(),
+                MenuCommand::ToggleHiddenFiles => self.toggle_hidden_files(),
                 MenuCommand::ToggleOutlineSection => {
                     self.settings_toggle(winc_layout::Setting::Outline);
                 }

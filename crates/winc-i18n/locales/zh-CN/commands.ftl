@@ -259,6 +259,7 @@ cmd-open-selected = 打开
 cmd-preview-selected = 打开（焦点保留在文件树）
 cmd-find-in-folder = 在目录中查找…
 cmd-collapse-all-folders = 折叠所有目录
+cmd-toggle-hidden-files = 显示或隐藏隐藏文件
 cmd-toggle-sidebar = 显示或隐藏侧栏
 cmd-focus-sidebar = 聚焦到侧栏
 cmd-show-files = 显示或隐藏文件

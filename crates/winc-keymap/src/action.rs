@@ -358,6 +358,8 @@ pub enum Action {
     FindInFolder,
     /// 折叠文件树中的所有已展开目录。
     CollapseAllFolders,
+    /// 显示或隐藏文件树中以 `.` 开头的隐藏文件。
+    ToggleHiddenFiles,
 
     ToggleSidebar,
     FocusSidebar,

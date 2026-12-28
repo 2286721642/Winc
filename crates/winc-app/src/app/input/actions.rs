@@ -614,6 +614,7 @@ impl App {
 
             ToggleSidebar => self.toggle_sidebar(),
             CollapseAllFolders => self.run_tree_tool(winc_layout::TreeTool::CollapseAll),
+            ToggleHiddenFiles => self.toggle_hidden_files(),
             FocusSidebar => self.focus_sidebar(),
             ShowFiles => self.toggle_files(),
             IncreaseFontSize => self.step_font_size(Some(true)),
@@ -958,6 +959,7 @@ impl App {
             | Action::EditProjectSnippets
             | Action::OpenProjectConfigFile
             | Action::CollapseAllFolders
+            | Action::ToggleHiddenFiles
             | Action::NewFileInCurrentFolder
             | Action::NewFileInRoot
                 if self.editor.root().is_none() =>

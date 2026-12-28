@@ -233,7 +233,8 @@ impl Action {
             | OpenSelected
             | PreviewSelected
             | FindInFolder
-            | CollapseAllFolders => Group::Tree,
+            | CollapseAllFolders
+            | ToggleHiddenFiles => Group::Tree,
             ToggleSidebar
             | FocusSidebar
             | ShowFiles

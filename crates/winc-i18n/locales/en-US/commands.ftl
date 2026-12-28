@@ -259,6 +259,7 @@ cmd-open-selected = Open
 cmd-preview-selected = Open (Keep Focus in File Tree)
 cmd-find-in-folder = Find in Folder…
 cmd-collapse-all-folders = Collapse All Folders
+cmd-toggle-hidden-files = Show or Hide Hidden Files
 cmd-toggle-sidebar = Show or Hide Sidebar
 cmd-focus-sidebar = Focus Sidebar
 cmd-show-files = Show or Hide Files

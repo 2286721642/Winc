@@ -260,6 +260,7 @@ impl Action {
             PreviewSelected => "Open and Keep Focus",
             FindInFolder => "Find in Folder",
             CollapseAllFolders => "Collapse All Folders",
+            ToggleHiddenFiles => "Show or Hide Hidden Files",
             ToggleSidebar => "Toggle Sidebar",
             FocusSidebar => "Focus Sidebar",
             ShowFiles => "Show Explorer",

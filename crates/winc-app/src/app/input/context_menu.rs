@@ -846,6 +846,8 @@ pub enum MenuCommand {
     TreeLocate,
     /// 文件树工具栏的「⋯」：显示或隐藏「已打开的编辑器」面板。
     ToggleOpenEditors,
+    /// 文件树工具栏的「⋯」：显示或隐藏以 `.` 开头的隐藏文件。
+    ToggleHiddenFiles,
     /// 文件树工具栏的「⋯」：启用或关闭「大纲」面板（联动设置 `editor.outline`）。
     ToggleOutlineSection,
     /// 打开文件树的过滤框。
@@ -1195,7 +1197,10 @@ impl App {
                 MenuEntry::Item(command, true)
             })
             .collect();
-        let mut views = vec![MenuEntry::Item(MenuCommand::ToggleOpenEditors, true)];
+        let mut views = vec![
+            MenuEntry::Item(MenuCommand::ToggleHiddenFiles, true),
+            MenuEntry::Item(MenuCommand::ToggleOpenEditors, true),
+        ];
         if self.config.outline_position.unwrap_or_default() == winc_config::OutlinePosition::Sidebar
         {
             views.push(MenuEntry::Item(MenuCommand::ToggleOutlineSection, true));

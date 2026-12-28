@@ -149,6 +149,9 @@ impl App {
         if command == MenuCommand::ToggleOpenEditors {
             return Some(self.panels.open_editors.visible);
         }
+        if command == MenuCommand::ToggleHiddenFiles {
+            return Some(!self.state.hide_hidden_files);
+        }
         if command == MenuCommand::ToggleOutlineSection {
             return Some(self.config.outline != Some(false));
         }

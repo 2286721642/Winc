@@ -304,6 +304,7 @@ impl App {
             },
         };
         app.apply_saved_search_options();
+        app.apply_hidden_files();
         if app.config.vim_enabled == Some(true) {
             app.vim_apply_config();
         }
