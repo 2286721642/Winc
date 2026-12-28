@@ -251,7 +251,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             (DialogPart::Checkout, true) => (
                 t!("git-push-form-review"),
                 review,
-                Some(Cow::Borrowed("refs/for/…")),
+                Some(Cow::Borrowed(winc_editor::git::REVIEW_PREFIX)),
             ),
             (DialogPart::Track, true) => (
                 t!("git-push-form-force"),

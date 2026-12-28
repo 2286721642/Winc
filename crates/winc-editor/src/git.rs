@@ -40,6 +40,7 @@ pub use remote::{
 };
 pub use sync::{
     Carried, MINIMUM_VERSION, Outgoing, REVIEW_PREFIX, SyncSettings, Synced, TransferPreview,
+    review_branch,
 };
 pub use web::{Forge, WebRepo};
 mod discover;

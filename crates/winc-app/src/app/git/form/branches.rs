@@ -1,9 +1,9 @@
-//! 推送和拉取表单的目标分支、候选与提交预览。候选只读取已加载的远程分支。
+//! 推送和拉取表单的目标分支、评审选项与分支候选。候选只读取已加载的远程分支。
 
 use std::sync::{Arc, OnceLock};
 
 use cpui_render::Rect;
-use winc_editor::git::{Branch, REVIEW_PREFIX};
+use winc_editor::git::{Branch, REVIEW_PREFIX, review_branch};
 use winc_layout::DialogPart;
 use winit::keyboard::{Key, NamedKey};
 
@@ -63,13 +63,14 @@ impl Suggestions {
 }
 
 impl TransferForm {
-    /// 单仓库推送复用表单的勾选项。评审引用不跟踪远程分支，也不能让一次选择跳过下次确认。
+    /// 单仓库推送中，`Checkout` 切换 Gerrit 评审，`Copy` 推送标签，`Track` 强制推送，
+    /// `NewWindow` 跳过后续确认。评审不提供强制推送，评审和指定提交的推送每次都要确认。
     pub(super) fn options(&self, name: &str) -> &'static [DialogPart] {
         use DialogPart::{Checkout, Copy, NewWindow, Track};
         if self.direction == Direction::Pull {
             return &[Copy];
         }
-        if name.starts_with(REVIEW_PREFIX) {
+        if review_branch(name).is_some() {
             return &[Checkout, Copy];
         }
         match (
@@ -85,9 +86,17 @@ impl TransferForm {
 }
 
 impl FormDialog {
+    /// 单仓库推送的目标与输入框一致，切换评审时不另存一份状态。
+    fn push_target(&self) -> Option<&str> {
+        let FormKind::Transfer(form) = &self.kind else {
+            return None;
+        };
+        (!form.is_multi_push() && matches!(form.direction, Direction::Push(_)))
+            .then(|| self.name.text().trim())
+    }
+
     pub(crate) fn review_target(&self) -> bool {
-        matches!(&self.kind, FormKind::Transfer(form) if matches!(form.direction, Direction::Push(_)))
-            && self.name.text().trim().starts_with(REVIEW_PREFIX)
+        self.push_target().and_then(review_branch).is_some()
     }
 
     pub(in crate::app::git) fn fill_transfer_branch(&mut self, name: &str) {
@@ -107,13 +116,11 @@ impl App {
         let Some(dialog) = &mut self.overlays.form_dialog else {
             return false;
         };
-        if !matches!(&dialog.kind, FormKind::Transfer(_)) {
+        let Some(name) = dialog.push_target() else {
             return false;
-        }
-        let name = dialog.name.text().trim();
-        let target = name
-            .strip_prefix(REVIEW_PREFIX)
-            .map_or_else(|| format!("{REVIEW_PREFIX}{name}"), str::to_owned);
+        };
+        let target =
+            review_branch(name).map_or_else(|| format!("{REVIEW_PREFIX}{name}"), str::to_owned);
         dialog.fill_transfer_branch(&target);
         self.refresh_transfer_list();
         true

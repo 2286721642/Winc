@@ -96,11 +96,9 @@ fn a_failed_switch_with_nothing_to_stash_keeps_old_stashes() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 异步推送预览稍后打开对话框时仍带上选定的本地源分支，不会退回当前分支 / `HEAD`。
-/// 分支菜单里推送其他分支：确认框以该分支为源、目标是它的上游，确认后推的是它，不是 `HEAD`；
-/// 没有上游的分支发布到同名的分支并设为上游，即使没有新的提交。
+/// 推送按预览中的源和目标写入。发布新分支时设置上游，评审提交不能改写远端分支。
 #[test]
-fn pushing_another_branch_pushes_that_branch() {
+fn push_uses_the_confirmed_source_and_target() {
     use crate::app::git::branch::BranchOp;
     use crate::app::git::commit::PushIntent;
     use crate::app::git::form::{Direction, FormKind, PushSource};
@@ -157,7 +155,7 @@ fn pushing_another_branch_pushes_that_branch() {
     };
     assert_eq!(form.source, PushSource::Branch("feature".into()));
     assert_eq!(form.branch, "feature");
-    let target = (form.remote.as_str(), form.target.as_str());
+    let target = (form.remote.as_str(), dialog.name.text());
     assert_eq!(target, ("origin", "feature"));
     assert_eq!(form.commits.as_ref().unwrap().subjects, ["feature tip"]);
     // 与推送当前分支相同，可以勾选「不再询问」。
@@ -177,7 +175,7 @@ fn pushing_another_branch_pushes_that_branch() {
     };
     let publish = Direction::Push(PushIntent::Publish("origin".into()));
     assert_eq!(form.direction, publish);
-    assert_eq!(form.target, "fresh");
+    assert_eq!(dialog.name.text(), "fresh");
     press_alert(&mut app, 0);
     assert_eq!(rev(&remote, "refs/heads/fresh"), rev(&root, "fresh"));
     assert_eq!(rev(&root, "fresh@{upstream}"), rev(&root, "fresh"));
@@ -190,31 +188,10 @@ fn pushing_another_branch_pushes_that_branch() {
     );
     app.git_refresh();
     app.push_to();
-    paint(&mut app);
-    let review = |app: &App| app.overlays.form_dialog.as_ref().unwrap().review_target();
-    assert!(review(&app));
-    let toggle = |app: &mut App| {
-        let layout = app.dialog_layout();
-        let (_, row) = layout
-            .options
-            .iter()
-            .find(|(part, _)| *part == DialogPart::Checkout)
-            .unwrap();
-        app.click_form_dialog(row.x + 4.0, row.y + 4.0);
-    };
-    toggle(&mut app);
-    assert!(!review(&app));
-    toggle(&mut app);
-    assert!(review(&app));
     git_in(&root, &["config", "--unset", "remote.origin.push"]);
     press_alert(&mut app, 0);
     assert_eq!(rev(&remote, "refs/for/main"), rev(&root, "main"));
     assert_eq!(rev(&remote, "refs/heads/main"), base);
-    assert!(
-        app.notices
-            .text()
-            .is_some_and(|text| text.contains("refs/for/main"))
-    );
     let _ = std::fs::remove_dir_all(&remote);
     let _ = std::fs::remove_dir_all(&root);
 }

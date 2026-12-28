@@ -229,14 +229,13 @@ impl PushRepoEntry {
         if branch.is_empty() {
             return None;
         }
-        let (remote, target) = git.push_destination(root, None)?;
+        let dest = git.push_destination(root, None)?;
         let publish = !repo_has_upstream(git, root);
         let intent = if publish {
-            commit::PushIntent::Publish(remote.clone())
+            commit::PushIntent::Publish(dest.0.clone())
         } else {
             commit::PushIntent::Push
         };
-        let dest = (remote.clone(), target.clone());
         let outgoing = PushPreview::outgoing(&intent, Some(&dest));
         let commits = git
             .outgoing(root, outgoing, "HEAD", commit::PUSH_PREVIEW)
@@ -247,8 +246,8 @@ impl PushRepoEntry {
             root: root.to_path_buf(),
             color_index,
             branch,
-            remote,
-            target,
+            remote: dest.0,
+            target: dest.1,
             publish,
             commits,
             checked,
@@ -263,8 +262,7 @@ pub struct PushPreview {
     pub source: commit::PushSource,
     /// 预览中的提交以及据以计算的远程跟踪分支位置。
     pub commits: git::TransferPreview,
-    /// 实际推到的（远程，目标），见 `Git::push_destination`；取不到时为 `None`，对话框按上游或
-    /// 同名分支填写。
+    /// 实际推到的（远程，目标），见 `Git::push_destination`；发布同名分支或无法确定时为 `None`。
     pub destination: Option<(String, String)>,
     /// 多仓库工作区中全部可推送仓库的统一列表（含当前仓库；单仓库或按提交/指定分支推送时为空）。
     pub repos: Vec<PushRepoEntry>,
