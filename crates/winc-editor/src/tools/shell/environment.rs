@@ -56,7 +56,7 @@ pub(super) fn resolve() -> Vars {
 /// `PATH` 末尾补上 fnm 默认版本的 Node 所在的目录。
 ///
 /// fnm 只在终端的启动脚本中把 Node 加入 `PATH`，系统记录的环境中没有它。
-pub(super) fn local() -> Vars {
+pub fn local() -> Vec<(OsString, OsString)> {
     let mut vars = winc_backend::local::environment();
     if cfg!(windows) {
         add_fnm(&mut vars);
@@ -66,23 +66,92 @@ pub(super) fn local() -> Vars {
 
 /// 在 `vars` 的 `PATH` 末尾补上 fnm 默认版本的目录，没有设置默认版本时不改变。
 ///
-/// fnm 的目录依次为 `FNM_DIR`、`%APPDATA%\fnm` 和 `%USERPROFILE%\.fnm`。
+/// 与 fnm 一致：设置了非空 `FNM_DIR` 时只查该目录；否则依次查 `%APPDATA%\fnm` 和
+/// `%USERPROFILE%\.fnm`。
 fn add_fnm(vars: &mut Vars) {
-    let dir = |name, sub| Some(Path::new(super::value_of(vars, name, true)?).join(sub));
-    let default = [
-        dir("FNM_DIR", ""),
-        dir("APPDATA", "fnm"),
-        dir("USERPROFILE", ".fnm"),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|dir| dir.join("aliases").join("default"))
-    .find(|dir| dir.is_absolute() && dir.is_dir());
+    add_fnm_with(vars, |dir| dir.is_absolute() && dir.is_dir());
+}
+
+fn add_fnm_with(vars: &mut Vars, valid_dir: impl Fn(&Path) -> bool) {
+    let value = |name| super::value_of(vars, name, true).filter(|v| !v.is_empty());
+    let bases: Vec<PathBuf> = match value("FNM_DIR") {
+        Some(dir) => vec![PathBuf::from(dir)],
+        None => [
+            value("APPDATA").map(|dir| Path::new(dir).join("fnm")),
+            value("USERPROFILE").map(|dir| Path::new(dir).join(".fnm")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+    };
+    let default = bases
+        .into_iter()
+        .map(|dir| dir.join("aliases").join("default"))
+        .find(|dir| valid_dir(dir));
     let path = vars
         .iter_mut()
         .find(|(name, _)| name.eq_ignore_ascii_case("PATH"));
     if let (Some(dir), Some((_, path))) = (default, path) {
+        append_windows_path(path, &dir);
+    }
+}
+
+/// 清理 Windows 路径片段：去掉首尾空白、双引号与末尾路径分隔符，并把 `/` 统一为 `\`。
+pub fn clean_windows_path(text: &str) -> String {
+    text.trim()
+        .trim_matches('"')
+        .trim()
+        .trim_end_matches(['\\', '/'])
+        .replace('/', "\\")
+}
+
+/// 拆分 Windows 的 `PATH`（忽略双引号内的 `;`），逐项返回清理后的非空路径。
+pub fn split_windows_path(path: &str) -> impl Iterator<Item = String> + '_ {
+    let mut rest = path;
+    std::iter::from_fn(move || {
+        while !rest.is_empty() {
+            let mut in_quotes = false;
+            let split = rest.char_indices().find_map(|(i, c)| match c {
+                '"' => {
+                    in_quotes = !in_quotes;
+                    None
+                }
+                ';' if !in_quotes => Some(i),
+                _ => None,
+            });
+            let (entry, tail) = match split {
+                Some(i) => (&rest[..i], &rest[i + 1..]),
+                None => (rest, ""),
+            };
+            rest = tail;
+            let dir = clean_windows_path(entry);
+            if !dir.is_empty() {
+                return Some(dir);
+            }
+        }
+        None
+    })
+}
+
+/// 在 Windows 风格的 `PATH` 末尾追加 `dir`，已包含时不重复追加，避免多余的 `;`。
+fn append_windows_path(path: &mut OsString, dir: &Path) {
+    let dir_text = dir.to_string_lossy();
+    let target = clean_windows_path(&dir_text);
+    if target.is_empty() {
+        return;
+    }
+    let current = path.to_string_lossy();
+    if split_windows_path(&current).any(|entry| entry.eq_ignore_ascii_case(&target)) {
+        return;
+    }
+    if !current.is_empty() && !current.ends_with(';') {
         path.push(";");
+    }
+    if dir_text.contains(';') {
+        path.push("\"");
+        path.push(dir);
+        path.push("\"");
+    } else {
         path.push(dir);
     }
 }

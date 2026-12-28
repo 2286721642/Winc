@@ -13,6 +13,7 @@ pub(crate) mod environment;
 mod lsp;
 pub(crate) mod process;
 
+pub use environment::{clean_windows_path, local as local_environment, split_windows_path};
 pub(super) use lsp::project_provides;
 pub use lsp::{
     LspCheck, LspPlace, VersionCheck, lsp_local_path, lsp_native_path, lsp_path, lsp_real_path,

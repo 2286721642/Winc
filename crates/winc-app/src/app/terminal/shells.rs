@@ -173,11 +173,7 @@ fn windows_shells(
 }
 
 /// MSYS2 的默认安装目录：（环境变量，其下的相对路径）。
-const MSYS2_DIRS: [(&str, &str); 3] = [
-    ("SystemDrive", "msys64"),
-    ("SystemDrive", r"tools\msys64"),
-    ("UserProfile", r"scoop\apps\msys2\current"),
-];
+const MSYS2_DIRS: [(&str, &str); 2] = [("SystemDrive", "msys64"), ("SystemDrive", r"tools\msys64")];
 
 /// MSYS2 中可以列出的 shell：（名称，`/usr/bin` 下的程序名）。
 const MSYS2_SHELLS: [(&str, &str); 3] = [
@@ -186,24 +182,48 @@ const MSYS2_SHELLS: [(&str, &str); 3] = [
     ("MSYS2 fish", "fish"),
 ];
 
-/// 返回程序可能的安装目录：`defaults` 中的各项（环境变量，其下的相对路径），以及由 Scoop 安装的
-/// `app` 所在的目录。`var` 读取环境变量。
-///
-/// Scoop 可以装在任意位置，安装时把其下的 `shims` 加入 `PATH`，据此找到它的目录。
+/// 返回程序可能的安装目录：`defaults` 中的默认安装目录，以及由 Scoop 安装的 `app` 所在的目录
+/// （依次按 `PATH` 中的 `shims`、`SCOOP` / `SCOOP_GLOBAL` 与 `%USERPROFILE%\scoop` 查找，去重）。
+/// `var` 读取环境变量。
 fn install_dirs(
     var: impl Fn(&str) -> Option<String>,
     defaults: &[(&str, &str)],
     app: &str,
 ) -> Vec<String> {
-    let path = var("PATH").unwrap_or_default();
-    let scoop = path.split(';').filter_map(|dir| {
-        let (root, name) = dir.trim_end_matches('\\').rsplit_once('\\')?;
-        let shims = name.eq_ignore_ascii_case("shims");
-        shims.then(|| format!(r"{root}\apps\{app}\current"))
+    let clean = winc_editor::shell::clean_windows_path;
+    let defaults = defaults.iter().filter_map(|(key, dir)| {
+        let base = clean(&var(key)?);
+        (!base.is_empty()).then(|| format!(r"{base}\{dir}"))
     });
-    let defaults = (defaults.iter())
-        .filter_map(|(key, dir)| Some(format!(r"{}\{dir}", var(key)?.trim_end_matches('\\'))));
-    defaults.chain(scoop).collect()
+    let path = var("PATH").unwrap_or_default();
+    let scoop_from_path = winc_editor::shell::split_windows_path(&path).filter_map(|dir| {
+        let (root, name) = dir.rsplit_once('\\')?;
+        let root = root.trim_end_matches('\\');
+        (name.eq_ignore_ascii_case("shims") && !root.is_empty())
+            .then(|| format!(r"{root}\apps\{app}\current"))
+    });
+    let scoop_from_env = ["SCOOP", "SCOOP_GLOBAL"].into_iter().filter_map(|key| {
+        let root = clean(&var(key)?);
+        (!root.is_empty()).then(|| format!(r"{root}\apps\{app}\current"))
+    });
+    let scoop_default = var("UserProfile").and_then(|profile| {
+        let base = clean(&profile);
+        (!base.is_empty()).then(|| format!(r"{base}\scoop\apps\{app}\current"))
+    });
+    let mut out = Vec::new();
+    for dir in defaults
+        .chain(scoop_from_path)
+        .chain(scoop_from_env)
+        .chain(scoop_default)
+    {
+        if !out
+            .iter()
+            .any(|seen: &String| seen.eq_ignore_ascii_case(&dir))
+        {
+            out.push(dir);
+        }
+    }
+    out
 }
 
 /// 返回 MSYS2 中装了的 shell，以 UCRT64 环境在当前目录启动登录 shell。
@@ -229,13 +249,12 @@ fn msys2_shells(
 }
 
 /// Git for Windows 的默认安装目录，每项为（环境变量，其下的相对路径）：全局安装（64 位、
-/// 32 位）、当前用户安装和 Scoop。
-const GIT_DIRS: [(&str, &str); 5] = [
+/// 32 位）和当前用户安装。
+const GIT_DIRS: [(&str, &str); 4] = [
     ("ProgramW6432", "Git"),
     ("ProgramFiles", "Git"),
     ("ProgramFiles(x86)", "Git"),
     ("LocalAppData", r"Programs\Git"),
-    ("UserProfile", r"scoop\apps\git\current"),
 ];
 
 /// 返回 Git Bash（Git for Windows 安装目录下的 `bin\bash.exe`）的路径；找不到时返回 `None`。
@@ -252,10 +271,10 @@ fn git_bash(
     exists: impl Fn(&str) -> bool,
 ) -> Option<String> {
     let on_path = path.iter().filter_map(|dir| {
-        let dir = dir.trim_end_matches('\\');
+        let dir = winc_editor::shell::clean_windows_path(dir);
         let (parent, name) = dir.rsplit_once('\\')?;
         let git = name.eq_ignore_ascii_case("cmd") && exists(&format!(r"{dir}\git.exe"));
-        git.then(|| parent.to_owned())
+        git.then(|| parent.trim_end_matches('\\').to_owned())
     });
     let mut bash = on_path
         .chain(installed)
@@ -271,10 +290,8 @@ fn git_bash(
 /// [`remote_windows_shells`] 列出 shell：本机不能直接访问那台主机上的文件。
 pub(crate) fn remote_windows_candidates(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
     let path = var("PATH").unwrap_or_default();
-    let dirs: Vec<&str> = path.split(';').filter(|dir| !dir.is_empty()).collect();
     let mut found = Vec::new();
-    for dir in &dirs {
-        let dir = dir.trim_end_matches('\\');
+    for dir in winc_editor::shell::split_windows_path(&path) {
         for name in ["pwsh.exe", "powershell.exe", "cmd.exe", "git.exe"] {
             found.push(format!(r"{dir}\{name}"));
         }
@@ -302,10 +319,7 @@ pub(crate) fn remote_windows_shells(
     exists: impl Fn(&str) -> bool,
 ) -> Vec<ShellChoice> {
     let path = var("PATH").unwrap_or_default();
-    let dirs: Vec<String> = (path.split(';'))
-        .filter(|dir| !dir.is_empty())
-        .map(|dir| dir.trim_end_matches('\\').to_owned())
-        .collect();
+    let dirs: Vec<String> = winc_editor::shell::split_windows_path(&path).collect();
     let has = |name: &str| dirs.iter().any(|dir| exists(&format!(r"{dir}\{name}")));
     let git_bash = git_bash(&dirs, &var, [], &exists);
     let msys2 = msys2_shells(&var, &exists);
@@ -494,3 +508,6 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
