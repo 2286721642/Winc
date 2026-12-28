@@ -5,6 +5,8 @@
 //! 整理导入只由语言服务器执行。
 //! 请求、超时与结果应用接入统一的 [`Running`] 队列，手动调用与保存时自动执行共用同一套状态机。
 
+mod commands;
+
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -57,6 +59,10 @@ pub(super) struct LspCall {
     pub(super) tool: String,
     /// 应答的时限：保存时为 [`SAVE_TIMEOUT`]，手动触发为 [`TIMEOUT`]。
     pub(super) timeout: Duration,
+    /// 允许下一次保存命令编辑的文档修订号。只随本任务成功应用的编辑前进。
+    revision: u64,
+    /// 直接编辑和命令回调已经修改的行数。
+    applied_lines: usize,
 }
 
 impl App {
@@ -246,17 +252,17 @@ impl App {
                     if winc_lsp::code_action_kind_within(kind, ORGANIZE_IMPORTS) {
                         t!("format-organize-note", tool = tool, count = count)
                     } else {
-                        t!("format-fix-note", tool = tool, count = count)
+                        save_note(Task::Fix, tool, count)
                     }
                 })
             }
-            (_, Err(FormatError::Failed(error))) if !auto_save => Some(
+            (_, Err(error @ FormatError::Failed(_))) if !auto_save => {
                 if winc_lsp::code_action_kind_within(kind, ORGANIZE_IMPORTS) {
-                    t!("format-organize-failed", error = error)
+                    Some(t!("format-organize-failed", error = error.to_string()))
                 } else {
-                    t!("format-fix-failed", error = error)
-                },
-            ),
+                    note_for(Task::Fix, error)
+                }
+            }
             _ => None,
         };
         self.format.notes.extend(note.map(|note| (id, note)));
@@ -318,7 +324,10 @@ impl App {
         let Some(tool) = server.map(|key| key.name()) else {
             return false;
         };
-        let dirty = self.editor.document(id).is_some_and(|doc| doc.is_dirty());
+        let Some(doc) = self.editor.document(id) else {
+            return false;
+        };
+        let (dirty, revision) = (doc.is_dirty(), doc.revision);
         let step_for_caps = step.clone();
         let supported = move |caps: &Capabilities| supports(caps, &step_for_caps, selection, dirty);
 
@@ -346,7 +355,8 @@ impl App {
                     Some(Request::Interactive(InteractiveRequest::Format(options)))
                 })
             }
-            LspTaskStep::Source(kind, _) | LspTaskStep::ResolveSource(kind) => {
+            LspTaskStep::ResolveSource(_) | LspTaskStep::ExecuteSource => return false,
+            LspTaskStep::Source(kind, _) => {
                 let kind = kind.clone();
                 self.send_lsp_task(only, id, token, step.clone(), move |doc, caps| {
                     supported(caps).then_some(())?;
@@ -378,6 +388,8 @@ impl App {
                 token,
                 tool,
                 timeout,
+                revision,
+                applied_lines: 0,
             }),
         });
         true
@@ -454,9 +466,7 @@ impl App {
         encoding: PositionEncoding,
         result: Result<Response, RequestError>,
     ) {
-        let Some(at) = (self.format.running.iter())
-            .position(|r| r.lsp.as_ref().is_some_and(|c| c.token == token))
-        else {
+        let Some(at) = self.lsp_task_index(token) else {
             return;
         };
         let tool = key.name();
@@ -495,46 +505,18 @@ impl App {
                 LspTaskStep::Source(kind, _),
                 Ok(Response::Interactive(InteractiveResponse::Actions(actions))),
             ) => {
-                let is_save_action = self.format.running[at].code_action.is_some();
-                let can_resolve = self
-                    .lsp_server_caps(&key)
-                    .is_some_and(|caps| caps.interactive.resolve_action);
-                let skipped_reason = is_save_action
-                    .then(|| {
-                        actions.iter().find_map(|a| {
-                            let matches_kind = a
-                                .kind
-                                .as_deref()
-                                .is_some_and(|k| winc_lsp::code_action_kind_within(k, &kind));
-                            if !matches_kind || a.edits_within(&kind, can_resolve) {
-                                return None;
-                            }
-                            if a.disabled.is_some() {
-                                Some("action is disabled")
-                            } else if a.edit.is_none() && a.command.is_some() {
-                                Some("command-only action is not auto-executed on save")
-                            } else {
-                                Some("action has no resolvable edit")
-                            }
-                        })
-                    })
-                    .flatten();
-                let Some(action) = pick_action(actions, &kind, can_resolve) else {
-                    if let Some(reason) = skipped_reason {
-                        self.lsp_append_log(
-                            &key,
-                            format!("codeActionsOnSave: skipped '{kind}' ({reason})"),
-                        );
+                let Some(index) = self.save_action_index(&key, token, &actions, &kind) else {
+                    if save && !actions.is_empty() {
+                        self.lsp_append_log(&key, format!(
+                            "codeActionsOnSave: skipped '{kind}' (no enabled edit or authorized command in lsp.servers.{}.commandsOnSave)",
+                            winc_config::plugin::server_name(&key.program)
+                        ));
                     }
-                    self.format.running[at].lsp = None;
-                    let clean = Formatted {
-                        changes: Vec::new(),
-                        lines: 0,
-                        tool,
-                    };
-                    self.formatting_done(id, Ok(FormatOutput::Rope(clean)));
+                    self.apply_lsp_fix_edit(at, &key, encoding, &sent, None);
                     return;
                 };
+                let mut actions = actions;
+                let action = actions.swap_remove(index);
                 if action.needs_resolve() {
                     let unchanged = self
                         .editor
@@ -572,42 +554,42 @@ impl App {
                     self.formatting_done(id, outcome);
                     return;
                 }
-                if action.command.is_some() {
-                    self.lsp_append_log(
-                        &key,
-                        format!(
-                            "codeActionsOnSave: applied edits for '{kind}', skipped server command"
-                        ),
-                    );
-                }
-                self.apply_lsp_fix_edit(at, &key, encoding, &sent, action.edit);
+                self.apply_lsp_source(at, &key, encoding, &kind, action);
             }
             (
                 LspTaskStep::ResolveSource(kind),
                 Ok(Response::Interactive(InteractiveResponse::ResolvedAction(action))),
             ) => {
-                let eligible = action.disabled.is_none()
-                    && action
+                if action.disabled.is_some()
+                    || action
                         .kind
                         .as_deref()
-                        .is_none_or(|k| winc_lsp::code_action_kind_within(k, &kind));
-                if !eligible || action.edit.is_none() {
-                    self.lsp_append_log(
-                        &key,
-                        format!(
-                            "codeActionsOnSave: skipped resolved '{kind}' (disabled, mismatched kind, or command-only)"
-                        ),
-                    );
-                } else if action.command.is_some() {
-                    self.lsp_append_log(
-                        &key,
-                        format!(
-                            "codeActionsOnSave: applied resolved edits for '{kind}', skipped server command"
-                        ),
-                    );
+                        .is_some_and(|k| !winc_lsp::code_action_kind_within(k, &kind))
+                {
+                    self.lsp_append_log(&key, format!(
+                        "codeActionsOnSave: skipped resolved '{kind}' (disabled or mismatched kind)"
+                    ));
+                    self.apply_lsp_fix_edit(at, &key, encoding, &sent, None);
+                } else {
+                    self.apply_lsp_source(at, &key, encoding, &kind, *action);
                 }
-                let edit = eligible.then_some(action.edit).flatten();
-                self.apply_lsp_fix_edit(at, &key, encoding, &sent, edit);
+            }
+            (
+                LspTaskStep::ExecuteSource,
+                Ok(Response::Interactive(InteractiveResponse::Executed)),
+            ) => {
+                let lines = self.format.running[at]
+                    .lsp
+                    .take()
+                    .map_or(0, |call| call.applied_lines);
+                self.formatting_done(
+                    id,
+                    Ok(FormatOutput::Rope(Formatted {
+                        changes: Vec::new(),
+                        lines,
+                        tool,
+                    })),
+                );
             }
             (_, Err(RequestError::Closed)) if save => {
                 self.format.running[at].lsp = None;
@@ -762,6 +744,13 @@ impl App {
         for (id, mut call) in expired {
             if let Some(key) = self.lsp_format_task_cancel(call.token) {
                 call.tool = key.name();
+                self.lsp_append_log(
+                    &key,
+                    format!(
+                        "format: request timed out after {}s",
+                        call.timeout.as_secs()
+                    ),
+                );
             }
             let count = call.timeout.as_secs();
             let error = t!("format-timeout", tool = call.tool.as_str(), count = count);
@@ -797,16 +786,6 @@ fn supports(caps: &Capabilities, step: &LspTaskStep, selection: bool, dirty: boo
                     caps.interactive.offers_action(kind)
                 }
             }
-            LspTaskStep::ResolveSource(kind) => caps.interactive.offers_configured_action(kind),
+            LspTaskStep::ResolveSource(_) | LspTaskStep::ExecuteSource => false,
         }
-}
-
-/// 从服务器返回的候选列表中挑选一条类别 `kind` 的操作：优先取类别恰为 `kind` 的操作，
-/// 其次取第一条带编辑或支持延迟解析的子类别操作。只带命令的操作不适用，命令的修改范围无法预先检查。
-fn pick_action(mut actions: Vec<CodeAction>, kind: &str, can_resolve: bool) -> Option<CodeAction> {
-    let idx = actions
-        .iter()
-        .position(|a| a.edits_within(kind, can_resolve) && a.kind.as_deref() == Some(kind))
-        .or_else(|| (actions.iter()).position(|a| a.edits_within(kind, can_resolve)))?;
-    Some(actions.swap_remove(idx))
 }

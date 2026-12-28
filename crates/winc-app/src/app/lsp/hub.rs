@@ -46,6 +46,12 @@ pub(super) struct Launch {
     pub(super) initialize_timeout: Option<Duration>,
 }
 
+/// 服务器尚未应答的请求。命令可能通过 applyEdit 反向请求修改文档。
+struct Asker {
+    owner: Owner,
+    executes: bool,
+}
+
 /// 一个服务器进程及各窗口共用的会话状态。
 pub(super) struct Server {
     /// 进程的操作句柄，收到退出事件后释放。
@@ -76,9 +82,12 @@ pub(super) struct Server {
     /// 打开的同一文件不关联，直至该窗口关闭此文档。
     owners: HashMap<String, (Owner, DocumentId)>,
     /// 尚未应答的请求及发起请求的窗口。
-    askers: HashMap<RequestId, Owner>,
+    askers: HashMap<RequestId, Asker>,
     /// 最近发起可能引起服务器编辑请求（执行命令、代码操作、重命名）的窗口。
     editor: Option<Owner>,
+    /// 保存命令的请求编号及窗口内的任务编号。applyEdit 不指明来源，命令结束后也要拒绝
+    /// 迟到的编辑，直到下次显式执行命令。
+    save_command: Option<(RequestId, u64)>,
     /// 已交给窗口、尚未回应的编辑请求：按编号保存协议标识和处理它的窗口。
     edits: HashMap<u64, (ServerRequestId, Owner)>,
     /// 代其他服务器执行、尚未应答的 tsserver 命令：按请求标识保存发出命令的服务器和原请求。
@@ -120,6 +129,8 @@ pub(super) enum Delivery {
         wake: u64,
         /// 中心分配的编号，回应时交给 [`Hub::reply_edit`]。
         ticket: u64,
+        /// 保存命令只允许修改发起保存的文档。
+        save_token: Option<u64>,
         /// 已解码的编辑。
         edit: WorkspaceEdit,
     },
@@ -361,6 +372,7 @@ impl Hub {
             owners: HashMap::new(),
             askers: HashMap::new(),
             editor: None,
+            save_command: None,
             edits: HashMap::new(),
             bridged: HashMap::new(),
             idle_since: None,
@@ -603,7 +615,7 @@ impl Hub {
             }
         }
         let mine: Vec<_> = (server.askers.iter())
-            .filter(|(_, asker)| **asker == owner)
+            .filter(|(_, asker)| asker.owner == owner)
             .map(|(&id, _)| id)
             .collect();
         let opened: Vec<_> = (server.owners.iter())
@@ -746,17 +758,47 @@ impl Hub {
         revision: u64,
         request: Request,
     ) -> Option<RequestId> {
+        self.request_with_save(key, owner, uri, revision, request, None)
+    }
+
+    /// 保存命令绑定到具体请求。协议没有提供 applyEdit 的来源编号，因此保存命令与其他命令互斥。
+    pub(super) fn request_with_save(
+        &mut self,
+        key: &ServerKey,
+        owner: Owner,
+        uri: String,
+        revision: u64,
+        request: Request,
+        save_token: Option<u64>,
+    ) -> Option<RequestId> {
         let server = self.servers.get_mut(key).filter(|s| !s.stopping)?;
-        let edits = matches!(
+        let executes = match &request {
+            Request::Interactive(InteractiveRequest::Execute(_)) => true,
+            Request::Raw { method, .. } => method == "workspace/executeCommand",
+            _ => false,
+        };
+        let queries_actions = matches!(
             &request,
-            Request::Raw { .. }
-                | Request::Interactive(
-                    InteractiveRequest::Execute(_)
-                        | InteractiveRequest::Actions { .. }
-                        | InteractiveRequest::ResolveAction(_)
-                        | InteractiveRequest::Rename { .. }
-                )
+            Request::Interactive(
+                InteractiveRequest::Actions { .. }
+                    | InteractiveRequest::ResolveAction(_)
+                    | InteractiveRequest::Rename { .. }
+            )
         );
+        let executing =
+            (save_token.is_some() || queries_actions) && server.askers.values().any(|a| a.executes);
+        if save_token.is_some() && (!executes || executing)
+            || executes
+                && server
+                    .save_command
+                    .is_some_and(|(id, _)| server.askers.contains_key(&id))
+        {
+            self.append_log(
+                key,
+                "workspace/executeCommand: skipped conflicting command during save".into(),
+            );
+            return None;
+        }
         let timeout = match &request {
             Request::Raw { .. }
             | Request::Interactive(
@@ -772,8 +814,12 @@ impl Hub {
         };
         let client = server.client.as_mut()?;
         let id = client.request(uri, revision, request, timeout)?;
-        server.askers.insert(id, owner);
-        if edits {
+        server.askers.insert(id, Asker { owner, executes });
+        if executes {
+            server.save_command = save_token.map(|token| (id, token));
+        }
+        // 查询操作的窗口不能接管其他窗口尚在执行的命令。
+        if executes || (queries_actions && !executing) {
             server.editor = Some(owner);
         }
         Some(id)
@@ -789,6 +835,14 @@ impl Hub {
     /// 取消请求，之后到达的应答不再交给窗口。
     pub(super) fn cancel(&mut self, key: &ServerKey, id: RequestId) {
         if let Some(server) = self.servers.get_mut(key) {
+            // 保存任务已移除，其令牌不再接受编辑。保留协议请求直到应答或传输层超时，
+            // 否则旧命令迟到的无版本 applyEdit 可能被误认成下一条命令的编辑。
+            if server
+                .save_command
+                .is_some_and(|(request, _)| request == id)
+            {
+                return;
+            }
             server.askers.remove(&id);
             if let Some(client) = &server.client {
                 client.cancel(id);
@@ -965,7 +1019,7 @@ impl Hub {
                     revision,
                     result,
                 } => {
-                    if let Some(owner) = server.askers.remove(&id)
+                    if let Some(Asker { owner, .. }) = server.askers.remove(&id)
                         && server.users.contains(&owner)
                     {
                         let wake = server.wake;
@@ -983,15 +1037,31 @@ impl Hub {
                 }
                 Event::ApplyEdit { id, edit } if !server.stopping => {
                     let users = &server.users;
-                    let owner = (server.editor.filter(|o| users.contains(o)))
-                        .or_else(|| users.contains(&self.focused).then_some(self.focused))
-                        .or_else(|| users.first().copied());
+                    let owner = match server.save_command {
+                        Some((request, _)) => server
+                            .askers
+                            .get(&request)
+                            .map(|asker| asker.owner)
+                            .filter(|o| users.contains(o)),
+                        None => (server.editor.filter(|o| users.contains(o)))
+                            .or_else(|| users.contains(&self.focused).then_some(self.focused))
+                            .or_else(|| users.first().copied()),
+                    };
                     match owner {
                         Some(owner) => {
                             self.last_edit += 1;
                             let (wake, ticket) = (server.wake, self.last_edit);
                             server.edits.insert(ticket, (id, owner));
-                            mail.push((owner, Delivery::ApplyEdit { wake, ticket, edit }));
+                            let save_token = server.save_command.map(|(_, token)| token);
+                            mail.push((
+                                owner,
+                                Delivery::ApplyEdit {
+                                    wake,
+                                    ticket,
+                                    save_token,
+                                    edit,
+                                },
+                            ));
                         }
                         None => client.reply_edit(id, Err(t!("lsp-edit-failed").to_owned())),
                     }
@@ -1066,6 +1136,7 @@ impl Hub {
         server.owners.clear();
         server.askers.clear();
         server.editor = None;
+        server.save_command = None;
         server.edits.clear();
         server.idle_since = None;
         let bridged: Vec<_> = server.bridged.drain().map(|(_, bridged)| bridged).collect();

@@ -141,6 +141,61 @@ fn save_reuses_lsp_for_fix_all_and_formatting_when_unconfigured() {
     finish_server_fixture(app, dir);
 }
 
+/// 未授权的命令不能随保存执行。授权后，先同步直接编辑，再执行命令，整组拒绝跨文件和过期编辑。
+#[test]
+fn manual_save_confines_authorized_commands_to_the_synced_document() {
+    let (mut app, dir, trace) = ready("lsp-save-command");
+    let file = dir.join("short.rs");
+    let other = dir.join("a.txt");
+    let untouched = std::fs::read(&other).unwrap();
+    let explicit = winc_config::CodeActionOnSave::Explicit;
+    app.config
+        .code_actions_on_save
+        .global
+        .insert("source.organizeImports".into(), explicit);
+    app.save_active();
+    app.wait_formatting();
+    assert_eq!(count(&trace, "textDocument/codeAction"), 1);
+    assert_eq!(count(&trace, "workspace/executeCommand"), 0);
+
+    let settings = r#"{"lsp":{"servers":{"fake-ls":{"commandsOnSave":["sample.fix"]}}}}"#;
+    let (project, problems) =
+        winc_config::Config::parse_at(&dir.join(".winc/config.json"), settings, true);
+    assert!(!problems.is_empty());
+    assert!(
+        project.unwrap().lsp_servers["fake-ls"]
+            .commands_on_save
+            .is_empty()
+    );
+    app.config.lsp_servers = winc_config::Config::parse(settings).0.lsp_servers;
+    app.config
+        .code_actions_on_save
+        .global
+        .insert("source.fixAll".into(), explicit);
+    app.save_active();
+    app.wait_formatting();
+    app.save_active(); // 整理导入尚未完成，不得从头执行修复。
+    app.wait_formatting();
+    assert_eq!(
+        std::fs::read_to_string(file).unwrap(),
+        "fn fixed() {\n    eprint!(\"hello\");\n}\n"
+    );
+    assert_eq!(std::fs::read(other).unwrap(), untouched);
+    wait_for(&mut app, |_| {
+        let log = std::fs::read_to_string(&trace).unwrap_or_default();
+        log.contains(r#""id":"valid","result":{"applied":true"#)
+    });
+    let log = std::fs::read_to_string(&trace).unwrap();
+    for id in ["cross", "stale"] {
+        assert!(log.contains(&format!(r#""id":"{id}","result":{{"applied":false"#)));
+    }
+    assert_eq!(count(&trace, "workspace/executeCommand"), 2);
+    assert!(
+        log.find("textDocument/didChange").unwrap() < log.find("workspace/executeCommand").unwrap()
+    );
+    finish_server_fixture(app, dir);
+}
+
 /// 通过实际命令显示快速修复菜单。
 pub(super) fn show_actions(app: &mut App) {
     app.show_lsp_actions();

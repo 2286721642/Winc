@@ -79,6 +79,8 @@ pub(in crate::app) enum LspTaskStep {
     Source(String, bool),
     /// 延迟获取所选操作的编辑内容（`codeAction/resolve`），带有查询时的类别。
     ResolveSource(String),
+    /// 手动保存中获准的服务器命令。命令可能有副作用，不能重发或改问其他服务器。
+    ExecuteSource,
 }
 
 /// 收到应答后要执行的操作。
@@ -198,8 +200,10 @@ impl Feature {
     fn retries_content_modified(&self) -> bool {
         matches!(
             self,
-            Self::FormatTask { .. }
-                | Self::Hover
+            Self::FormatTask {
+                step: LspTaskStep::Source(..) | LspTaskStep::ResolveSource(_) | LspTaskStep::Format,
+                ..
+            } | Self::Hover
                 | Self::Signature
                 | Self::Navigate { .. }
                 | Self::Symbols
@@ -678,7 +682,16 @@ impl App {
                 send_changes(client, doc, record);
             }
             let uri = record.uri.clone();
-            let Some(request) = hub.request(key, owner, uri, doc.revision, request) else {
+            let save_token = match feature {
+                Feature::FormatTask {
+                    token,
+                    step: LspTaskStep::ExecuteSource,
+                } => Some(token),
+                _ => None,
+            };
+            let Some(request) =
+                hub.request_with_save(key, owner, uri, doc.revision, request, save_token)
+            else {
                 continue;
             };
             sent.push((index, request, caps.encoding));
@@ -760,7 +773,7 @@ impl App {
             return;
         }
         if let Some((rest, make)) = &pending.retry
-            && unanswered(&pending.feature, &result)
+            && self.unanswered(&key, &pending.feature, &result)
             && let Some(doc) = self.editor.document(pending.doc)
             && doc.revision == pending.revision
             && (doc.selection == pending.selection
@@ -1102,35 +1115,42 @@ impl App {
             }
         }
     }
-}
 
-/// 应答是否没有可用的结果，可以改问下一个服务器：服务器出错、不支持，或结果为空。
-///
-/// 超时不改问：已经等待了一个请求时限，再问下一个会使等待加倍。
-fn unanswered(feature: &Feature, result: &Result<Response, RequestError>) -> bool {
-    match result {
-        Err(RequestError::Timeout) => false,
-        Err(_) => true,
-        Ok(
-            Response::Definition(places)
-            | Response::Navigation(places)
-            | Response::References(places)
-            | Response::Interactive(InteractiveResponse::Locations(places)),
-        ) => places.is_empty(),
-        Ok(Response::Interactive(InteractiveResponse::TypeHierarchyItems(items))) => {
-            items.is_empty()
+    /// 应答是否没有可用的结果，可以改问下一个服务器：服务器出错、不支持，或结果为空。
+    ///
+    /// 超时不改问：已经等待了一个请求时限，再问下一个会使等待加倍。
+    fn unanswered(
+        &self,
+        key: &ServerKey,
+        feature: &Feature,
+        result: &Result<Response, RequestError>,
+    ) -> bool {
+        match result {
+            Err(RequestError::Timeout) => false,
+            Err(_) => true,
+            Ok(
+                Response::Definition(places)
+                | Response::Navigation(places)
+                | Response::References(places)
+                | Response::Interactive(InteractiveResponse::Locations(places)),
+            ) => places.is_empty(),
+            Ok(Response::Interactive(InteractiveResponse::TypeHierarchyItems(items))) => {
+                items.is_empty()
+            }
+            Ok(Response::Interactive(InteractiveResponse::Signature(signature))) => {
+                signature.is_none()
+            }
+            Ok(Response::Interactive(InteractiveResponse::Symbols(symbols))) => symbols.is_empty(),
+            Ok(Response::Interactive(InteractiveResponse::Folding(ranges))) => ranges.is_empty(),
+            Ok(Response::Interactive(InteractiveResponse::Actions(actions))) => match feature {
+                Feature::FormatTask {
+                    step: LspTaskStep::Source(kind, _),
+                    token,
+                } => self.save_action_index(key, *token, actions, kind).is_none(),
+                _ => actions.is_empty(),
+            },
+            Ok(_) => false,
         }
-        Ok(Response::Interactive(InteractiveResponse::Signature(signature))) => signature.is_none(),
-        Ok(Response::Interactive(InteractiveResponse::Symbols(symbols))) => symbols.is_empty(),
-        Ok(Response::Interactive(InteractiveResponse::Folding(ranges))) => ranges.is_empty(),
-        Ok(Response::Interactive(InteractiveResponse::Actions(actions))) => match feature {
-            Feature::FormatTask {
-                step: LspTaskStep::Source(kind, _),
-                ..
-            } => !(actions.iter()).any(|action| action.edits_within(kind, true)),
-            _ => actions.is_empty(),
-        },
-        Ok(_) => false,
     }
 }
 
