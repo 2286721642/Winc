@@ -302,6 +302,7 @@ pub const MENU_LOCATIONS: &[&str] = &[
     "tag",
     "stash",
     "repository",
+    "terminal",
 ];
 
 /// 按钮条目的键。

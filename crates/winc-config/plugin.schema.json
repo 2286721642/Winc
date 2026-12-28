@@ -3935,7 +3935,7 @@
           "minLength": 1
         },
         "where": {
-          "description": "Menus that show the entry. Use project for the menu opened from the project name. Snippets can appear only in editor and selection menus. The Git menus are commit (a commit in the Git log, in file history, and the last commit in the commit view), change (a changed file in the commit view, or a file in the file list of a commit in the log), branch (the menu of a local or remote branch), tag (the menu of a tag), stash (a stash row) and repository (a repository row in the commit view). Commands run from a Git menu can use ${git:repository}, the root folder of the repository as the host that runs the command writes it, and depending on the menu ${git:commit} (the full commit hash in commit menus and for a file of a commit), ${git:branch}, ${git:tag} and ${git:stash} (such as stash@{0}). A change menu also gives the file variables such as ${file:path}. A command that uses a Git variable the menu does not have is not shown in that menu, and is never shown elsewhere.",
+          "description": "Menus that show the entry. Use project for the menu opened from the project name. Snippets can appear only in editor and selection menus. The Git menus are commit (a commit in the Git log, in file history, and the last commit in the commit view), change (a changed file in the commit view, or a file in the file list of a commit in the log), branch (the menu of a local or remote branch), tag (the menu of a tag), stash (a stash row) and repository (a repository row in the commit view). terminal is the menu of the new terminal button in the terminal panel. Commands run from a Git menu can use ${git:repository}, the root folder of the repository as the host that runs the command writes it, and depending on the menu ${git:commit} (the full commit hash in commit menus and for a file of a commit), ${git:branch}, ${git:tag} and ${git:stash} (such as stash@{0}). A change menu also gives the file variables such as ${file:path}. A command that uses a Git variable the menu does not have is not shown in that menu, and is never shown elsewhere.",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
@@ -3952,7 +3952,8 @@
               "branch",
               "tag",
               "stash",
-              "repository"
+              "repository",
+              "terminal"
             ]
           }
         },
