@@ -160,6 +160,7 @@ impl Setting {
             | Setting::PreviewOnClick
             | Setting::StickyScroll
             | Setting::VimMode
+            | Setting::VimHelix
             | Setting::VimFindBar
             | Setting::VimRelativeNumber
             | Setting::VimYankHighlight

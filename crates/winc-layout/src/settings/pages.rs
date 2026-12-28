@@ -324,6 +324,7 @@ impl SettingsPage {
                     t!("settings-group-vim"),
                     vec![
                         S::VimMode,
+                        S::VimHelix,
                         S::VimClipboard,
                         S::VimFindBar,
                         S::VimRelativeNumber,
@@ -773,7 +774,7 @@ impl Setting {
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
                 SettingsPage::Editor
             }
-            S::VimFindBar | S::VimRelativeNumber => SettingsPage::Editor,
+            S::VimHelix | S::VimFindBar | S::VimRelativeNumber => SettingsPage::Editor,
             S::VimYankHighlight | S::VimKey(_) => SettingsPage::Editor,
             S::PreviewOnClick
             | S::DropFolder
