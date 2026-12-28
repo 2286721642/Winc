@@ -40,6 +40,27 @@ impl App {
             MenuCommand::PluginContribution(index) => {
                 MenuLabel::plain(self.plugin_menu_title(index))
             }
+            MenuCommand::Font(i) | MenuCommand::FallbackFont(i)
+                if winc_i18n::locale() == winc_i18n::Locale::ZhCn =>
+            {
+                // 保留主名供检索和区分同名字体。写入配置仍使用字体索引对应的主名。
+                let Some(family) = cpui_render::installed_fonts().get(i) else {
+                    return MenuLabel::plain("");
+                };
+                let alias = family.aliases.iter().find(|name| {
+                    name.as_str() != family.name
+                        && name.chars().any(|c| matches!(c, '㐀'..='䶿' | '一'..='鿿'))
+                        && !name.chars().any(|c| matches!(c, 'ぁ'..='ヿ' | '가'..='힣'))
+                });
+                MenuLabel {
+                    title: alias.map_or_else(
+                        || family.name.clone(),
+                        |name| format!("{name} ({})", family.name),
+                    ),
+                    subtitle: None,
+                    tooltip: None,
+                }
+            }
             MenuCommand::Locale(i) => MenuLabel::plain(
                 self.locale_choices()
                     .get(i)
