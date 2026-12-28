@@ -855,15 +855,15 @@ fn check_remote_dir(
     Ok(resolved)
 }
 
-/// 在 `place` 运行 `request`，本机的程序在用户 shell 的环境 `shell` 中查找。要等程序结束，
-/// 在工作线程上调用。
+/// 在 `place` 运行 `request`，本机的程序在用户 shell 的环境 `shell` 中查找。`grants` 与 `folder` 为
+/// 插件已批准的权限和所在的目录。要等程序结束，在工作线程上调用。
 fn run_program(
     shell: &Shell,
     (place, cwd_root): (&Place, Option<&Path>),
     request: RunRequest,
     cancel: &Cancel,
     session: Option<&Session>,
-    grants: &[Permission],
+    (grants, folder): (&[Permission], &Path),
     deadline: Instant,
 ) -> Result<Payload, Failure> {
     let (local_cwd, remote_cwd) = match (cwd_root, place) {
@@ -877,7 +877,8 @@ fn run_program(
     let RunRequest { argv, stdin, .. } = request;
     let windows = session.map_or(cfg!(windows), |session| session.host().is_windows());
     let program = &argv[0];
-    if !argv::permitted(grants, &argv, windows) {
+    let folder = session.is_none().then_some(folder);
+    if !argv::permitted(grants, &argv, windows, folder) {
         return Err(denied());
     }
     let failed = |error: String| {
@@ -1025,6 +1026,7 @@ impl App {
             return self.code_answer(plugin, id, method, Err(denied()));
         };
         let grants = Arc::clone(&code.grants);
+        let folder = code.launch.folder.clone();
         let staged = matches!(request, HostRequest::Read(_, _, _, true));
         let (file, write, chunk, tab) = match request {
             HostRequest::Run(run) => {
@@ -1069,7 +1071,7 @@ impl App {
                             run,
                             cancel,
                             bound.session.as_ref(),
-                            &grants,
+                            (&grants, &folder),
                             deadline,
                         )
                     },
