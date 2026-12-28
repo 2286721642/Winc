@@ -18,6 +18,32 @@ fn paths_are_quoted_only_when_needed() {
     assert_eq!(windows_quote("截图.png"), "截图.png");
 }
 
+#[test]
+fn a_drop_only_strips_the_receiving_wsl_distributions_share() {
+    use crate::app::terminal::helper::{Integration, launch};
+
+    let path = Path::new(r"\\wsl.localhost\Ubuntu\tmp\it's $(whoami)");
+    let mut tab = TermTab::new(1, Default::default());
+    tab.set_remote_target(winc_backend::Target::wsl("ubuntu"));
+    assert_eq!(
+        dropped_path(path, tab.wsl_distro()),
+        r"'/tmp/it'\''s $(whoami)'"
+    );
+    tab.set_remote_target(winc_backend::Target::wsl("Debian"));
+    assert_eq!(dropped_path(path, tab.wsl_distro()), shell_quote(path));
+
+    // 同一 UNC 目录下，自动启动的 WSL 和明确选择的本机 shell 接收不同的路径。
+    let dir = br"\\wsl$\My Linux\home";
+    let file = Path::new(r"\\wsl$\My Linux\tmp\my file");
+    let drop_on = |shell| {
+        let mut tab = TermTab::new(2, Default::default());
+        tab.unc_distro = launch(shell, dir.to_vec(), true, Integration::Off).unc_distro;
+        dropped_path(file, tab.wsl_distro())
+    };
+    assert_eq!(drop_on(None), "'/tmp/my file'");
+    assert_eq!(drop_on(Some("pwsh.exe")), path_text(file));
+}
+
 /// 没有选中文字时的一条语句（#1207）：Python 包括缩进的块、`else` 这类子句和装饰器下的定义，
 /// 块中间的空行算在内、末尾的不算；其他语言到括号闭合为止。
 #[test]

@@ -753,6 +753,7 @@ impl App {
                 tab.output = output;
                 tab.set_host_shown(host.is_some() && host != open_host);
                 tab.set_remote_target(host);
+                tab.unc_distro = launch.unc_distro;
                 // shell 报告当前目录之前先记下启动目录：此时重启标签或保存现场仍回到这里，
                 // 远端的终端不会因目录为空而换成本机的 shell。
                 tab.cwd = dir;
@@ -848,6 +849,7 @@ impl App {
                 tab.name = start.label;
                 tab.set_host_shown(host.is_some() && host != open_host);
                 tab.set_remote_target(host);
+                tab.unc_distro = start.launch.unc_distro;
                 tab.cwd = os_bytes(dir.as_os_str());
                 tab.run = Some(start.entry);
                 match old {

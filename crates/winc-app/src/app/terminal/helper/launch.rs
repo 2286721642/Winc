@@ -131,6 +131,8 @@ pub(in crate::app::terminal) struct Launch {
     /// 不启动 `program`，经编辑器的连接在这台远端主机上运行 `args` 中唯一的一项，见
     /// [`uses_connection`]。
     pub(in crate::app::terminal) remote: Option<winc_backend::Target>,
+    /// 从 WSL 共享目录自动启动的发行版。显式选择的本机 shell 不使用此值。
+    pub(in crate::app::terminal) unc_distro: Option<String>,
 }
 
 /// 返回在目录 `cwd` 新建终端时的启动方式。
@@ -184,6 +186,7 @@ pub(in crate::app::terminal) fn launch(
             login: !windows,
             cwd,
             remote: None,
+            unc_distro: None,
         };
     }
     let dir = String::from_utf8_lossy(&cwd);
@@ -197,6 +200,7 @@ pub(in crate::app::terminal) fn launch(
             login: true,
             cwd,
             remote: None,
+            unc_distro: None,
         };
     };
     let args = ["-d", place.distro.as_str(), "--cd", place.path.as_str()];
@@ -206,6 +210,7 @@ pub(in crate::app::terminal) fn launch(
         login: false,
         cwd: Vec::new(),
         remote: None,
+        unc_distro: Some(place.distro),
     }
 }
 
@@ -317,6 +322,7 @@ pub(super) fn windows_launch(
         login: false,
         cwd: Vec::new(),
         remote: None,
+        unc_distro: None,
     }
 }
 
@@ -341,6 +347,7 @@ pub(in crate::app::terminal) fn remote_command_launch(
             login: false,
             cwd: Vec::new(),
             remote: Some(at.target.clone()),
+            unc_distro: None,
         };
     }
     let docker_flags = if tty { "-it" } else { "-i" };
@@ -359,6 +366,7 @@ pub(in crate::app::terminal) fn remote_command_launch(
                     login: false,
                     cwd: Vec::new(),
                     remote: None,
+                    unc_distro: None,
                 }
             }
             None => Launch {
@@ -370,6 +378,7 @@ pub(in crate::app::terminal) fn remote_command_launch(
                 login: false,
                 cwd: Vec::new(),
                 remote: None,
+                unc_distro: None,
             },
         };
     }
@@ -383,6 +392,7 @@ pub(in crate::app::terminal) fn remote_command_launch(
             login: false,
             cwd: Vec::new(),
             remote: None,
+            unc_distro: None,
         };
     }
     let mut args = terminal_ssh_args_for(&at.target, tty);
@@ -393,6 +403,7 @@ pub(in crate::app::terminal) fn remote_command_launch(
         login: false,
         cwd: Vec::new(),
         remote: None,
+        unc_distro: None,
     }
 }
 

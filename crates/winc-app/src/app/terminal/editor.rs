@@ -35,6 +35,20 @@ pub(super) fn path_text(path: &Path) -> String {
     }
 }
 
+/// 拖到 WSL 终端时，只有该发行版自己的共享路径才能换成发行版内的路径。其他发行版的
+/// 共享路径保留完整地址，按接收端的 shell 规则引用，避免把文件名里的 `$` 等解释成命令。
+fn dropped_path(path: &Path, distro: Option<&str>) -> String {
+    if let Some(distro) = distro
+        && let Some(file) = winc_editor::wsl::locate(path)
+    {
+        if file.distro.eq_ignore_ascii_case(distro) {
+            return shell_quote(Path::new(&file.path));
+        }
+        return shell_quote(path);
+    }
+    path_text(path)
+}
+
 /// 给 Windows 命令行用的路径：只有字母、数字和 `\ / : . _ -` 时原样，否则用双引号包起来。
 ///
 /// Windows 的文件名中不能有 `"`，引号内不需要转义。
@@ -105,16 +119,21 @@ impl App {
         y: f32,
         paths: &[PathBuf],
     ) {
-        let mut text = String::new();
-        for path in paths {
-            text.push_str(&path_text(path));
-            text.push(' ');
-        }
-        if text.chars().any(char::is_control) {
+        if paths
+            .iter()
+            .any(|path| winc_backend::native_lossy(path).contains(char::is_control))
+        {
             return;
         }
+        // 同一栏里的窗格也可以连接不同的主机。先选中落点，再取实际接收输入的终端。
         self.focus_terminal_group(group);
         self.focus_terminal_pane_at(x, y);
+        let distro = self.terminal.tab().and_then(TermTab::wsl_distro);
+        let mut text = String::new();
+        for path in paths {
+            text.push_str(&dropped_path(path, distro));
+            text.push(' ');
+        }
         self.terminal_input(text.into_bytes());
         self.set_focus(Focus::Terminal);
         self.request_redraw();

@@ -107,6 +107,7 @@ impl App {
             login: false,
             cwd: os_bytes(spec.cwd.as_os_str()),
             remote: None,
+            unc_distro: None,
         };
         let banner = banner(&config, launch_kind(&launch, cfg!(windows)));
         let id = self.terminal.reserve_id();
