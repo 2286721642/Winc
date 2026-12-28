@@ -396,12 +396,12 @@ impl App {
         if !self.docked_has_results() {
             return;
         }
-        let text = if self.search_dialog.pinned.is_none() {
-            self.collect_engine_lines(&self.search_dialog.engine)
-        } else {
-            self.collect_docked_places_lines()
-        };
-        self.copy_search_text(text);
+        if self.search_dialog.pinned.is_none() {
+            let files = self.export_files(&self.search_dialog.engine);
+            self.export_results(files, None);
+            return;
+        }
+        self.copy_search_text(self.collect_docked_places_lines());
     }
 
     /// 将辅助栏结果列表整理后打开到新的可编辑未命名标签页，便于复制、筛选或保存。
@@ -411,8 +411,10 @@ impl App {
         }
         if self.search_dialog.pinned.is_none() {
             let query = self.search_dialog.query.text().to_owned();
-            let (text, targets) = self.format_engine_results(&self.search_dialog.engine, &query);
-            self.open_formatted_search_results(&query, &text, targets);
+            let summary =
+                crate::app::workspace::global::export_summary(&self.search_dialog.engine, &query);
+            let files = self.export_files(&self.search_dialog.engine);
+            self.export_results(files, Some((query, summary)));
             return;
         }
         let Some(places) = self.search_dialog.places.as_ref() else {

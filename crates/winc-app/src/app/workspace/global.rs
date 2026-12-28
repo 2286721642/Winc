@@ -26,7 +26,9 @@ mod open;
 mod replace;
 mod tree;
 
-pub(in crate::app::workspace) use export::{EXPORT_MAX_FILE_BYTES, EXPORT_MAX_TOTAL_BYTES};
+pub(in crate::app::workspace) use export::{
+    EXPORT_MAX_FILE_BYTES, EXPORT_MAX_TOTAL_BYTES, export_summary,
+};
 pub use motion::ResultMotion;
 use replace::ReplaceTally;
 pub(crate) use tree::{ResultLayout, ResultTree};
@@ -125,6 +127,8 @@ pub struct GlobalSearch {
     pub due: Option<Instant>,
     /// 方向键浏览结果的防抖：截止时刻，以及其间是否换过选中项、到时需要打开。
     pub browse: Option<(Instant, bool)>,
+    /// 正在后台读取原文的导出：接收读完的结果的通道，新的导出取代未完成的。
+    exporting: Option<mpsc::Receiver<export::SearchExport>>,
     /// 正在后台写回磁盘的跨文件替换：接收统计结果的通道。
     replacing: Option<mpsc::Receiver<ReplaceTally>>,
     /// 正在后台替换的未打开文件：记录路径与接收通道，防止同一文件并发读写或与全部替换冲突。
@@ -198,6 +202,7 @@ impl Default for GlobalSearch {
             selected: None,
             due: None,
             browse: None,
+            exporting: None,
             replacing: None,
             row_replacing: Vec::new(),
             row_replaced: Vec::new(),

@@ -1,6 +1,6 @@
 //! 读磁盘上的文件：按块读、解码并逐行匹配，不把整个文件读进内存。
 
-use std::io::Read;
+use std::io::{self, BufRead, BufReader, Read};
 use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -140,6 +140,80 @@ pub fn search_file(
         *buffer = Vec::new();
     }
     result
+}
+
+/// 依次读出文件中行号（从 0 起，升序且不重复）为 `wanted` 的各行，不带行尾，逐行交给 `each`。
+/// 编码和分行的规则与 [`search_file`] 相同。
+///
+/// 大文件逐块读取，超过 [`LINE_CAP`] 的行只读到该长度。文件的行数不够时提前结束，`each` 返回
+/// `Break` 时停止。
+///
+/// # Errors
+///
+/// 文件无法打开或读取失败时返回对应的 `io::Error`。
+pub fn read_lines(
+    path: &Path,
+    wanted: &[usize],
+    mut each: impl FnMut(&str) -> ControlFlow<()>,
+) -> io::Result<()> {
+    let mut opened = winc_backend::fs::open(path, 0)?;
+    let size = opened.metadata.len;
+    if size <= LARGE_FILE {
+        let mut bytes = Vec::new();
+        opened.reader()?.read_to_end(&mut bytes)?;
+        let mut wanted = wanted.iter().peekable();
+        let _ = for_each_line(&decode(&bytes).text, 0, true, |index, line| {
+            if wanted.next_if_eq(&&index).is_some() {
+                each(line)?;
+            }
+            match wanted.peek() {
+                Some(_) => ControlFlow::Continue(()),
+                None => ControlFlow::Break(()),
+            }
+        });
+        return Ok(());
+    }
+
+    let check = || Ok(());
+    let handle = opened.into_handle();
+    let found = file_encoding(&handle, size, None, &check)?;
+    let mut direct = winc_backend::fs::open(path, 0)?;
+    let source: Box<dyn Read + '_> = match found.reader(&handle, size, &check) {
+        Some(decoding) => Box::new(decoding),
+        None => direct.reader()?,
+    };
+    let mut reader = BufReader::with_capacity(CHUNK, source);
+    let (mut next, mut line) = (0, Vec::new());
+    for &index in wanted {
+        while next < index {
+            if reader.skip_until(b'\n')? == 0 {
+                return Ok(());
+            }
+            next += 1;
+        }
+        line.clear();
+        if (&mut reader)
+            .take(LINE_CAP as u64)
+            .read_until(b'\n', &mut line)?
+            == 0
+        {
+            return Ok(());
+        }
+        let ended = line.pop_if(|b| *b == b'\n').is_some();
+        if !ended {
+            reader.skip_until(b'\n')?;
+        }
+        let shown = &line[..visible_len(&line, ended, LINE_CAP)];
+        let shown = match index {
+            0 => shown.strip_prefix(&UTF8_BOM).unwrap_or(shown),
+            _ => shown,
+        };
+        if each(&String::from_utf8_lossy(shown)).is_break() {
+            return Ok(());
+        }
+        next += 1;
+    }
+    Ok(())
 }
 
 /// 按识别出的编码把大文件逐块解码后重新搜索；`first` 是按 UTF-8 搜过一遍的结果（UTF-16 的文件
