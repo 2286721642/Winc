@@ -2,7 +2,58 @@
 
 use super::*;
 
+/// 展开靠近文件末尾的折叠段后，允许其后的改动留在视口顶部。滚动条和滚动限制共用此范围。
+pub(crate) fn diff_max_scroll(view: &DiffView, height: f32, line_height: f32) -> f64 {
+    let normal = winc_layout::editor_max_scroll(view.scroll_rows().max(1), height, line_height);
+    let last = view
+        .open_folds
+        .iter()
+        .rev()
+        .find(|(gap, _)| *gap < view.hunks.len());
+    last.map_or(normal, |&(gap, _)| normal.max(view.hunk_pos(gap)))
+}
+
+pub(crate) fn diff_content_height(view: &DiffView, height: f32, lh: f32) -> f32 {
+    (diff_max_scroll(view, height, lh) * f64::from(lh)) as f32 + height
+}
+
 impl App {
+    /// 点击视口顶部的折叠行时向上展开，锚定紧随其后的正文。其他折叠行向下展开。
+    pub(super) fn expand_diff_gap(&mut self, gap: usize) {
+        self.finish_diff_fold(true);
+        let visible = f64::from(self.scroll_track().h / self.fonts.line_height);
+        let combined = self.combined_inside_id().is_some();
+        let Some(doc) = self.editor.active_mut() else {
+            return;
+        };
+        let Some(view) = doc.diff.as_deref_mut() else {
+            return;
+        };
+        let pos = doc.scroll_line;
+        let top = view.side_scroll(RIGHT, pos, visible);
+        let row = top.floor() as usize;
+        // 合并视图中，尚未滚过段头时段内位置也是零，此时应保留上方其他文件。
+        let anchor = match view.rows[RIGHT].get(row) {
+            Some(SideRow::Fold { gap: at, lines })
+                if *at == gap && (!combined || pos > 0.0) && row + 1 < view.rows[RIGHT].len() =>
+            {
+                Some(lines.end)
+            }
+            _ => None,
+        };
+        view.expand(gap);
+        if let Some(line) = anchor {
+            let first = view.row_of_new(line) as f64;
+            let scroll = view.pos_of_top(RIGHT, first - 1.0 + top.fract(), visible);
+            let id = doc.id;
+            set_scroll_line(doc, scroll);
+            self.shift_scroll_glide(id, scroll - pos);
+        } else {
+            self.start_diff_fold(gap, true);
+        }
+        self.clamp_scroll();
+    }
+
     /// 开始第 `gap` 段未改动内容展开（`expanding` 为真）或折叠的过渡，返回是否已开始。
     ///
     /// 调用时差异中该段须为展开状态。以下情况不做过渡：动态效果已关闭；该段无法折叠为一个
