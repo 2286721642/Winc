@@ -61,7 +61,7 @@ impl App {
             .chain(doc.diff.as_ref())
             .map(|view| {
                 let parts = self.diff_parts_in(area, view);
-                DiffHScroll::of(&parts, view, cell, tab_width)
+                DiffHScroll::of(&parts, view, cell, tab_width, self.layout.scrollbar_hit())
             })
             .max_by(|a, b| a.max.total_cmp(&b.max))
     }

@@ -308,6 +308,7 @@ impl App {
         let cell = self.metrics.cell;
         let tab_width = self.editor.active_tab_width();
         let max_scroll = self.max_scroll_line();
+        let bar = self.layout.scrollbar_hit();
 
         let doc = self.editor.active_mut()?;
 
@@ -335,7 +336,7 @@ impl App {
             .metrics
             .text_x(0.0)
             .x(doc.col_to_x(line, col, tab_width));
-        let room = (width - pad - SCROLLBAR_HIT).max(0.0);
+        let room = (width - pad - bar).max(0.0);
         let margin = (cell * 4.0).min(room / 2.0);
         let right = room - margin;
 

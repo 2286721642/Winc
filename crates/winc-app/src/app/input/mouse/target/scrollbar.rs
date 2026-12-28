@@ -236,7 +236,7 @@ impl App {
 
         let editor = self.scroll_track();
         let doc = self.editor.active()?;
-        if editor.contains(x, y) && x >= editor.right() - SCROLLBAR_HIT {
+        if editor.contains(x, y) && x >= editor.right() - self.layout.scrollbar_hit() {
             let scroll = (doc.scroll_line * f64::from(self.fonts.line_height)) as f32;
             let thumb = scrollbar_thumb(editor, scroll, self.content_height())?;
             return Some((Scrollbar::Editor, grab(y, thumb.y, thumb.h)));

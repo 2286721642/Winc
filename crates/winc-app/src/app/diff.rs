@@ -55,7 +55,6 @@ use crate::app::NoticeKind;
 use crate::app::editor::editing::LIVE_WRAP_CHARS;
 use winc_keymap::Action;
 use winc_layout::{Scrollbar, hscrollbar_thumb};
-use winc_theme::SCROLLBAR_HIT;
 
 /// 差异标签顶部标题栏的高度（逻辑像素）；标题栏包含两侧的标题，右端为统计和按钮。
 pub(crate) const DIFF_HEADER: f32 = 36.0;

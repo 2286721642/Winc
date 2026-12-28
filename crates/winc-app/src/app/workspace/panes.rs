@@ -305,7 +305,7 @@ impl App {
             rects.editor.h,
         );
         let rows = self.bars.find.row_heights();
-        l.search = winc_layout::Layout::search_rect(rects.editor, rows);
+        l.search = winc_layout::Layout::search_rect(rects.editor, rows, l.scrollbar_hit());
         l.search_find_h = rows.0;
     }
 
