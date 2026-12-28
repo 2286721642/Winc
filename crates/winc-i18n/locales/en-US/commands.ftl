@@ -263,6 +263,7 @@ cmd-toggle-hidden-files = Show or Hide Hidden Files
 cmd-toggle-sidebar = Show or Hide Sidebar
 cmd-focus-sidebar = Focus Sidebar
 cmd-show-files = Show or Hide Files
+cmd-show-open-editors = Show or Hide Open Editors
 cmd-show-outline = Show or Hide Outline
 cmd-toggle-problems = Show or Hide Problems
 cmd-open-in-browser = Open in Browser

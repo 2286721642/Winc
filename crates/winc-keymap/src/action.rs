@@ -364,6 +364,8 @@ pub enum Action {
     ToggleSidebar,
     FocusSidebar,
     ShowFiles,
+    /// 显示或隐藏「已打开」列表。
+    ShowOpenEditors,
     ShowOutline,
     /// 显示或隐藏问题面板。
     ToggleProblems,

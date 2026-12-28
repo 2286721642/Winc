@@ -173,11 +173,14 @@ impl App {
         } else if self.section_header_at(x, y).is_some() {
             MenuTarget::SectionHeader
         } else if self.layout.open_editors.contains(x, y)
-            && let Some(
-                crate::app::OpenEditorTarget::Row(id) | crate::app::OpenEditorTarget::Close(id),
-            ) = winc_layout::hit(&self.hits.open_editors, x, y)
+            && let Some(target) = winc_layout::hit(&self.hits.open_editors, x, y)
         {
-            MenuTarget::Tab(id)
+            match target {
+                crate::app::OpenEditorTarget::Header => MenuTarget::OpenEditorsHeader,
+                crate::app::OpenEditorTarget::Row(id) | crate::app::OpenEditorTarget::Close(id) => {
+                    MenuTarget::Tab(id)
+                }
+            }
         } else if self.terminal_new_context_target(x, y) {
             MenuTarget::TerminalShells
         } else if let Some((id, pane)) = self.terminal_tab_context_target(x, y) {
@@ -318,6 +321,9 @@ impl App {
                 .collect(),
             MenuTarget::OutlinePosition => (winc_config::OutlinePosition::ALL.into_iter())
                 .map(|position| MenuEntry::Item(MenuCommand::OutlinePosition(position), true))
+                .collect(),
+            MenuTarget::OpenEditorsPosition => (winc_config::OutlinePosition::ALL.into_iter())
+                .map(|position| MenuEntry::Item(MenuCommand::OpenEditorsPosition(position), true))
                 .collect(),
             MenuTarget::FilesEncoding => winc_editor::encoding::CHOICES
                 .iter()
@@ -689,6 +695,10 @@ impl App {
                     let sidebar = winc_config::OutlinePosition::Sidebar;
                     menu.push(MenuEntry::Item(MenuCommand::MoveOutline(sidebar), true));
                 }
+                if *tab == crate::app::AuxTab::OpenEditors {
+                    let sidebar = winc_config::OutlinePosition::Sidebar;
+                    menu.push(MenuEntry::Item(MenuCommand::MoveOpenEditors(sidebar), true));
+                }
                 menu
             }
             MenuTarget::OutlineHeader => [
@@ -700,6 +710,17 @@ impl App {
             .chain([
                 MenuEntry::Separator,
                 MenuEntry::Item(MenuCommand::ToggleOutline, true),
+            ])
+            .collect(),
+            MenuTarget::OpenEditorsHeader => [
+                winc_config::OutlinePosition::Bottom,
+                winc_config::OutlinePosition::Right,
+            ]
+            .into_iter()
+            .map(|position| MenuEntry::Item(MenuCommand::MoveOpenEditors(position), true))
+            .chain([
+                MenuEntry::Separator,
+                MenuEntry::Item(MenuCommand::ToggleOpenEditors, true),
             ])
             .collect(),
             MenuTarget::SectionHeader => vec![MenuEntry::Item(MenuCommand::ToggleOutline, true)],
@@ -1168,6 +1189,12 @@ impl App {
                             true,
                         ));
                     }
+                    if tab == crate::app::AuxTab::OpenEditors {
+                        entries.push(MenuEntry::Item(
+                            MenuCommand::MoveOpenEditors(winc_config::OutlinePosition::Sidebar),
+                            true,
+                        ));
+                    }
                     entries.push(MenuEntry::Separator);
                     entries.push(MenuEntry::Item(MenuCommand::TerminalMaximize, true));
                     entries
@@ -1449,6 +1476,7 @@ impl App {
                 | MenuTarget::TextWidth
                 | MenuTarget::SplitPreviewPosition
                 | MenuTarget::OutlinePosition
+                | MenuTarget::OpenEditorsPosition
                 | MenuTarget::FilesEncoding
                 | MenuTarget::DefaultLanguage
                 | MenuTarget::TerminalPosition
@@ -1487,6 +1515,7 @@ impl App {
             MenuTarget::TextWidth => Some(Setting::TextWidth),
             MenuTarget::SplitPreviewPosition => Some(Setting::SplitPreviewPosition),
             MenuTarget::OutlinePosition => Some(Setting::OutlinePosition),
+            MenuTarget::OpenEditorsPosition => Some(Setting::OpenEditorsPosition),
             MenuTarget::FilesEncoding => Some(Setting::FilesEncoding),
             MenuTarget::DefaultLanguage => Some(Setting::DefaultLanguage),
             MenuTarget::TerminalPosition => Some(Setting::TerminalPosition),

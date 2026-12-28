@@ -381,6 +381,9 @@ impl SettingsPage {
                     t!("settings-group-encoding"),
                     vec![S::FilesEncoding, S::FilesFallbackEncodings],
                 ),
+                group(
+                    t!("settings-group-open-editors"),
+                    vec![S::OpenEditors, S::OpenEditorsPosition],
                 ),
                 group(
                     t!("settings-group-outline"),
@@ -786,6 +789,8 @@ impl Setting {
             | S::CopyRelativePathSeparator
             | S::Outline
             | S::OutlinePosition
+            | S::OpenEditors
+            | S::OpenEditorsPosition
             | S::FindInFiles => SettingsPage::Files,
             S::AutoReveal => SettingsPage::Files,
             S::MarkdownFont

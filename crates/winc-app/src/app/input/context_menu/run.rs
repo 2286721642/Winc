@@ -247,11 +247,17 @@ impl App {
             MenuTarget::AuxTab(tab) => match command {
                 MenuCommand::MoveAuxTabs(right) => self.move_aux_tab(tab, right),
                 MenuCommand::MoveOutline(position) => self.set_outline_position(position),
+                MenuCommand::MoveOpenEditors(position) => self.set_open_editors_position(position),
                 _ => {}
             },
             MenuTarget::OutlineHeader | MenuTarget::SectionHeader => match command {
                 MenuCommand::MoveOutline(position) => self.set_outline_position(position),
                 MenuCommand::ToggleOutline => self.toggle_outline_setting(),
+                _ => {}
+            },
+            MenuTarget::OpenEditorsHeader => match command {
+                MenuCommand::MoveOpenEditors(position) => self.set_open_editors_position(position),
+                MenuCommand::ToggleOpenEditors => self.toggle_open_editors_visible(),
                 _ => {}
             },
             MenuTarget::TerminalTab(id, pane) => {
@@ -577,6 +583,11 @@ impl App {
                     self.set_outline_position(position);
                 }
             }
+            MenuTarget::OpenEditorsPosition => {
+                if let MenuCommand::OpenEditorsPosition(position) = command {
+                    self.set_open_editors_position(position);
+                }
+            }
             MenuTarget::FilesEncoding => {
                 if let MenuCommand::FilesEncoding(i) = command
                     && let Some(&(enc, _)) = winc_editor::encoding::CHOICES.get(i)
@@ -871,6 +882,7 @@ impl App {
                     }
                 }
                 MenuCommand::MoveOutline(position) => self.set_outline_position(position),
+                MenuCommand::MoveOpenEditors(position) => self.set_open_editors_position(position),
                 MenuCommand::SplitTerminal(axis) => self.split_terminal(axis),
                 MenuCommand::TerminalMaximize => self.toggle_terminal_maximized_dock(dock),
                 MenuCommand::MoveTerminalToDock(_) => self.move_terminal_to_other_dock(),

@@ -182,6 +182,7 @@ impl Setting {
             | Setting::HttpResponseBeside
             | Setting::OpenPlacesBeside
             | Setting::Outline
+            | Setting::OpenEditors
             | Setting::LineNumbers
             | Setting::DiffInline
             | Setting::DiffAlign
@@ -293,6 +294,7 @@ impl Setting {
             | Setting::TextWidth
             | Setting::SplitPreviewPosition
             | Setting::OutlinePosition
+            | Setting::OpenEditorsPosition
             | Setting::FilesEncoding
             | Setting::DefaultLanguage
             | Setting::Zoom

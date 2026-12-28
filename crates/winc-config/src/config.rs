@@ -197,6 +197,11 @@ pub struct Config {
     /// 大纲的位置：侧栏文件树的下方（默认），或编辑区下方、右侧的辅助栏中的一个标签。配置中
     /// 写作 `editor.outlinePosition`，取值为 `sidebar`、`bottom` 或 `right`。
     pub outline_position: Option<OutlinePosition>,
+    /// 显示「已打开」面板（当前打开的所有标签页），默认为否。
+    pub open_editors: Option<bool>,
+    /// 「已打开」的位置：侧栏文件树的下方（默认），或编辑区下方、右侧的辅助栏中的一个标签。
+    /// 配置中写作 `editor.openEditorsPosition`，取值为 `sidebar`、`bottom` 或 `right`。
+    pub open_editors_position: Option<OutlinePosition>,
     /// 何时显示空格和制表符，默认为选中时。
     pub render_whitespace: Option<RenderWhitespace>,
     /// 在行尾标出该行的换行符（LF、CRLF 或 CR），默认为否。

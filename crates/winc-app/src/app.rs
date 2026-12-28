@@ -758,6 +758,11 @@ enum Drag {
         start: f32,
         size: f32,
     },
+    /// 拖动「已打开」标题行的上沿：按下时的纵坐标、列表当时的高度（逻辑像素）。
+    OpenEditorsDivider {
+        start: f32,
+        size: f32,
+    },
     /// 拖动文件树下方一个插件收缩栏的上沿：第几栏、按下时的纵坐标、页面当时的高度（逻辑像素）。
     SectionDivider {
         index: usize,

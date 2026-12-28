@@ -265,6 +265,7 @@ pub const ACTIONS: &[Action] = {
         ToggleSidebar,
         FocusSidebar,
         ShowFiles,
+        ShowOpenEditors,
         ShowOutline,
         ToggleProblems,
         OpenInBrowser,

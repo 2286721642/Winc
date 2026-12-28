@@ -791,6 +791,7 @@ impl App {
             GitRevertChange => self.revert_change_at_caret(),
             ShowCommit => self.show_commit(),
             GitFocusChanges => self.focus_commit_list(),
+            ShowOpenEditors => self.show_open_editors(),
             ShowOutline => self.show_outline(),
             ToggleProblems => self.click_problems_button(),
             OpenInBrowser => self.open_in_browser(),

@@ -278,6 +278,7 @@ impl Action {
             ToggleSidebar => t!("cmd-toggle-sidebar"),
             FocusSidebar => t!("cmd-focus-sidebar"),
             ShowFiles => t!("cmd-show-files"),
+            ShowOpenEditors => t!("cmd-show-open-editors"),
             ShowOutline => t!("cmd-show-outline"),
             ToggleProblems => t!("cmd-toggle-problems"),
             OpenInBrowser => t!("cmd-open-in-browser"),

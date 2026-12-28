@@ -263,6 +263,7 @@ cmd-toggle-hidden-files = 显示或隐藏隐藏文件
 cmd-toggle-sidebar = 显示或隐藏侧栏
 cmd-focus-sidebar = 聚焦到侧栏
 cmd-show-files = 显示或隐藏文件
+cmd-show-open-editors = 显示或隐藏已打开
 cmd-show-outline = 显示或隐藏大纲
 cmd-toggle-problems = 显示或隐藏问题面板
 cmd-open-in-browser = 在浏览器中打开

@@ -264,6 +264,7 @@ impl Action {
             ToggleSidebar => "Toggle Sidebar",
             FocusSidebar => "Focus Sidebar",
             ShowFiles => "Show Explorer",
+            ShowOpenEditors => "Show or Hide Open Editors",
             ShowOutline => "Show or Hide Outline",
             ToggleProblems => "Show or Hide Problems",
             OpenInBrowser => "Open in Browser",

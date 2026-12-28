@@ -293,6 +293,9 @@ impl Action {
             ToggleSidebar => "xianshihuoyincangcelan xshyccl",
             FocusSidebar => "jujiaodaocelan jjdcl",
             ShowFiles => "xianshihuoyincangwenjian xshycwj",
+            ShowOpenEditors => {
+                "xianshihuoyincangyidakaidebianjiqi xianshihuoyincangyidaka xshycydk"
+            }
             ShowOutline => "xianshihuoyincangdagang xshycdg",
             ToggleProblems => "xianshihuoyincangwentimianban xshycwtmb",
             OpenInBrowser => "zailiulanqizhongdakai zllqzdk",

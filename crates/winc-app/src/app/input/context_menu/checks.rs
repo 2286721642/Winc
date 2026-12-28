@@ -147,7 +147,7 @@ impl App {
             return Some(self.state.commit_fix);
         }
         if command == MenuCommand::ToggleOpenEditors {
-            return Some(self.panels.open_editors.visible);
+            return Some(self.open_editors_enabled());
         }
         if command == MenuCommand::ToggleHiddenFiles {
             return Some(!self.state.hide_hidden_files);
@@ -378,6 +378,9 @@ impl App {
             MenuCommand::ToggleOutline => self.config.outline != Some(false),
             MenuCommand::OutlinePosition(position) => {
                 self.config.outline_position.unwrap_or_default() == position
+            }
+            MenuCommand::OpenEditorsPosition(position) => {
+                self.config.open_editors_position.unwrap_or_default() == position
             }
             MenuCommand::FilesEncoding(i) => {
                 let current = self

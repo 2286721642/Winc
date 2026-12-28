@@ -238,6 +238,7 @@ impl Action {
             ToggleSidebar
             | FocusSidebar
             | ShowFiles
+            | ShowOpenEditors
             | ShowOutline
             | ToggleProblems
             | OpenInBrowser

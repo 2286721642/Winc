@@ -128,6 +128,12 @@ impl App {
                 winc_layout::outline_position_label(position).to_owned(),
                 false,
             )
+        } else if setting == Setting::OpenEditorsPosition {
+            let position = self.config.open_editors_position.unwrap_or_default();
+            (
+                winc_layout::outline_position_label(position).to_owned(),
+                false,
+            )
         } else if setting == Setting::FilesEncoding {
             let enc = self
                 .config

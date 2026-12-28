@@ -547,6 +547,10 @@ pub enum MenuCommand {
     OutlinePosition(winc_config::OutlinePosition),
     /// 大纲标题行、大纲标签菜单中的一项：把大纲移到文件树下方或某个辅助栏。
     MoveOutline(winc_config::OutlinePosition),
+    /// 设置中「已打开的编辑器位置」菜单的一项。
+    OpenEditorsPosition(winc_config::OutlinePosition),
+    /// 「已打开的编辑器」标题行、标签菜单中的一项：把面板移到文件树上方或某个辅助栏。
+    MoveOpenEditors(winc_config::OutlinePosition),
     /// 设置中「默认编码」菜单的一项，参数为 `winc_editor::encoding::CHOICES` 中的下标。
     FilesEncoding(usize),
     /// 大纲、插件收缩栏标题行菜单中的一项：显示或关闭大纲。
@@ -1199,14 +1203,11 @@ impl App {
                 MenuEntry::Item(command, true)
             })
             .collect();
-        let mut views = vec![
+        let views = vec![
             MenuEntry::Item(MenuCommand::ToggleHiddenFiles, true),
             MenuEntry::Item(MenuCommand::ToggleOpenEditors, true),
+            MenuEntry::Item(MenuCommand::ToggleOutlineSection, true),
         ];
-        if self.config.outline_position.unwrap_or_default() == winc_config::OutlinePosition::Sidebar
-        {
-            views.push(MenuEntry::Item(MenuCommand::ToggleOutlineSection, true));
-        }
         if entries.is_empty() {
             views
         } else {

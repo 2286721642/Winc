@@ -163,6 +163,10 @@ pub enum Setting {
     Outline,
     /// 大纲的位置：侧栏文件视图的底部，或编辑区右侧（`editor.outlinePosition`）。
     OutlinePosition,
+    /// 已打开的编辑器：当前打开的所有标签页列表（`editor.openEditors`）。
+    OpenEditors,
+    /// 「已打开」的位置：侧栏文件视图底部，或辅助栏标签（`editor.openEditorsPosition`）。
+    OpenEditorsPosition,
     /// 显示行号。
     LineNumbers,
     /// 差异单栏显示。
