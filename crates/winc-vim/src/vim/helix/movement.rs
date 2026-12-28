@@ -5,7 +5,7 @@ use winc_core::{Lines, Selection, movement as grapheme};
 use super::{Word, cursor, line_start, put};
 use crate::command::{Mode, Motion};
 use crate::host::Host;
-use crate::motion::{self, Env, MAX_STEPS, Moved, Want, WantUpdate};
+use crate::motion::{self, Env, Find, MAX_STEPS, Moved, Want, WantUpdate};
 use crate::parser::Movement;
 use crate::text;
 use crate::vim::Vim;
@@ -92,80 +92,6 @@ fn words(text: &impl Lines, s: Selection, word: Word, big: bool, count: usize) -
         s = moved;
     }
     s
-}
-
-/// 返回从 `from` 起（`forward` 为真）或在它之前的第 `count` 个字符 `c` 的位置，跨行查找。
-///
-/// 只检查 [`MAX_STEPS`] 行。
-fn nth_char(text: &impl Lines, c: char, from: usize, forward: bool, count: usize) -> Option<usize> {
-    let mut left = count.max(1);
-    let mut line = text.line_of(from);
-    for _ in 0..MAX_STEPS {
-        let start = text.line_start(line);
-        let content = text.line_content(line);
-        // 行尾的换行符算作行的最后一个字符。
-        let ends = (line + 1 < text.line_count()).then_some('\n');
-        let found = (content.slice().chars().chain(ends).enumerate())
-            .filter(|(_, found)| *found == c)
-            .map(|(col, _)| start + col);
-        if forward {
-            for pos in found.filter(|pos| *pos >= from) {
-                left -= 1;
-                if left == 0 {
-                    return Some(pos);
-                }
-            }
-            line += 1;
-            if line >= text.line_count() {
-                return None;
-            }
-        } else {
-            let found: Vec<usize> = found.take_while(|pos| *pos < from).collect();
-            if let Some(index) = found.len().checked_sub(left) {
-                return Some(found[index]);
-            }
-            left -= found.len();
-            line = line.checked_sub(1)?;
-        }
-    }
-    None
-}
-
-/// 返回字符查找的目标：`at` 是光标的位置。
-fn find_target(
-    text: &impl Lines,
-    at: usize,
-    till: bool,
-    forward: bool,
-    c: char,
-    count: usize,
-) -> Option<usize> {
-    if forward {
-        let from = grapheme::next_grapheme(text, at);
-        // 已停在目标之前时找下一个。
-        let count = count.saturating_add(usize::from(till && text.char_at(from) == Some(c)));
-        let pos = nth_char(text, c, from, true, count)?;
-        Some(if till {
-            grapheme::prev_grapheme(text, pos)
-        } else {
-            pos
-        })
-    } else {
-        let before = grapheme::prev_grapheme(text, at);
-        let beside = till && before < at && text.char_at(before) == Some(c);
-        let pos = nth_char(
-            text,
-            c,
-            at,
-            false,
-            count.saturating_add(usize::from(beside)),
-        )?;
-        Some(if till {
-            grapheme::next_grapheme(text, pos)
-        } else {
-            pos
-        })
-    }
 }
 
 /// 从选区 `s` 起移动 `count` 个段落。`extend` 为真时保留起点。
@@ -354,20 +280,15 @@ impl Vim {
         });
     }
 
-    /// 查找字符 `c`，普通模式下选中光标到目标之间的文本。
-    pub(super) fn find_char(
-        &mut self,
-        host: &mut impl Host,
-        till: bool,
-        forward: bool,
-        c: char,
-        count: usize,
-    ) {
+    /// 执行字符查找 `find`，跨行进行，普通模式下选中光标到目标之间的文本。
+    pub(super) fn find_char(&mut self, host: &mut impl Host, find: Find, count: usize) {
         let extend = self.extends();
+        // 各选区合计最多检查 `MAX_STEPS` 行。
+        let lines = (MAX_STEPS / host.selections().len().max(1)).max(1);
         let mut found = false;
         self.each_range(host, |text, s| {
             let at = cursor(text, s);
-            let Some(pos) = find_target(text, at, till, forward, c, count) else {
+            let Some(pos) = find.target(text, at, count, true, lines) else {
                 return s;
             };
             found = true;

@@ -88,7 +88,7 @@ fn size(input: &Input) -> usize {
 }
 
 /// 返回由不带范围的命令 `action` 组成的命令。
-fn plain(action: Action) -> Command {
+pub(super) fn plain(action: Action) -> Command {
     Command {
         register: None,
         count: None,
@@ -170,12 +170,8 @@ impl Vim {
         }
         let cursor = self.caret(host);
         let start = text.line_start(line);
-        let indent = if host.keeps_indent() {
-            text.substring(start, start + text::indent_chars(text, line))
-        } else {
-            String::new()
-        };
-        let pos = start + indent.chars().count();
+        let pos = super::operate::kept_indent(host, line);
+        let indent = text.substring(start, pos);
         let change = Change {
             start,
             removed: String::new(),
@@ -581,7 +577,7 @@ impl Vim {
             self.change_index = None;
         }
         self.mode = Mode::Normal;
-        let all = host.selections();
+        let (all, index) = super::selections(host);
         let text = host.text();
         // 没有输入时光标按通常的方式左移。
         let after = match session.after {
@@ -592,8 +588,6 @@ impl Vim {
             After::Left if all.len() > 1 => {
                 // 多个光标：各自左移一个字符。
                 let text = host.text();
-                let primary = host.selection();
-                let index = all.iter().position(|s| *s == primary).unwrap_or(0);
                 let moved: Vec<Selection> = (all.iter())
                     .map(|s| {
                         let head = s.head.min(text.end_pos());

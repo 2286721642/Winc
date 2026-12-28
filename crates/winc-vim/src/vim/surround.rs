@@ -85,10 +85,8 @@ impl Vim {
             self.failed = true;
             return;
         };
-        let (open, close) = match new.map(pair_of) {
-            Some(Some(pair)) => pair,
-            Some(None) => return self.error(host, Message::Unsupported),
-            None => (String::new(), String::new()),
+        let Some((open, close)) = new.map_or_else(|| Some(Default::default()), pair_of) else {
+            return self.error(host, Message::Unsupported);
         };
         let text = host.text();
         let replace = |(from, to): (usize, usize), inserted: String| Change {

@@ -57,7 +57,7 @@ impl Vim {
         host: &impl Host,
         command: Command,
     ) -> Option<(Vec<Selection>, usize)> {
-        let all = host.selections();
+        let (all, primary) = super::selections(host);
         if all.len() < 2 || !per_cursor(command) {
             return None;
         }
@@ -75,9 +75,7 @@ impl Vim {
                 return None;
             }
         }
-        let primary = host.selection();
-        let index = all.iter().position(|s| *s == primary).unwrap_or(0);
-        Some((all, index))
+        Some((all, primary))
     }
 
     /// 在 `all` 的每个选区上各执行一次命令 `command`；`primary` 是主选区的下标。

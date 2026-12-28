@@ -6,9 +6,10 @@ use super::{Entry, cursor, directed, lines_of};
 use crate::command::{Action, Mode};
 use crate::host::{Host, Message};
 use crate::operator::{self, normalized};
-use crate::parser::{Body, Command};
 use crate::register::{Content, Kind, Source};
 use crate::text;
+use crate::vim::insert::{After, plain};
+use crate::vim::operate::kept_indent;
 use crate::vim::{MAX_OUTPUT, Shared, Vim, number, surround};
 
 use super::select::is_linewise;
@@ -443,24 +444,22 @@ impl Vim {
         let mut found = Vec::new();
         let mut last_end = 0;
         for (index, range) in ranges.iter().enumerate() {
-            let (line, col) = text.pos_to_line_col(range.from());
-            let start = text.line_start(line);
-            if !host.fits(start, text.line_end(line)) {
+            let from = range.from();
+            let line = text.line_of(from);
+            if !host.fits(text.line_start(line), text.line_end(line)) {
                 continue;
             }
-            let chars: Vec<char> = text.line_content(line).slice().chars().collect();
-            let Some(number) =
-                number::find(&chars, col).filter(|n| (n.start..n.end).contains(&col))
-            else {
-                continue;
-            };
-            let (from, to) = (start + number.start, start + number.end);
-            if from < last_end {
-                continue;
+            // 只取选区起点所在的数，同一个数只改一次。
+            if let Some(change) = number::added(text, from, by, !up)
+                && change.start <= from
+                && change.start >= last_end
+            {
+                let end = change.start + change.removed.chars().count();
+                if from < end {
+                    last_end = end;
+                    found.push((index, change.start, end, change.inserted));
+                }
             }
-            last_end = to;
-            let new = number::changed(number, &chars[number.start..number.end], by, !up);
-            found.push((index, from, to, new));
         }
         if found.is_empty() {
             self.failed = true;
@@ -555,13 +554,9 @@ impl Vim {
 
     /// 把各选区两侧的符号 `old` 换成 `new`，`new` 为 `None` 时删除。
     pub(super) fn surround_replace(&mut self, host: &mut impl Host, old: char, new: Option<char>) {
-        let (open, close) = match new.map(pair_text) {
-            Some(Some(pair)) => pair,
-            Some(None) => {
-                self.failed = true;
-                return;
-            }
-            None => (String::new(), String::new()),
+        let Some((open, close)) = new.map_or_else(|| Some(Default::default()), pair_text) else {
+            self.failed = true;
+            return;
         };
         let (ranges, primary) = self.ranges(host);
         let mut edits: Vec<Edit> = Vec::new();
@@ -605,24 +600,20 @@ impl Vim {
         ranges: Vec<Selection>,
         primary: usize,
     ) {
-        let command = Command {
-            register: None,
-            count: None,
-            body: Body::Action {
-                action: Action::Insert,
-                arg: None,
-            },
-        };
-        self.begin_insert(host, command, points[primary], None);
-        let cursors = points.iter().map(|pos| Selection::point(*pos)).collect();
-        host.set_selections(cursors, primary);
-        self.shown = Some(host.selection());
         self.helix.held = Some(Held {
             how,
             ranges,
-            points,
+            points: points.clone(),
             end: host.text().end_pos(),
         });
+        self.insert_at(
+            host,
+            plain(Action::Insert),
+            points,
+            primary,
+            After::Left,
+            None,
+        );
     }
 
     /// 在 `entry` 给出的位置进入插入模式。
@@ -691,17 +682,13 @@ impl Vim {
         let whole = ranges.iter().all(|s| is_linewise(text, *s));
         let edits = (ranges.iter())
             .map(|s| {
-                if !whole {
-                    return (s.from(), s.to(), String::new());
-                }
-                let (first, last) = lines_of(text, *s);
-                let start = text.line_start(first);
-                let indent = if host.keeps_indent() {
-                    text.substring(start, start + text::indent_chars(text, first))
+                let (from, to) = if whole {
+                    let (first, last) = lines_of(text, *s);
+                    (kept_indent(host, first), text.line_end(last))
                 } else {
-                    String::new()
+                    (s.from(), s.to())
                 };
-                (start, text.line_end(last), indent)
+                (from, to, String::new())
             })
             .collect();
         if let Some(mapped) = self.apply_edits(host, edits) {
@@ -719,9 +706,7 @@ impl Vim {
     /// 离开插入模式：记下这次插入，恢复进入之前的选区，否则光标留在插入点。
     pub(in crate::vim) fn helix_leave_insert(&mut self, shared: &mut Shared, host: &mut impl Host) {
         let held = self.helix.held.take();
-        let all = host.selections();
-        let primary = host.selection();
-        let index = all.iter().position(|s| *s == primary).unwrap_or(0);
+        let (all, primary) = crate::vim::selections(host);
         let end = host.text().end_pos();
         self.finish_insert(shared, host, false);
         if !self.replaying
@@ -735,7 +720,7 @@ impl Vim {
         let kept = held
             .and_then(|held| restored(&held, &all, end))
             .unwrap_or(all);
-        self.set_ranges(host, kept, index);
+        self.set_ranges(host, kept, primary);
     }
 
     /// 重复 `count` 次上一次插入。

@@ -308,7 +308,7 @@ impl Vim {
                     self.settle(host, top.from);
                     self.remember(shared, command, Some(extent));
                 } else {
-                    self.insert_at(host, command, carets, After::First, Some(extent));
+                    self.insert_at(host, command, carets, 0, After::First, Some(extent));
                 }
             }
             Operator::ToggleCase | Operator::Lowercase | Operator::Uppercase | Operator::Rot13 => {
@@ -488,7 +488,7 @@ impl Vim {
             line: block.first,
             cell: block.left,
         };
-        self.insert_at(host, command, carets, after, Some(extent));
+        self.insert_at(host, command, carets, 0, after, Some(extent));
     }
 
     /// 宿主容纳不下 `count` 个光标时提示并返回真。
@@ -500,29 +500,28 @@ impl Vim {
         too_many
     }
 
-    /// 在 `carets` 各处同时进入插入模式；离开时光标按 `after` 放置。
+    /// 在 `carets` 各处同时进入插入模式，主光标是其中第 `primary` 个。离开时光标按 `after` 放置。
     pub(super) fn insert_at(
         &mut self,
         host: &mut impl Host,
         command: Command,
         carets: Vec<usize>,
+        primary: usize,
         after: After,
         extent: Option<Extent>,
     ) {
-        let Some(first) = carets.first().copied() else {
+        let Some(main) = carets.get(primary).copied() else {
             let pos = self.caret(host);
             self.settle(host, pos);
             return;
         };
-        self.begin_insert(host, command, first, None);
+        self.begin_insert(host, command, main, None);
         if let Some(session) = &mut self.insert {
             session.single(after, extent);
         }
-        if carets.len() > 1 {
-            let selections = carets.into_iter().map(Selection::point).collect();
-            host.set_selections(selections, 0);
-            self.shown = Some(Selection::point(first));
-        }
+        let selections = carets.into_iter().map(Selection::point).collect();
+        host.set_selections(selections, primary);
+        self.shown = Some(Selection::point(main));
     }
 
     /// 可视模式下按块的粘贴：以寄存器的内容 `content` 替换块在各行上的部分，被替换的文本写入

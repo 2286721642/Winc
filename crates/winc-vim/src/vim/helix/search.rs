@@ -241,21 +241,21 @@ impl Vim {
         let extend = self.extends();
         let (mut ranges, mut primary) = self.ranges(host);
         let end = host.text().end_pos();
+        // 向后查找从 `from` 起，向前查找时匹配的终点不超过 `from`。
+        let find = |host: &mut _, from: usize| {
+            search::find_where(host, query, from, forward, |_, found| {
+                found.1 > found.0 && (forward || found.1 <= from)
+            })
+        };
         let mut any = false;
         for _ in 0..count.min(MAX_MATCHES) {
             let last = ranges[primary];
-            let mut found = if forward {
-                Matches { query, next: None }.next(host, last.to(), end)
+            let (from, other) = if forward {
+                (last.to(), 0)
             } else {
-                backward(host, query, last.from())
+                (last.from(), end)
             };
-            if found.is_none() && wrap {
-                found = if forward {
-                    Matches { query, next: None }.next(host, 0, end)
-                } else {
-                    backward(host, query, end)
-                };
-            }
+            let found = find(host, from).or_else(|| wrap.then(|| find(host, other)).flatten());
             let Some((start, end)) = found else {
                 break;
             };
@@ -329,17 +329,4 @@ impl Vim {
         shared.remember_search(&pattern);
         shared.set_search_pattern(pattern);
     }
-}
-
-/// 返回终点不超过 `before` 的最后一处非空匹配。
-fn backward(host: &mut impl Host, query: &Query, before: usize) -> Option<(usize, usize)> {
-    let mut from = before;
-    for _ in 0..MAX_MATCHES {
-        let found = search::find(host, query, from, false)?;
-        if found.1 > found.0 && found.1 <= before {
-            return Some(found);
-        }
-        from = found.0;
-    }
-    None
 }

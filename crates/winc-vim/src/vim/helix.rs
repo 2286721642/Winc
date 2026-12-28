@@ -20,9 +20,9 @@ use super::{Shared, Vim, edit, swallowed};
 use crate::command::{Focusing, Mode, Motion, Operator, Scrolling};
 use crate::host::{AppCommand, Host, Input, Listing, Message};
 use crate::key::{Key, Named, notation};
-use crate::motion::Want;
+use crate::motion::{Find, Want};
 use crate::operator;
-use crate::parser::MAX_COUNT;
+use crate::parser::counted;
 use crate::text;
 
 pub(super) use change::How;
@@ -68,12 +68,7 @@ enum Cmd {
     /// 按词移动。真为只以空白分隔。
     Word(Word, bool),
     /// 查找字符。
-    Find {
-        /// 是否停在字符之前。
-        till: bool,
-        /// 是否向后文查找。
-        forward: bool,
-    },
+    Find(Motion),
     /// 重复上一次的字符查找。
     RepeatFind,
     /// 移到行内的位置。
@@ -213,7 +208,7 @@ impl Cmd {
     fn args(&self) -> usize {
         match self {
             Self::SurroundReplace => 2,
-            Self::Find { .. }
+            Self::Find(_)
             | Self::ReplaceChar
             | Self::SurroundAdd
             | Self::SurroundDelete
@@ -240,8 +235,8 @@ static KEYS: &[(&str, Cmd)] = &[
     ("w", Cmd::Word(Word::NextStart, false)), ("W", Cmd::Word(Word::NextStart, true)),
     ("e", Cmd::Word(Word::NextEnd, false)), ("E", Cmd::Word(Word::NextEnd, true)),
     ("b", Cmd::Word(Word::PreviousStart, false)), ("B", Cmd::Word(Word::PreviousStart, true)),
-    ("f", Cmd::Find { till: false, forward: true }), ("F", Cmd::Find { till: false, forward: false }),
-    ("t", Cmd::Find { till: true, forward: true }), ("T", Cmd::Find { till: true, forward: false }),
+    ("f", Cmd::Find(Motion::FindForward)), ("F", Cmd::Find(Motion::FindBackward)),
+    ("t", Cmd::Find(Motion::TillForward)), ("T", Cmd::Find(Motion::TillBackward)),
     ("<M-.>", Cmd::RepeatFind),
     ("<Home>", Cmd::InLine(Motion::LineStart)), ("<End>", Cmd::InLine(Motion::LineEnd)),
     ("G", Cmd::GotoLine),
@@ -375,7 +370,7 @@ pub(super) struct Helix {
     /// 上下移动时各选区的期望列。为空时按光标所在的列。
     wants: Vec<Want>,
     /// 上一次的字符查找。
-    last_find: Option<(bool, bool, char)>,
+    last_find: Option<Find>,
     /// 等待模式的输入。
     pub(super) asking: Option<search::Asking>,
     /// 插入开始时的状态。
@@ -396,7 +391,7 @@ impl Helix {
     /// 下一个按键是否为写入文本或在文本中查找的字符。
     pub(super) fn awaits_text(&self) -> bool {
         (self.waiting.as_ref())
-            .is_some_and(|(cmd, _)| matches!(cmd, Cmd::Find { .. } | Cmd::ReplaceChar))
+            .is_some_and(|(cmd, _)| matches!(cmd, Cmd::Find(_) | Cmd::ReplaceChar))
     }
 
     /// 丢弃未完成的命令。
@@ -526,11 +521,9 @@ impl Vim {
 
     /// 返回各选区（按位置排序，互不重叠，都不短于一个字符）与主选区的下标。
     fn ranges(&self, host: &impl Host) -> (Vec<Selection>, usize) {
-        let all = host.selections();
-        let primary = host.selection();
-        let index = all.iter().position(|s| *s == primary).unwrap_or(0);
+        let (all, primary) = super::selections(host);
         let text = host.text();
-        merge(all.iter().map(|s| widened(text, *s)).collect(), index)
+        merge(all.iter().map(|s| widened(text, *s)).collect(), primary)
     }
 
     /// 把选区设为 `ranges`，`primary` 是主选区的下标。为空的选区扩大到一个字符，重叠的合并。
@@ -611,17 +604,8 @@ impl Vim {
             return true;
         }
         let first = self.helix.typed.len() <= usize::from(self.helix.sticky);
-        if first
-            && let Some(digit) = key.as_char().and_then(|c| c.to_digit(10))
-            && (digit > 0 || self.helix.count.is_some())
-        {
-            let count = self.helix.count.unwrap_or(0);
-            self.helix.count = Some(
-                count
-                    .saturating_mul(10)
-                    .saturating_add(digit)
-                    .min(MAX_COUNT),
-            );
+        if first && let Some(count) = counted(self.helix.count, key) {
+            self.helix.count = Some(count);
             self.helix.keys.push(key);
             return true;
         }
@@ -693,12 +677,16 @@ impl Vim {
             Cmd::Line(down) => self.move_lines(host, down, true, times(count)),
             Cmd::TextLine(down) => self.move_lines(host, down, false, times(count)),
             Cmd::Word(word, big) => self.move_words(host, word, big, times(count)),
-            Cmd::Find { till, forward } => {
-                self.helix.last_find = Some((till, forward, arg));
-                self.find_char(host, till, forward, arg, times(count));
+            Cmd::Find(motion) => {
+                let find = Find {
+                    motion,
+                    target: arg,
+                };
+                self.helix.last_find = Some(find);
+                self.find_char(host, find, times(count));
             }
             Cmd::RepeatFind => match self.helix.last_find {
-                Some((till, forward, c)) => self.find_char(host, till, forward, c, times(count)),
+                Some(find) => self.find_char(host, find, times(count)),
                 None => self.failed = true,
             },
             Cmd::InLine(place) => self.move_in_line(host, place, times(count)),

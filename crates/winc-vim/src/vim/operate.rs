@@ -398,14 +398,7 @@ impl Vim {
         let text = host.text();
         let (from, to) = match range.region {
             Region::Chars { from, to } => (from, to),
-            Region::Lines { first, last } => {
-                let keep = if host.keeps_indent() {
-                    text::indent_chars(text, first)
-                } else {
-                    0
-                };
-                (text.line_start(first) + keep, text.line_end(last))
-            }
+            Region::Lines { first, last } => (kept_indent(host, first), text.line_end(last)),
         };
         let linewise = matches!(range.region, Region::Lines { .. });
         // 含终点的动作在空行上范围不为空，寄存器写入空的内容。
@@ -445,6 +438,17 @@ impl Vim {
         let done = self.edit(host, changes, at, first);
         self.settle(host, start + col);
         done
+    }
+}
+
+/// 返回重写第 `line` 行时保留的缩进之后的位置，不保留缩进时为行首。
+pub(super) fn kept_indent(host: &impl Host, line: usize) -> usize {
+    let text = host.text();
+    let start = text.line_start(line);
+    if host.keeps_indent() {
+        start + text::indent_chars(text, line)
+    } else {
+        start
     }
 }
 

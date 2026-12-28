@@ -1299,6 +1299,14 @@ impl Vim {
     }
 }
 
+/// 返回宿主的全部选区与主选区的下标。
+fn selections(host: &impl Host) -> (Vec<Selection>, usize) {
+    let all = host.selections();
+    let primary = host.selection();
+    let index = all.iter().position(|s| *s == primary).unwrap_or(0);
+    (all, index)
+}
+
 /// 普通与可视模式下没有定义的按键是否由 Vim 层吞掉：可见字符不交给宿主，其余按键交给宿主。
 fn swallowed(key: Key) -> bool {
     let plain = key.mods().without(Mods::SHIFT).is_empty();

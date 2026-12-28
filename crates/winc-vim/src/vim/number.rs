@@ -25,11 +25,11 @@ enum Radix {
 
 /// 一行中找到的数。
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Found {
+struct Found {
     /// 起点在行内的字符偏移，含负号与前缀。
-    pub(super) start: usize,
+    start: usize,
     /// 终点（不含）在行内的字符偏移。
-    pub(super) end: usize,
+    end: usize,
     /// 进制。
     radix: Radix,
     /// 是否带负号。
@@ -39,7 +39,7 @@ pub(super) struct Found {
 }
 
 /// 在 `chars`（一行的全部字符）中找到下标 `col` 处或其后的数。
-pub(super) fn find(chars: &[char], col: usize) -> Option<Found> {
+fn find(chars: &[char], col: usize) -> Option<Found> {
     let get = |i: usize| chars.get(i).copied();
     let digit = |i: usize, radix: u32| get(i).is_some_and(|c| c.is_digit(radix));
     let prefixed = |i: usize, letters: [char; 2], radix: u32| {
@@ -133,7 +133,7 @@ pub(super) fn find(chars: &[char], col: usize) -> Option<Found> {
 }
 
 /// 返回把 `found` 加上（`subtract` 为假）或减去 `by` 之后的写法；`old` 是原来的写法。
-pub(super) fn changed(found: Found, old: &[char], by: u64, subtract: bool) -> String {
+fn changed(found: Found, old: &[char], by: u64, subtract: bool) -> String {
     let mut negative = found.negative;
     let subtract = subtract != negative;
     let mut value = if subtract {
@@ -198,6 +198,21 @@ pub(super) fn changed(found: Found, old: &[char], by: u64, subtract: bool) -> St
     out
 }
 
+/// 返回把位置 `pos` 处或同一行上其后的数加上（`subtract` 为假）或减去 `by` 的修改。没有数时
+/// 返回 `None`。
+pub(super) fn added(text: &impl Lines, pos: usize, by: u64, subtract: bool) -> Option<Change> {
+    let line = text::line_of(text, pos);
+    let start = text.line_start(line);
+    let chars: Vec<char> = text.line_content(line).slice().chars().collect();
+    let found = find(&chars, pos - start)?;
+    let old = &chars[found.start..found.end];
+    Some(Change {
+        start: start + found.start,
+        removed: old.iter().collect(),
+        inserted: changed(found, old, by, subtract),
+    })
+}
+
 impl Vim {
     /// `Ctrl-A`、`Ctrl-X`：把光标处或其后的数加上或减去次数，光标移到结果的最后一位。
     pub(super) fn add(
@@ -213,25 +228,16 @@ impl Vim {
         let text = host.text();
         let cursor = self.caret(host);
         let line = text::line_of(text, cursor);
-        let base = text.line_start(line);
-        let chars: Vec<char> = text.line_content(line).slice().chars().collect();
-        let Some(found) = find(&chars, cursor - base) else {
+        let by = command.count.map_or(1, u64::from);
+        let Some(change) = added(text, cursor, by, subtract) else {
             // 空行上没有数不算失败，回放中的宏继续执行。
-            self.failed |= !chars.is_empty();
+            self.failed |= text.line_len(line) > 0;
             return;
         };
-        let by = command.count.map_or(1, u64::from);
-        let old = &chars[found.start..found.end];
-        let new = changed(found, old, by, subtract);
-        let length = new.chars().count();
-        let change = Change {
-            start: base + found.start,
-            removed: old.iter().collect(),
-            inserted: new,
-        };
+        let last = change.start + change.inserted.chars().count().saturating_sub(1);
         if self.edit(host, vec![change], cursor, line) {
             self.remember(shared, command, None);
         }
-        self.settle(host, base + found.start + length.saturating_sub(1));
+        self.settle(host, last);
     }
 }
