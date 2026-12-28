@@ -208,22 +208,12 @@ impl Compared {
 
     /// 比较 `old` 和 `new`，`indent_heuristic` 为真时按缩进启发式切分纯新增/纯删除。
     ///
-    /// 按块提交用的 key 直接由比较时切分的行计算（切分方式同 `diff::pick_changes`），不必把每段
-    /// 改动的每一行另行复制为 `String`。
+    /// 按块提交用的键与行区间由 [`diff::keyed_hunks`] 一并计算。
     pub fn new_with(old: &Rope, new: &Rope, indent_heuristic: bool) -> Compared {
         let (a, b) = (old.to_string(), new.to_string());
         let (la, lb) = (diff::lines(&a), diff::lines(&b));
-        let hunks = diff::line_hunks_from_lines(&la, &lb, indent_heuristic);
+        let (hunks, keys): (Vec<_>, _) = diff::keyed_hunks(&la, &lb, indent_heuristic).unzip();
         let inline = hunks.iter().map(|h| inline_marks(old, new, h)).collect();
-        let keys = hunks
-            .iter()
-            .map(|h| {
-                diff::hunk_key(
-                    la[h.old.clone()].iter().copied(),
-                    lb[h.new.clone()].iter().copied(),
-                )
-            })
-            .collect();
         Compared {
             hunks,
             inline,
