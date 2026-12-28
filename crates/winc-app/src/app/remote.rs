@@ -88,6 +88,8 @@ enum Reached {
 pub(in crate::app) enum After {
     /// 打开取得的目录。
     Open,
+    /// 继续克隆对话框的提交，不打开父目录。
+    Clone,
     /// 以取得的目录为起点，在面板中浏览并选择要打开的目录。
     Browse,
     /// 恢复已打开的工作区，自动重试时不向用户提问。
@@ -813,6 +815,17 @@ fn open(
 }
 
 impl App {
+    /// 关闭或编辑克隆表单时放弃待提交的请求，不影响其他操作发起的连接。
+    pub(in crate::app) fn cancel_clone_connection(&mut self) {
+        if let Some(dialog) = &mut self.overlays.form_dialog
+            && matches!(dialog.kind, FormKind::Clone(_))
+            && dialog.running == Some(CONNECTING)
+        {
+            dialog.running = None;
+            self.cancel_remote();
+        }
+    }
+
     /// 远程模块是否启用。
     pub(crate) fn remote_enabled(&self) -> bool {
         self.config.remote_enabled.unwrap_or(false)
@@ -1046,15 +1059,7 @@ impl App {
         path: &Path,
     ) -> Option<(Target, String, PathBuf)> {
         self.link.proxy.as_ref()?;
-        let place = winc_editor::wsl::locate_here(path)?;
-        let target = Target::wsl(&place.distro)?;
-        let folder = if place.path.is_empty() {
-            "/".to_owned()
-        } else {
-            place.path
-        };
-        let virtual_root = winc_backend::virtual_path(&target, folder.as_bytes());
-        Some((target, folder, virtual_root))
+        winc_editor::wsl::locate_here(path)?.remote_folder()
     }
 
     /// 最近列表中的目录 `folder` 在远端主机上时，在后台连接（已有连接时沿用）并打开，返回真；
@@ -1147,11 +1152,23 @@ impl App {
             return;
         }
         // 经对话框连接时进度和取消都在对话框里，不另外提示。
-        if self.remote.form.is_none() {
+        if self.remote.form.is_none() || after == After::Clone {
             let host = target.display_name();
             let message = match after {
                 After::Restore { .. } => t!("workspace-remote-reconnecting", host = host),
                 After::Open | After::Browse | After::Terminal => {
+                    t!("workspace-remote-connecting", host = host)
+                }
+                After::Clone => {
+                    // 通过上面的忙碌检查后才锁住克隆表单；连接完成前还没有 Git 操作编号。
+                    let idle = |d: &&mut FormDialog| {
+                        matches!(d.kind, FormKind::Clone(_)) && d.running.is_none()
+                    };
+                    let Some(dialog) = self.overlays.form_dialog.as_mut().filter(idle) else {
+                        return;
+                    };
+                    dialog.running = Some(CONNECTING);
+                    dialog.error = None;
                     t!("workspace-remote-connecting", host = host)
                 }
             };
@@ -1362,6 +1379,33 @@ impl App {
                 }
                 return;
             }
+        }
+        if self.remote.after == After::Clone {
+            let Some(dialog) =
+                self.overlays.form_dialog.as_mut().filter(|d| {
+                    matches!(d.kind, FormKind::Clone(_)) && d.running == Some(CONNECTING)
+                })
+            else {
+                return;
+            };
+            dialog.running = None;
+            match outcome {
+                Ok(Reached::Folder(_)) => self.submit_form_dialog(),
+                Ok(_) => dialog.error = Some(t!("git-clone-no-parent").to_owned()),
+                Err(_) if self.remote.declined => {}
+                Err(error) => {
+                    dialog.error = Some(t!(
+                        "workspace-remote-failed",
+                        host = target.display_name(),
+                        error = connection_summary(&error)
+                    ));
+                    if let Some(failed) = failed_download {
+                        self.notify_failed_download(target, connecting_folder, files, failed);
+                    }
+                }
+            }
+            self.request_redraw();
+            return;
         }
         // 经对话框连接：失败的原因写在对话框里（用户取消了询问时不写），改了可以再连。
         let form = self.remote.form.clone();
