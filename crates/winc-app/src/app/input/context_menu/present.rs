@@ -1092,19 +1092,7 @@ impl App {
             MenuTarget::DebugVariable(value) => {
                 vec![MenuEntry::Item(MenuCommand::Copy, !value.is_empty())]
             }
-            MenuTarget::RunConfigs => {
-                // 各目录的配置之间以分隔线隔开。
-                let mut entries = Vec::new();
-                for (i, entry) in self.run.list.iter().enumerate() {
-                    if i > 0 && self.run.list[i - 1].folder != entry.folder {
-                        entries.push(MenuEntry::Separator);
-                    }
-                    entries.push(MenuEntry::Item(MenuCommand::RunSelect(i), true));
-                }
-                entries.push(MenuEntry::Separator);
-                entries.push(MenuEntry::Item(MenuCommand::RunEdit, true));
-                entries
-            }
+            MenuTarget::RunConfigs => self.run_config_menu_entries(MenuCommand::RunEdit),
             MenuTarget::SearchHistory(_) => {
                 let count = self.state.search_history.len().min(20);
                 if count == 0 {
@@ -1186,6 +1174,22 @@ impl App {
                             ));
                             entries.push(MenuEntry::Separator);
                         }
+                    }
+                    if self.editor.root().is_some() {
+                        let edit_cmd = if self.run.has_explicit() {
+                            MenuCommand::RunEdit
+                        } else {
+                            MenuCommand::RunInit
+                        };
+                        if self.run.list.is_empty() {
+                            entries.push(MenuEntry::Item(edit_cmd, true));
+                        } else {
+                            entries.push(MenuEntry::Submenu(
+                                t!("terminal-run-menu").into(),
+                                self.run_config_menu_entries(edit_cmd),
+                            ));
+                        }
+                        entries.push(MenuEntry::Separator);
                     }
                     if !self.terminal.other_dock_in_use() {
                         entries.push(MenuEntry::Item(MenuCommand::TerminalPosition(false), true));
@@ -1587,6 +1591,20 @@ impl App {
                 self.end_pane_hold_after_press();
             }
         }
+    }
+
+    /// 生成运行配置菜单项（按目录分组并以分隔线隔开，末尾附编辑/初始化入口），供下拉菜单与「⋯ → 运行」复用。
+    fn run_config_menu_entries(&self, edit_cmd: MenuCommand) -> Vec<MenuEntry> {
+        let mut entries = Vec::new();
+        for (i, entry) in self.run.list.iter().enumerate() {
+            if i > 0 && self.run.list[i - 1].folder != entry.folder {
+                entries.push(MenuEntry::Separator);
+            }
+            entries.push(MenuEntry::Item(MenuCommand::RunSelect(i), true));
+        }
+        entries.push(MenuEntry::Separator);
+        entries.push(MenuEntry::Item(edit_cmd, true));
+        entries
     }
 
     /// 生成终端可选 Shell 与 SSH 终端菜单项，供右键「+」与「⋯ → 选择 Shell」复用。

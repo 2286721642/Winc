@@ -113,6 +113,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::CloseAll => t!("cmd-close-all-tabs"),
         MenuCommand::RevealInTree => t!("menu-reveal-in-tree"),
         MenuCommand::RunEdit => t!("cmd-edit-run-configurations"),
+        MenuCommand::RunInit => t!("terminal-run-init"),
         MenuCommand::LspStart => t!("cmd-lsp-start"),
         MenuCommand::LspStop => t!("cmd-lsp-stop"),
         MenuCommand::LspRestart => t!("cmd-lsp-restart"),

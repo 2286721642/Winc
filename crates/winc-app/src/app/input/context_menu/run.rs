@@ -851,6 +851,11 @@ impl App {
             MenuTarget::TerminalMore(dock, shown_aux) => match command {
                 MenuCommand::NewTerminalShell(i) => self.new_terminal_with_shell(i),
                 MenuCommand::NewSshTerminal => self.open_terminal_host_picker(),
+                MenuCommand::RunSelect(i) => {
+                    self.select_run_config(i);
+                    self.run_current_config();
+                }
+                MenuCommand::RunEdit | MenuCommand::RunInit => self.edit_run_configs(),
                 MenuCommand::TerminalPosition(right) => self.set_terminal_position(right),
                 MenuCommand::TerminalTabPosition(right) => self.set_terminal_tab_position(right),
                 MenuCommand::MoveAuxTabs(right) => {

@@ -353,6 +353,8 @@ pub enum MenuCommand {
     NewSshTerminal,
     /// 打开运行配置文件。
     RunEdit,
+    /// 初始化运行配置文件（尚未创建 `.winc/run.json` 时显示在终端「⋯」菜单）。
+    RunInit,
     /// 项目名菜单：最近列表中的目录，参数为列表下标（从 0 起）。
     OpenRecent(usize),
     /// 移除菜单弹出时该位置显示的目录。

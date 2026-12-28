@@ -135,7 +135,6 @@ pub(super) fn header_tip(app: &App, hit: HeaderHit) -> Option<(Rect, String)> {
             let rect = app.terminal_hovered_hit(hit)?;
             let label = match button {
                 RunButton::Menu => t!("terminal-run-select").to_owned(),
-                RunButton::Start if app.run.list.is_empty() => t!("terminal-run-add").to_owned(),
                 RunButton::Start if app.run_config_running() => {
                     with_key(t!("terminal-run-again"), Some(Action::RunConfiguration))
                 }
