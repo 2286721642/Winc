@@ -78,7 +78,11 @@ impl RemoteFiles for Host {
     }
 
     fn exist(&self, paths: &[&Path]) -> Vec<bool> {
-        let exists = |path: &&Path| path.ends_with("new.go") || path.ends_with("old.go");
+        let exists = |path: &&Path| {
+            path.ends_with("new.go")
+                || path.ends_with("old.go")
+                || self.windows && path.ends_with("New.go")
+        };
         paths.iter().map(exists).collect()
     }
 }
@@ -86,6 +90,8 @@ impl RemoteFiles for Host {
 /// 模式和 URI 按服务器所在主机的写法解释，新建、修改和删除分别报告。
 #[test]
 fn changes_on_a_remote_host_follow_the_paths_of_that_host() {
+    use notify::event::RenameMode;
+
     let remote = Some(&Host { windows: true } as &dyn RemoteFiles);
     let root = remote::path(remote, "file:///c%3A/work").unwrap();
     let parse = |json| Rule::parse(Value::parse(json).unwrap(), &root, remote).unwrap();
@@ -112,12 +118,30 @@ fn changes_on_a_remote_host_follow_the_paths_of_that_host() {
         ("/C:/work/a/old.go", false),
         ("/C:/work/a/GONE.GO", true),
         ("/C:/work/a/notes.txt", true),
+        // 旧版远端把改名前后都标为新建，不能按字典序丢弃其中之一。
+        ("/C:/work/d/New.go", true),
+        ("/C:/work/d/new.go", true),
         ("/C:/Lib/old.go", false),
         ("/C:/Library/old.go", false),
     ] {
         let path = PathBuf::from(path);
         batch.add_remote(RemoteChange::Path { path, arrived });
     }
+    // 只改大小写时两个名字都能访问。两种系统通知都应只报告目标。
+    let rename = |mode| notify::Event::new(EventKind::Modify(ModifyKind::Name(mode)));
+    batch.add(Ok(
+        rename(RenameMode::From).add_path("/C:/work/b/New.go".into())
+    ));
+    batch.add(Ok(
+        rename(RenameMode::To).add_path("/C:/work/b/new.go".into())
+    ));
+    // 同批内先改名到 New.go，再改成 new.go。
+    batch.add(Ok(
+        rename(RenameMode::To).add_path("/C:/work/c/New.go".into())
+    ));
+    batch.add(Ok(rename(RenameMode::Both)
+        .add_path("/C:/work/c/New.go".into())
+        .add_path("/C:/work/c/new.go".into())));
     let message = notification(&rules, batch, remote).unwrap();
     let changes = Value::parse(&message)
         .and_then(|message| message.field("params")?.field("changes"))
@@ -128,7 +152,11 @@ fn changes_on_a_remote_host_follow_the_paths_of_that_host() {
             r#"[{"uri":"file:///C:/Lib/old.go","type":2},"#,
             r#"{"uri":"file:///C:/work/a/GONE.GO","type":3},"#,
             r#"{"uri":"file:///C:/work/a/new.go","type":1},"#,
-            r#"{"uri":"file:///C:/work/a/old.go","type":2}]"#,
+            r#"{"uri":"file:///C:/work/a/old.go","type":2},"#,
+            r#"{"uri":"file:///C:/work/b/new.go","type":1},"#,
+            r#"{"uri":"file:///C:/work/c/new.go","type":1},"#,
+            r#"{"uri":"file:///C:/work/d/New.go","type":1},"#,
+            r#"{"uri":"file:///C:/work/d/new.go","type":1}]"#,
         )
     );
 }
@@ -142,22 +170,22 @@ fn windows_watches_share_directories_without_recursing_above_the_root() {
             continue;
         }
         let path = |uri| remote::path(remote, uri).unwrap();
-        let root = WatchPath::new(path("file:///C:/Users/Foo/proj"), true);
+        let root = WatchPath::new(path("file:///C:/Users/ΟΣ/İ"), true);
         let parse =
             |json| Rule::parse(Value::parse(json).unwrap(), &root.original, remote).unwrap();
         let relative =
-            parse(r#"{"globPattern":{"baseUri":"file:///c:/users/foo/proj","pattern":"**/*.rs"}}"#);
-        assert!(relative.matches(&WatchPath::new(
-            path("file:///C:/Users/Foo/proj/src/main.rs"),
-            true
-        )));
+            parse(r#"{"globPattern":{"baseUri":"file:///c:/users/οσ/İ","pattern":"**/*.rs"}}"#);
+        // Σ 与 σ 在词尾仍应相同，İ 与 i 后接组合点则是不同目录。
+        let matches = |uri| relative.matches(&WatchPath::new(path(uri), true));
+        assert!(matches("file:///C:/Users/ΟΣ/İ/src/main.rs"));
+        assert!(!matches("file:///C:/Users/ΟΣ/i\u{307}/src/main.rs"));
         let rules = vec![(
             "w".to_owned(),
             vec![
-                parse(r#"{"globPattern":"C:/users/foo/**/*.rs"}"#),
-                parse(r#"{"globPattern":"C:/Users/Foo/PROJ/**/*.rs"}"#),
-                parse(r#"{"globPattern":"C:/users/foo/proj/*.toml"}"#),
-                parse(r#"{"globPattern":"C:/users/FOO/proj/src/*.rs"}"#),
+                parse(r#"{"globPattern":"C:/users/οσ/**/*.rs"}"#),
+                parse(r#"{"globPattern":"C:/Users/ΟΣ/İ/**/*.rs"}"#),
+                parse(r#"{"globPattern":"C:/users/οσ/İ/*.toml"}"#),
+                parse(r#"{"globPattern":"C:/users/οσ/İ/src/*.rs"}"#),
                 parse(r#"{"globPattern":"C:/Other/**/*.rs"}"#),
             ],
         )];
@@ -165,8 +193,8 @@ fn windows_watches_share_directories_without_recursing_above_the_root() {
             targets(&rules, &root),
             [
                 (path("file:///C:/Other"), true),
-                (path("file:///C:/users/foo"), false),
-                (path("file:///C:/Users/Foo/PROJ"), true),
+                (path("file:///C:/users/οσ"), false),
+                (path("file:///C:/Users/ΟΣ/İ"), true),
             ]
         );
         let previous = plan(&[("w".to_owned(), vec![relative])], &root);

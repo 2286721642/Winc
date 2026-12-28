@@ -15,7 +15,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use globset::{GlobBuilder, GlobMatcher};
-use notify::event::EventKind;
+use notify::event::{EventKind, ModifyKind};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
 
 pub use remote::{RemoteChange, RemoteFiles, RemoteReport, RemoteWatch};
@@ -67,6 +67,7 @@ impl Drop for StartGuard {
 const CREATE: u8 = 1;
 const CHANGE: u8 = 2;
 const DELETE: u8 = 4;
+const ALL_KINDS: u8 = CREATE | CHANGE | DELETE;
 
 /// 报告给服务器的变化类型，取值依据 LSP 规范的 `FileChangeType`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,14 +100,28 @@ struct WatchPath {
 
 impl WatchPath {
     fn new(path: PathBuf, windows: bool) -> Self {
-        let folded = windows.then(|| match path.to_str() {
-            Some(text) => PathBuf::from(text.to_lowercase()),
-            None => PathBuf::from(path.as_os_str().to_ascii_lowercase()),
-        });
+        let folded = windows.then(|| Self::windows_key(&path));
         Self {
             original: path,
             folded,
         }
+    }
+
+    /// 按单个字符转大写，避免词尾 Σ 的上下文规则，也不把一个字符展开成多个字符。
+    /// 例如 `İ` 和 `i` 后接组合点仍是两个不同的名字。
+    fn windows_key(path: &Path) -> PathBuf {
+        let Some(text) = path.to_str().filter(|text| !text.is_ascii()) else {
+            return path.as_os_str().to_ascii_uppercase().into();
+        };
+        let mut key = String::with_capacity(text.len());
+        for c in text.chars() {
+            let mut upper = c.to_uppercase();
+            key.push(match (upper.next(), upper.next()) {
+                (Some(one), None) => one,
+                _ => c,
+            });
+        }
+        key.into()
     }
 
     fn key(&self) -> &Path {
@@ -117,12 +132,12 @@ impl WatchPath {
         self.key().starts_with(base.key())
     }
 
-    /// 只用比较键判定前缀，返回原路径中的相对部分。大小写转换后字节数可能不同，按段跳过。
+    /// 保留相对路径的原始写法。前缀大小写不一致时按段跳过，转换大小写可能改变字节数。
     fn strip_prefix(&self, base: &Self) -> Option<&Path> {
-        if self.folded.is_none() {
-            return self.original.strip_prefix(&base.original).ok();
+        if let Ok(relative) = self.original.strip_prefix(&base.original) {
+            return Some(relative);
         }
-        if !self.starts_with(base) {
+        if self.folded.is_none() || !self.starts_with(base) {
             return None;
         }
         let mut parts = self.original.components();
@@ -158,8 +173,7 @@ impl Rule {
     /// 解码一个 `FileSystemWatcher`。字符串模式不是绝对路径时以服务器根目录 `root` 为起点。
     /// `remote` 为服务器所在的远端主机，本机时为 `None`。
     fn parse(watcher: Value<'_>, root: &Path, remote: Option<&dyn RemoteFiles>) -> Option<Rule> {
-        let kinds = (watcher.field("kind").and_then(Value::number::<u8>))
-            .unwrap_or(CREATE | CHANGE | DELETE);
+        let kinds = (watcher.field("kind").and_then(Value::number::<u8>)).unwrap_or(ALL_KINDS);
         let pattern = watcher.field("globPattern")?;
         let (base, glob) = match pattern.string() {
             Some(text) => split(&text, root, remote),
@@ -192,8 +206,7 @@ impl Rule {
         let Some(relative) = path.strip_prefix(&self.base) else {
             return false;
         };
-        let parts: Vec<_> = relative.iter().map(|part| part.to_string_lossy()).collect();
-        !parts.is_empty() && self.glob.is_match(parts.join("/"))
+        !relative.as_os_str().is_empty() && self.glob.is_match(relative)
     }
 }
 
@@ -257,6 +270,7 @@ struct Rules {
 impl Rules {
     /// 把系统报告的真实路径换回模式中写的路径。
     fn local(&self, path: PathBuf) -> PathBuf {
+        #[cfg(target_os = "macos")]
         for watched in &self.watched {
             let base = &watched.target.base.original;
             if let Some(real) = &watched.real
@@ -271,9 +285,16 @@ impl Rules {
 
     /// 返回与 `path` 匹配的各模式要报告的 `WatchKind` 位之并。
     fn kinds(&self, path: &WatchPath) -> u8 {
-        (self.registered.iter().flat_map(|(_, rules)| rules))
-            .filter(|rule| rule.matches(path))
-            .fold(0, |kinds, rule| kinds | rule.kinds)
+        let mut kinds = 0;
+        for rule in self.registered.iter().flat_map(|(_, rules)| rules) {
+            if rule.kinds & !kinds != 0 && rule.matches(path) {
+                kinds |= rule.kinds;
+                if kinds == ALL_KINDS {
+                    break;
+                }
+            }
+        }
+        kinds
     }
 }
 
@@ -299,8 +320,9 @@ fn plan(rules: &[(String, Vec<Rule>)], root: &WatchPath) -> Vec<Target> {
             .then(b.recursive.cmp(&a.recursive))
     });
     // 按路径段排序后，递归目录覆盖的子目录连续，始终与最后保留的目录比较。
-    wanted.dedup_by(|next, kept| {
-        next.base == kept.base || (kept.recursive && next.base.starts_with(&kept.base))
+    wanted.dedup_by(|next, kept| match kept.recursive {
+        true => next.base.starts_with(&kept.base),
+        false => next.base == kept.base,
     });
     wanted
 }
@@ -709,9 +731,11 @@ impl Batch {
         if matches!(event.kind, EventKind::Access(_)) {
             return;
         }
-        let arrived = winc_watch::arrived(&event.kind);
-        for path in event.paths {
-            *self.paths.entry(path).or_default() |= arrived;
+        // 同批内连续改名时，以最后一次改名的方向为准，普通修改保留先前的新建标记。
+        let rename = matches!(event.kind, EventKind::Modify(ModifyKind::Name(_)));
+        for (index, path) in event.paths.into_iter().enumerate() {
+            let arrived = self.paths.entry(path).or_default();
+            *arrived = winc_watch::arrived(&event.kind, index) || (!rename && *arrived);
         }
     }
 
@@ -720,6 +744,7 @@ impl Batch {
         match change {
             RemoteChange::Started => {}
             RemoteChange::Path { path, arrived } => {
+                // 远端同批消息无序，普通变化也可能来自改名前的路径。
                 *self.paths.entry(path).or_default() |= arrived;
             }
             RemoteChange::Lost => self.lost = true,
@@ -752,38 +777,37 @@ fn notification(
         return None;
     }
     // 多项监视可能以不同大小写报告同一文件。新建或改名到这里的路径优先，保留其原始写法。
-    paths.sort_by(|a, b| {
+    paths.sort_unstable_by(|a, b| {
         a.0.key()
             .cmp(b.0.key())
             .then(b.1.cmp(&a.1))
             .then_with(|| a.0.original.cmp(&b.0.original))
     });
-    paths.dedup_by(|next, kept| {
-        if next.0 != kept.0 {
-            return false;
-        }
-        kept.2 |= next.2;
-        true
-    });
-    let names: Vec<&Path> = paths
-        .iter()
-        .map(|(path, ..)| path.original.as_path())
-        .collect();
+    let names = paths.iter().map(|(path, ..)| path.original.as_path());
     let exist = match remote {
-        Some(remote) => remote.exist(&names),
-        None => (names.iter())
+        Some(remote) => remote.exist(&names.collect::<Vec<_>>()),
+        None => names
             .map(|path| std::fs::symlink_metadata(path).is_ok())
             .collect(),
     };
     let mut out = String::new();
+    let mut created = None;
     for (&(ref path, arrived, kinds), exists) in paths.iter().zip(exist) {
         let change = match exists {
             false => Change::Deleted,
-            true if arrived => Change::Created,
+            true if arrived => {
+                created = Some(path);
+                Change::Created
+            }
+            // 只改大小写时，原路径仍能访问。已收到目标的通知就不再把原路径当成修改。
+            // 两条都标为新建时（如旧版远端的改名通知）无法判定方向，保留两个原始路径。
+            true if created == Some(path) => continue,
             true => Change::Changed,
         };
-        let uri = remote::uri(remote, &path.original).filter(|_| kinds & change.kind() != 0);
-        let Some(uri) = uri else {
+        if kinds & change.kind() == 0 {
+            continue;
+        }
+        let Some(uri) = remote::uri(remote, &path.original) else {
             continue;
         };
         out.push_str(if out.is_empty() { "" } else { "," });
