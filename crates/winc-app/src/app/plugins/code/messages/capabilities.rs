@@ -379,7 +379,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "tree",
-                    "id selected items items.id items.text items.detail items.icon items.file items.mark items.count items.tooltip items.expanded items.expandable items.items",
+                    "id selected scrollX items items.id items.text items.detail items.icon items.file items.mark items.count items.tooltip items.expanded items.expandable items.items",
                 ),
             ]),
         ),

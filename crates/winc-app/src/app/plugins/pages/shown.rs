@@ -624,16 +624,19 @@ impl PluginPage {
             return;
         };
         if self.view.anim_revision != tree.revision {
+            let mut across = tree.item_trees();
+            across.retain(|(_, list)| list.scroll_x);
             self.view.offsets.retain(|id, _| {
-                matches!(
-                    tree.scroll_box(id).map(|node| &node.kind),
-                    Some(NodeKind::DocumentView(_))
-                        | Some(NodeKind::Box {
-                            max_height: Some(_),
-                            ..
-                        })
-                        | Some(NodeKind::Box { grow: true, .. })
-                )
+                across.iter().any(|(key, _)| *key == id)
+                    || matches!(
+                        tree.scroll_box(id).map(|node| &node.kind),
+                        Some(NodeKind::DocumentView(_))
+                            | Some(NodeKind::Box {
+                                max_height: Some(_),
+                                ..
+                            })
+                            | Some(NodeKind::Box { grow: true, .. })
+                    )
             });
         }
         if !self.view.toggled.is_empty() || !self.view.links.is_empty() {
