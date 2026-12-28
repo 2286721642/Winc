@@ -1076,7 +1076,7 @@ impl App {
                 self.drop_closed_backups();
                 self.close_folder_now();
                 if let Some(target) = disconnect {
-                    winc_backend::remote::disconnect(&target);
+                    self.disconnect_unused(&target);
                 }
             }
         }
