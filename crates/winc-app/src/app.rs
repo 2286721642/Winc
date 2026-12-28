@@ -200,7 +200,7 @@ pub enum UserEvent {
     /// 菜单栏的「设置…」（或 ⌘,）被触发；设置已打开时关闭设置。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     OpenSettings,
-    /// macOS 内容视图在按键以外收到的文本提交。
+    /// macOS 输入法未通过键盘事件派发的文本。
     #[cfg(target_os = "macos")]
     NativeText(String),
     /// macOS 上在指针处查询释义（三指轻点）。
