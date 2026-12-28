@@ -40,6 +40,7 @@ mod saving;
 pub(super) mod scope;
 mod secrets;
 mod selection;
+mod show_page;
 mod spec;
 mod status;
 mod symbols;

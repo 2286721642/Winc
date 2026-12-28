@@ -165,6 +165,7 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/chooseFile", asks::choose_file),
     ("winc/showDiff", diffs::show_diff),
     ("winc/openFolder", folders::open_folder),
+    ("winc/showPage", super::show_page::show_page),
     ("winc/getSymbols", symbols::get_symbols),
     ("winc/getSecret", secrets::get_secret),
     ("winc/getProjects", projects::get_projects),
@@ -936,6 +937,13 @@ pub(super) enum Request {
         folder: FileRef,
         /// 是否在新窗口打开。
         new_window: bool,
+    },
+    /// `winc/showPage`：显示插件自己的页面。
+    ShowPage {
+        /// 页面的标识。
+        page: String,
+        /// 是否把键盘焦点交给页面。
+        focus: bool,
     },
     /// `winc/getSecret`：读取这个标识的机密设置。
     Secret(String),
