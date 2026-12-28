@@ -1336,7 +1336,7 @@ impl App {
                     self.save_config();
                     self.refresh_plugins();
                 }
-                let active_full = self.config.plugins_active.get(&id) == Some(&true);
+                let undecided = !self.config.plugins_active.contains_key(&id);
                 let carry_id = id.clone();
                 let carry_version = version.clone();
                 let carry_permissions = permissions.clone();
@@ -1350,7 +1350,7 @@ impl App {
                         .carry_plugin_approval(&carry_id, &carry_version, &carry_permissions)
                         .is_none()
                         && official_tools
-                        && !active_full
+                        && undecided
                     {
                         state.approve_plugin(&carry_id, &carry_version, &carry_permissions);
                     }

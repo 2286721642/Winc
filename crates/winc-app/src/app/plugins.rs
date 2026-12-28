@@ -1042,7 +1042,8 @@ impl App {
     fn plugin_details(&self, index: usize) -> Option<(String, String, winc_layout::PluginPageRow)> {
         let plugin = self.plugin_at(index)?;
         let current = *self.plugins.as_ref()?.on.get(index)?;
-        let label = match self.plugin_tools_only(index) {
+        let tools_only = self.plugin_tools_only(index);
+        let label = match tools_only {
             true => t!("settings-plugin-tools-only"),
             false => current.label(),
         };
@@ -1053,7 +1054,7 @@ impl App {
             update,
             name: plugin.name().to_owned(),
             status: label.to_owned(),
-            on: current == PluginStatus::On,
+            on: tools_only || current == PluginStatus::On,
             docs: plugin.docs.kinds(),
             ..Default::default()
         };
@@ -1284,9 +1285,19 @@ impl App {
             (project.active.get(&approval.id) == Some(&true))
                 .then(|| hidden::project_switch_key(&project.root, &approval.id))
         });
+        // 官方插件自动安装时的批准只用于其工具，首次开启时仍须确认权限。
+        let unconfirmed = official::provides(plugin, &self.state)
+            && !self.config.plugins_active.contains_key(&approval.id);
         if !on {
             if self.keep_editing_pages_anywhere(Some(&approval.id)) {
                 return;
+            }
+            if unconfirmed {
+                let id = approval.id.clone();
+                self.update_state(move |state| state.forget_plugin_approval(&id));
+                self.link
+                    .shared
+                    .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
             }
             self.forget_used_plugin(&approval.id);
             if let Some(key) = &requested {
@@ -1298,9 +1309,7 @@ impl App {
             self.save_config();
             return;
         }
-        // 官方插件自动安装时的批准只用于其工具，首次开启时仍须确认权限。
-        let approved = !(official::provides(plugin, &self.state)
-            && !self.config.plugins_active.contains_key(&approval.id))
+        let approved = !unconfirmed
             && self
                 .state
                 .plugin_grants(approval.key(), &approval.version, &approval.permissions)

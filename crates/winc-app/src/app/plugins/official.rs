@@ -790,6 +790,7 @@ impl App {
     ///
     /// 未手动开启过的官方插件只提供语言服务器和调试适配器，自动批准其声明的权限（首次手动开启时
     /// 仍须完整确认）；此前已手动开启过的官方插件在后台更新时沿用原有批准，新增权限记为等待允许。
+    /// 用户关闭着的插件同样沿用，没有批准时不补上。
     pub(crate) fn official_plugin_installed(&mut self, installed: PluginOperation) {
         let PluginOperation::Installed {
             id,
@@ -805,15 +806,14 @@ impl App {
         self.forget_plugin_update(&id);
         self.language_plugin_ready(&id);
         let carry = self.config.plugins_active.get(&id) == Some(&true);
+        let off = self.config.plugins_active.get(&id) == Some(&false) && !used(&self.state, &id);
         if carry {
             self.defer_permission_prompt(folder, id.clone());
         }
         self.update_state(move |state| {
-            if !carry
-                || state
-                    .carry_plugin_approval(&id, &version, &permissions)
-                    .is_none()
-            {
+            let carried = (carry || off)
+                && (state.carry_plugin_approval(&id, &version, &permissions)).is_some();
+            if !carried && !off {
                 state.approve_plugin(&id, &version, &permissions);
             }
             state.record_plugin_source(&id, source);
@@ -935,7 +935,7 @@ impl App {
     }
 
     /// 序号为 `index` 的插件是否只提供语言服务器和调试适配器。
-    pub(super) fn plugin_tools_only(&self, index: usize) -> bool {
+    pub(in crate::app) fn plugin_tools_only(&self, index: usize) -> bool {
         self.plugins.as_ref().is_some_and(|plugins| {
             let installed = plugins.catalog.as_ref().and_then(|c| c.plugins.get(index));
             installed
