@@ -8,6 +8,18 @@ use super::*;
 use crate::app::NoticeKind;
 
 impl TermTab {
+    /// 本机启动的 WSL 只影响终端输入，不参与远端文件打开或主机标签的处理。
+    pub(super) fn set_launch_target(
+        &mut self,
+        target: Option<winc_backend::Target>,
+        open_host: Option<&winc_backend::Target>,
+        launch: &helper::Launch,
+    ) {
+        self.local_wsl = launch.local_wsl(cfg!(windows)).map(str::to_owned);
+        self.set_host_shown(target.is_some() && target.as_ref() != open_host);
+        self.set_remote_target(target);
+    }
+
     /// 记下启动终端时连接的远端目标并更新标签上的主机名。
     pub(crate) fn set_remote_target(&mut self, target: Option<winc_backend::Target>) {
         self.remote_target = target;
@@ -18,7 +30,7 @@ impl TermTab {
     pub(super) fn wsl_distro(&self) -> Option<&str> {
         match &self.remote_target {
             Some(target) => target.distro(),
-            None => self.unc_distro.as_deref(),
+            None => self.local_wsl.as_deref(),
         }
     }
 }

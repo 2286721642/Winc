@@ -35,18 +35,31 @@ pub(super) fn path_text(path: &Path) -> String {
     }
 }
 
-/// 拖到 WSL 终端时，只有该发行版自己的共享路径才能换成发行版内的路径。其他发行版的
-/// 共享路径保留完整地址，按接收端的 shell 规则引用，避免把文件名里的 `$` 等解释成命令。
-fn dropped_path(path: &Path, distro: Option<&str>) -> String {
-    if let Some(distro) = distro
-        && let Some(file) = winc_editor::wsl::locate(path)
-    {
-        if file.distro.eq_ignore_ascii_case(distro) {
-            return shell_quote(Path::new(&file.path));
+/// 只把接收端所在发行版的路径换成 Linux 路径。跨发行版时，资源管理器的 UNC 路径保留完整地址，
+/// 文件树的虚拟路径不能直接交给另一台主机。
+fn dropped_path(path: &Path, tab: &TermTab) -> Option<String> {
+    let quoted = match (tab.wsl_distro(), winc_backend::locate(path)) {
+        (Some(distro), Some(at)) => {
+            if !at.target.distro()?.eq_ignore_ascii_case(distro) {
+                return None;
+            }
+            shell_quote(Path::new(std::str::from_utf8(&at.path).ok()?))
         }
-        return shell_quote(path);
-    }
-    path_text(path)
+        (Some(distro), None) => match winc_editor::wsl::locate(path) {
+            Some(file) if file.distro.eq_ignore_ascii_case(distro) => {
+                shell_quote(Path::new(&file.path))
+            }
+            _ => shell_quote(path),
+        },
+        (None, Some(at)) if at.target.distro().is_some() => {
+            if tab.remote_target.is_some() {
+                return None;
+            }
+            path_text(&crate::app::remote::mounts::wsl_share(&at)?)
+        }
+        (None, _) => path_text(path),
+    };
+    Some(quoted)
 }
 
 /// 给 Windows 命令行用的路径：只有字母、数字和 `\ / : . _ -` 时原样，否则用双引号包起来。
@@ -77,17 +90,7 @@ pub(crate) fn shell_quote(path: &Path) -> String {
     if !text.is_empty() && text.chars().all(shell_safe) {
         return text.into_owned();
     }
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('\'');
-    for c in text.chars() {
-        if c == '\'' {
-            out.push_str(r"'\''");
-        } else {
-            out.push(c);
-        }
-    }
-    out.push('\'');
-    out
+    winc_pty::scripts::single_quoted(&text)
 }
 
 impl App {
@@ -119,20 +122,25 @@ impl App {
         y: f32,
         paths: &[PathBuf],
     ) {
-        if paths
-            .iter()
-            .any(|path| winc_backend::native_lossy(path).contains(char::is_control))
-        {
-            return;
-        }
         // 同一栏里的窗格也可以连接不同的主机。先选中落点，再取实际接收输入的终端。
         self.focus_terminal_group(group);
+        if self.terminal.group_at != group {
+            return;
+        }
         self.focus_terminal_pane_at(x, y);
-        let distro = self.terminal.tab().and_then(TermTab::wsl_distro);
+        let Some(tab) = self.terminal.tab() else {
+            return;
+        };
         let mut text = String::new();
         for path in paths {
-            text.push_str(&dropped_path(path, distro));
+            let Some(quoted) = dropped_path(path, tab) else {
+                return;
+            };
+            text.push_str(&quoted);
             text.push(' ');
+        }
+        if text.contains(char::is_control) {
+            return;
         }
         self.terminal_input(text.into_bytes());
         self.set_focus(Focus::Terminal);

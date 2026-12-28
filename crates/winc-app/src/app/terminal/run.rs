@@ -306,7 +306,7 @@ fn quote(arg: &str, kind: ShellKind) -> String {
         return arg.to_owned();
     }
     match kind {
-        ShellKind::Posix | ShellKind::Wsl => format!("'{}'", arg.replace('\'', r"'\''")),
+        ShellKind::Posix | ShellKind::Wsl => winc_pty::scripts::single_quoted(arg),
         ShellKind::Fish => format!("'{}'", fish_single(arg)),
         ShellKind::Nu => format!("\"{}\"", nu_double(arg)),
         ShellKind::PowerShell
@@ -419,6 +419,23 @@ fn launch_kind(launch: &Launch, windows: bool) -> ShellKind {
         Some(program) => shell_kind(program),
         None if windows => ShellKind::PowerShell,
         None => ShellKind::Posix,
+    }
+}
+
+impl Launch {
+    /// 菜单中选择的 WSL 和从 UNC 目录启动的默认终端都显式指定发行版。
+    /// 只识别启动参数开头的发行版选项，避免把其他命令里的 `-d` 当作目标。
+    pub(super) fn local_wsl(&self, windows: bool) -> Option<&str> {
+        let [flag, name, ..] = self.args.as_slice() else {
+            return None;
+        };
+        if windows
+            && matches!(flag.as_slice(), b"-d" | b"--distribution")
+            && launch_kind(self, windows) == ShellKind::Wsl
+        {
+            return std::str::from_utf8(name).ok().filter(|s| !s.is_empty());
+        }
+        None
     }
 }
 

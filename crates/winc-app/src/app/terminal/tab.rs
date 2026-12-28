@@ -181,8 +181,8 @@ pub(crate) struct TermTab {
     pub output: Option<String>,
     /// 启动目录所在的远端目标，包括 SSH、容器和经服务器连接的 WSL 发行版。
     pub(crate) remote_target: Option<winc_backend::Target>,
-    /// 从本机 UNC 目录自动启动的 WSL 发行版，不属于远端连接。
-    pub(super) unc_distro: Option<String>,
+    /// 本机通过 `wsl.exe` 启动的发行版，未使用编辑器的远端连接。
+    pub(super) local_wsl: Option<String>,
     /// 标签上是否显示主机：终端的主机不是打开的目录所在的主机。
     host_shown: bool,
     /// 要显示主机时、没有用户起的名字的标签上的名字，含主机。其余情况为空。
@@ -353,7 +353,7 @@ impl TermTab {
             typed: false,
             output: None,
             remote_target: None,
-            unc_distro: None,
+            local_wsl: None,
             host_shown: false,
             remote_label: String::new(),
             run: None,

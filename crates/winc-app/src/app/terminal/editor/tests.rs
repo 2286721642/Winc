@@ -18,30 +18,34 @@ fn paths_are_quoted_only_when_needed() {
     assert_eq!(windows_quote("截图.png"), "截图.png");
 }
 
+/// 相同的 Linux 路径可能属于不同的发行版，选择的 shell 也可能与启动目录不在同一台主机。
 #[test]
 fn a_drop_only_strips_the_receiving_wsl_distributions_share() {
     use crate::app::terminal::helper::{Integration, launch};
 
     let path = Path::new(r"\\wsl.localhost\Ubuntu\tmp\it's $(whoami)");
+    let ubuntu = winc_backend::Target::wsl("ubuntu").unwrap();
     let mut tab = TermTab::new(1, Default::default());
-    tab.set_remote_target(winc_backend::Target::wsl("ubuntu"));
-    assert_eq!(
-        dropped_path(path, tab.wsl_distro()),
-        r"'/tmp/it'\''s $(whoami)'"
-    );
-    tab.set_remote_target(winc_backend::Target::wsl("Debian"));
-    assert_eq!(dropped_path(path, tab.wsl_distro()), shell_quote(path));
+    tab.set_remote_target(Some(ubuntu.clone()));
+    let linux = dropped_path(path, &tab);
+    assert_eq!(linux.as_deref(), Some(r"'/tmp/it'\''s $(whoami)'"));
 
-    // 同一 UNC 目录下，自动启动的 WSL 和明确选择的本机 shell 接收不同的路径。
-    let dir = br"\\wsl$\My Linux\home";
-    let file = Path::new(r"\\wsl$\My Linux\tmp\my file");
+    let dir = br"\\wsl$\Debian\home";
+    let file = winc_backend::virtual_path(&ubuntu, b"/tmp/file");
     let drop_on = |shell| {
         let mut tab = TermTab::new(2, Default::default());
-        tab.unc_distro = launch(shell, dir.to_vec(), true, Integration::Off).unc_distro;
-        dropped_path(file, tab.wsl_distro())
+        let start = launch(shell, dir.to_vec(), true, Integration::Off);
+        tab.local_wsl = start.local_wsl(true).map(str::to_owned);
+        tab
     };
-    assert_eq!(drop_on(None), "'/tmp/my file'");
-    assert_eq!(drop_on(Some("pwsh.exe")), path_text(file));
+    let debian = drop_on(None);
+    assert_eq!(dropped_path(path, &debian), Some(shell_quote(path)));
+    assert_eq!(dropped_path(&file, &debian), None);
+    assert_eq!(
+        dropped_path(path, &drop_on(Some("wsl.exe -d Ubuntu"))),
+        linux
+    );
+    assert!(drop_on(Some("pwsh.exe")).wsl_distro().is_none());
 }
 
 /// 没有选中文字时的一条语句（#1207）：Python 包括缩进的块、`else` 这类子句和装饰器下的定义，
