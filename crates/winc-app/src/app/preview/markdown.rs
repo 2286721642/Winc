@@ -542,6 +542,11 @@ impl Default for MarkdownPreview {
 }
 
 impl MarkdownPreview {
+    /// 键为 `path` 的图片取自文档包（docx、EPUB）时返回其内容，这样的图片在磁盘上没有文件。
+    pub(crate) fn embedded_image(&self, path: &Path) -> Option<Arc<[u8]>> {
+        self.embedded.get(path).cloned()
+    }
+
     /// 标签 `id` 关闭后释放其滚动位置和收起的标题。
     pub(crate) fn forget(&mut self, id: DocumentId) {
         self.scrolls.remove(&id);

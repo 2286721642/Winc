@@ -23,6 +23,8 @@ enum Origin {
     Shown(Arc<Picture>, Option<PathBuf>),
     /// 图片文件：位图或 SVG。
     File(PathBuf),
+    /// 文档包（docx、EPUB）中的图片字节，以及是否为 SVG。
+    Embedded(Arc<[u8]>, bool),
     /// 插件页面上的图片字节及 SVG 着色前景色。
     Blob(crate::app::plugins::pages::Blob, [u8; 4]),
 }
@@ -52,6 +54,14 @@ impl App {
     /// 复制图片文件 `path`（位图或 SVG，本机或远端主机上的文件）。
     pub(in crate::app) fn copy_image_file(&mut self, path: PathBuf) {
         self.copy_image(Origin::File(path));
+    }
+
+    /// 复制 Markdown 预览中键为 `path` 的图片：文档包中的取包内的字节，其余为磁盘上的文件。
+    pub(in crate::app) fn copy_markdown_image(&mut self, path: PathBuf) {
+        match self.preview.markdown.embedded_image(&path) {
+            Some(bytes) => self.copy_image(Origin::Embedded(bytes, image::is_svg(&path))),
+            None => self.copy_image_file(path),
+        }
     }
 
     /// 复制插件页面 `doc` 中的图片 `source`（位图原分辨率或 SVG 绘制结果）。
@@ -138,6 +148,11 @@ fn pixels_of(origin: Origin) -> Result<Pixels, String> {
             Ok(render(&drawing))
         }
         Origin::File(path) => image::load_full(&path),
+        Origin::Embedded(bytes, true) => {
+            let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
+            Ok(render(&Drawing::parse(text, None, Some(system_glyphs()))?))
+        }
+        Origin::Embedded(bytes, false) => bitmap_of(&bytes),
         Origin::Blob(blob, tint) if blob.mime == "image/svg+xml" => {
             let text = std::str::from_utf8(&blob.bytes).map_err(|e| e.to_string())?;
             let picture = svg::load_tinted(text, None, Some(system_glyphs()), tint)?;
@@ -146,14 +161,16 @@ fn pixels_of(origin: Origin) -> Result<Pixels, String> {
                 Source::Raster(pixels) => Ok(pixels.clone()),
             }
         }
-        Origin::Blob(blob, _) => {
-            let picture =
-                image::load_bytes_within(&blob.bytes, crate::app::plugins::pages::MAX_PIXELS)?;
-            match &picture.source {
-                Source::Raster(pixels) => Ok(pixels.clone()),
-                Source::Vector(drawing) => Ok(render(drawing)),
-            }
-        }
+        Origin::Blob(blob, _) => bitmap_of(&blob.bytes),
+    }
+}
+
+/// 解码内存中的一张位图，取得全部像素。
+fn bitmap_of(bytes: &[u8]) -> Result<Pixels, String> {
+    let picture = image::load_bytes_within(bytes, crate::app::plugins::pages::MAX_PIXELS)?;
+    match &picture.source {
+        Source::Raster(pixels) => Ok(pixels.clone()),
+        Source::Vector(drawing) => Ok(render(drawing)),
     }
 }
 
