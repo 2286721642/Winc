@@ -27,6 +27,8 @@ pub(crate) struct CanvasSpec {
     pub file: bool,
     /// 没有按下按键时也发送指针移动。
     pub hover: bool,
+    /// 是否接收退格键、删除键和编辑命令。
+    pub edit: bool,
     /// 辅助功能使用的名称。
     pub label: Option<Arc<str>>,
 }
@@ -51,6 +53,7 @@ pub(in crate::app::plugins::code) fn capability() -> Json {
                 ("frameBytes", number(BYTES as u64)),
                 ("inlineFrameBytes", number(INLINE_BYTES as u64)),
                 ("events", number(input::EVENTS as u64)),
+                ("pasteBytes", number(input::PASTE_BYTES as u64)),
                 ("firstFrameSeconds", number(LAYOUT_SECONDS)),
                 ("frameSeconds", number(READ_SECONDS)),
                 ("cancelGraceSeconds", number(GRACE_SECONDS)),
@@ -81,6 +84,7 @@ pub(in crate::app::plugins::code) fn declaration(v: &Json) -> Option<CanvasSpec>
         height: height(v)?,
         file,
         hover: v.get("hover").map_or(Some(false), Json::as_bool)?,
+        edit: v.get("edit").map_or(Some(false), Json::as_bool)?,
         label: label.filter(|s| !s.trim().is_empty()).map(Arc::from),
     })
 }
@@ -452,8 +456,13 @@ impl Views {
                 self.jobs.push(job);
                 return;
             }
-            Done::Decoded(Answer::Frame(picture)) => {
-                c.input.delivered();
+            Done::Decoded(Answer::Frame(picture, copied)) => {
+                let ticket = c.input.delivered();
+                if let Some((ticket, text)) = ticket.zip(copied)
+                    && app.clipboard.is_current(ticket)
+                {
+                    app.set_clipboard(text, false);
+                }
                 c.retry = None;
                 let recovered = c.error.take().is_some();
                 if picture.is_none() && !recovered {

@@ -1133,6 +1133,7 @@ plugin-preview-denied = The preview plugin cannot read this document. Check its 
 plugin-preview-earlier = Revision { $revision }    { $message }    Show diagnostics ({ $count })
 plugin-view-text = Text is unavailable on this page.
 plugin-view-copy = Could not copy the complete selection.
+plugin-canvas-paste-large = The clipboard text is too large to paste into this page.
 plugin-view-url = Open { $url } in your browser?
 plugin-page-save-failed = The file page could not confirm the current changes. The tab remains open.
 plugin-page-finish-editing = Save or close the edited file pages first. Wait for any saves to finish.

@@ -3,11 +3,14 @@
 use super::*;
 use crate::app::plugins::code::editor_keys::{key_name, modifier_names};
 use std::collections::VecDeque;
+use winc_keymap::Action;
 use winit::event::MouseButton;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 /// 等待发送的输入数上限。
 pub(super) const EVENTS: usize = 256;
+/// 一次粘贴交给画布的文字的字节数上限。
+pub(super) const PASTE_BYTES: usize = 512 << 10;
 /// 画布接收的鼠标按键，序号对应按住状态中的二进制位。
 const BUTTONS: [(MouseButton, &str); 3] = [
     (MouseButton::Left, "left"),
@@ -24,7 +27,19 @@ pub(super) enum Event {
     Wheel(f32, f32),
     Pinch(f64),
     Key(String),
+    Edit(Edit),
     Cancel,
+}
+
+/// 作用于画布内容的编辑命令。
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Edit {
+    /// 复制，`cut` 为真时是剪切。`ticket` 是执行命令时取得的剪贴板凭据。
+    Copy { ticket: u64, cut: bool },
+    /// 粘贴这段文字。
+    Paste(String),
+    /// 没有参数的命令。
+    Plain(&'static str),
 }
 
 impl Event {
@@ -67,13 +82,26 @@ impl Entry {
             Event::Wheel(dx, dy) => ("wheel", vec![("dx", round(*dx)), ("dy", round(*dy))]),
             Event::Pinch(factor) => ("pinch", vec![("factor", Json::Number(*factor))]),
             Event::Key(key) => ("key", vec![("key", string(key))]),
+            Event::Edit(edit) => {
+                let command = match edit {
+                    Edit::Copy { cut: false, .. } => "copy",
+                    Edit::Copy { cut: true, .. } => "cut",
+                    Edit::Paste(_) => "paste",
+                    Edit::Plain(command) => command,
+                };
+                let mut fields = vec![("command", string(command))];
+                if let Edit::Paste(text) = edit {
+                    fields.push(("text", string(text)));
+                }
+                ("edit", fields)
+            }
             Event::Cancel => ("cancel", vec![]),
         };
         fields.push(("type", string(name)));
-        if self.event != Event::Cancel {
+        if !matches!(self.event, Event::Cancel | Event::Edit(_)) {
             fields.push(("modifiers", modifier_names(self.modifiers)));
         }
-        if !matches!(self.event, Event::Cancel | Event::Key(_)) {
+        if !matches!(self.event, Event::Cancel | Event::Key(_) | Event::Edit(_)) {
             fields.extend([("x", round(self.at.0)), ("y", round(self.at.1))]);
         }
         if matches!(self.event, Event::Down(..) | Event::Move | Event::Up(_)) {
@@ -105,8 +133,12 @@ impl Queue {
         Json::Array(self.sent.iter().map(Entry::json).collect())
     }
 
-    pub(super) fn delivered(&mut self) {
-        self.sent.clear();
+    /// 插件已经处理上一次请求，返回其中最后一次复制或剪切的剪贴板凭据。
+    pub(super) fn delivered(&mut self) -> Option<u64> {
+        (self.sent.drain(..).rev()).find_map(|entry| match entry.event {
+            Event::Edit(Edit::Copy { ticket, .. }) => Some(ticket),
+            _ => None,
+        })
     }
 
     /// 插件没有处理上一次请求时，把其中的输入放回队列前端，同时合并边界连续事件并守住 [`EVENTS`] 上限。
@@ -367,7 +399,44 @@ impl App {
             .map(|c| c.view)
     }
 
-    /// 把导航键、空格、回车和单个字符交给页面 `doc` 中有焦点的画布，返回是否已处理。
+    /// 有焦点的画布接收编辑命令时把 `action` 交给它，返回是否已处理。
+    pub(in crate::app) fn canvas_edit(&mut self, action: Action) -> bool {
+        if !self.has_canvases() {
+            return false;
+        }
+        let page = (self.keyboard_page()).filter(|&doc| self.page_home_focus(doc) == self.focus);
+        let Some(c) = (page.and_then(|doc| self.focused_canvas(doc)))
+            .and_then(|view| self.canvas(view))
+            .filter(|c| c.spec.edit)
+        else {
+            return false;
+        };
+        let (view, plugin) = (c.view, c.plugin.clone());
+        let edit = match action {
+            Action::Copy | Action::Cut => Edit::Copy {
+                ticket: self.clipboard.image_ticket().at(),
+                cut: action == Action::Cut,
+            },
+            Action::Paste => match self.clipboard_text() {
+                Some(text) if text.len() > PASTE_BYTES => {
+                    self.notify(NoticeKind::Error, t!("plugin-canvas-paste-large"));
+                    return true;
+                }
+                Some(text) => Edit::Paste(text),
+                None => return true,
+            },
+            Action::SelectAll => Edit::Plain("selectAll"),
+            Action::Undo => Edit::Plain("undo"),
+            Action::Redo => Edit::Plain("redo"),
+            _ => return false,
+        };
+        self.code_interacted(&plugin);
+        self.canvas_event(view, Event::Edit(edit));
+        true
+    }
+
+    /// 把导航键、空格、回车和单个字符交给页面 `doc` 中有焦点的画布，返回是否已处理。退格键和
+    /// 删除键只交给接收编辑命令的画布。
     pub(in crate::app) fn canvas_key(&mut self, doc: DocumentId, key: &Key) -> bool {
         let Some(view) = self.focused_canvas(doc) else {
             return false;
@@ -387,6 +456,11 @@ impl App {
                 | NamedKey::Space
                 | NamedKey::Enter,
             ) => key_name(key),
+            Key::Named(NamedKey::Backspace | NamedKey::Delete)
+                if self.canvas(view).is_some_and(|c| c.spec.edit) =>
+            {
+                key_name(key)
+            }
             _ => return false,
         };
         if let Some(plugin) = self.canvas(view).map(|c| c.plugin.clone()) {

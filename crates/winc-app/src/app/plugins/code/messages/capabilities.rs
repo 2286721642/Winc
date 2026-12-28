@@ -328,7 +328,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "documentView",
                     "id version formats features maxTileRequests height tools layoutRevision",
                 ),
-                ("canvas", "id version formats height hover label"),
+                ("canvas", "id version formats height hover edit label"),
                 ("heading", "id text"),
                 ("text", "id text muted spans mono tone"),
                 ("separator", "id bleed"),
@@ -446,7 +446,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/releaseView", "view snapshot"),
                 (
                     "winc/canvasFrame",
-                    "page tab id width height scale format target initial events unchanged",
+                    "page tab id width height scale format target initial events events.command events.text unchanged clipboard",
                 ),
                 ("winc/redrawCanvas", "page tab id"),
                 (

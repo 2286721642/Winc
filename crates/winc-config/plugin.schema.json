@@ -801,7 +801,7 @@
         "lifetime": "Cancellation is advisory. Reply with the result or an error such as code -32800 and message Cancelled. Release with snapshot closes just that generation. Omit snapshot to release the whole view. Neither notification takes a reply."
       },
       "x-winc-canvas": {
-        "description": "Protocol 1, capability revision 45. A canvas node shows one picture that the plugin draws and sends it the pointer, wheel, pinch and key input it receives. Winc asks for a frame when the canvas appears, when its size changes, when input is waiting and after winc/redrawCanvas. At most one frame per canvas is requested at a time. A frame requested by input or by winc/redrawCanvas follows the previous picture's display, so an animation keeps the pace of the window.",
+        "description": "Protocol 1, capability revision 45. A canvas node shows one picture that the plugin draws and sends it the pointer, wheel, pinch and key input it receives. Winc asks for a frame when the canvas appears, when its size changes, when input is waiting and after winc/redrawCanvas. At most one frame per canvas is requested at a time. A frame requested by input or by winc/redrawCanvas follows the previous picture's display, so an animation keeps the pace of the window. Since revision 48, edit set to true also sends the Backspace and Delete keys and events of type edit with command copy, cut, paste, selectAll, undo or redo. A paste event has text with the clipboard text, at most pasteBytes bytes. The reply to a frame with a copy or cut event may have clipboard with the text to copy, also together with unchanged.",
         "capabilities.canvas": {
           "version": 1,
           "placements": [

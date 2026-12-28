@@ -1114,6 +1114,7 @@ plugin-preview-denied = 预览插件无法读取本文档，请检查插件的�
 plugin-preview-earlier = 预览版本 { $revision }　{ $message }　查看诊断（{ $count }）
 plugin-view-text = 此页的文字不可用。
 plugin-view-copy = 无法复制完整选区。
+plugin-canvas-paste-large = 剪贴板中的文字过长，无法粘贴到此页面。
 plugin-view-url = 是否在浏览器中打开 { $url }？
 plugin-page-save-failed = 文件页面未能确认当前修改，标签已保留。
 plugin-page-finish-editing = 请先保存或关闭已修改的文件页面，并等待保存完成。
