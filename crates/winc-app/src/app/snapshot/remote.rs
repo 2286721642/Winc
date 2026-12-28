@@ -864,14 +864,14 @@ fn ignored_remote_hosts_are_not_recorded_as_recent() {
     let dir = sample_folder("remote-ignore-recent")
         .canonicalize()
         .unwrap();
-    let ephemeral = loopback("cnb-tmp@cnb.space");
+    let ephemeral = loopback("ws-tmp@cloud-dev.example");
     let kept = loopback("kept-devbox");
     let ephemeral_root = winc_backend::virtual_path(&ephemeral, dir.as_os_str().as_bytes());
     let kept_root = winc_backend::virtual_path(&kept, dir.as_os_str().as_bytes());
 
     let mut app = blank_app(true);
     app.config.remote_enabled = Some(true);
-    app.config.remote_ignore_recent_hosts = vec!["*@cnb.space".into()];
+    app.config.remote_ignore_recent_hosts = vec!["*@cloud-dev.example".into()];
 
     app.open_folder_now(&kept_root);
     assert!(app.state.recent.contains(&kept_root));

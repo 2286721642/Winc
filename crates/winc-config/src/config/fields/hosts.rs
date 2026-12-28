@@ -225,9 +225,9 @@ pub(super) fn hosts_json(hosts: &BTreeMap<String, RemoteHost>) -> Option<Json> {
 ///
 /// 规则支持 `*`（匹配任意长度）和 `?`（匹配单个字符），按 ASCII 不区分大小写比较：
 /// - 含 `@` 或面向容器、WSL 目标时，匹配完整目标（`target.as_str()`）与去掉端口后的主机
-///   （`target.host()`），使 `*@cnb.space` 同时覆盖带端口的 `user@cnb.space:2222`；
-/// - 不含 `@` 的规则对 SSH 目标还匹配主机名部分（去掉 `user@`），使 `cnb.space`、
-///   `*.cnb.space` 也能匹配带用户名的连接目标；
+///   （`target.host()`），使 `*@cloud-dev.example` 同时覆盖带端口的 `user@cloud-dev.example:2222`；
+/// - 不含 `@` 的规则对 SSH 目标还匹配主机名部分（去掉 `user@`），使 `cloud-dev.example`、
+///   `*.ephemeral.example` 也能匹配带用户名的连接目标；
 /// - 远端 Docker 容器（`docker=<容器>@<ssh目标>`）除自身外，同时检查所属的 SSH 宿主机。
 pub(crate) fn matches_ignored_host(patterns: &[String], target: &winc_backend::Target) -> bool {
     patterns.iter().any(|pattern| {

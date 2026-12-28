@@ -490,8 +490,8 @@ pub struct Config {
     /// 各台远端主机的设置，键是连接时输入的主机写法，见 [`RemoteHost`]。
     pub remote_hosts: BTreeMap<String, RemoteHost>,
     /// 不记入最近列表的远端主机模式（`remote.ignoreRecentHosts`）：支持主机名、完整连接目标或含
-    /// `*`、`?` 通配符的模式（如 `*@cnb.space`、`cnb.space`、`*.ephemeral.example`），按
-    /// ASCII 不区分大小写匹配。
+    /// `*`、`?` 通配符的模式（如 `*@cloud-dev.example`、`sandbox.example`、`*.ephemeral.example`），
+    /// 按 ASCII 不区分大小写匹配。
     pub remote_ignore_recent_hosts: Vec<String>,
     /// 键位方案：`idea`、`vscode` 或 `eclipse`；没写时用 `idea`。
     pub keymap: Option<String>,

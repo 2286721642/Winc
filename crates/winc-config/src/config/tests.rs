@@ -844,9 +844,10 @@ fn remote_ignore_recent_hosts_round_trip_and_matching() {
     let text = r#"{
         "remote": {
             "ignoreRecentHosts": [
-                "  *@cnb.space  ",
+                "  *@cloud-dev.example  ",
                 "*.ephemeral.example",
                 "dev-??.internal",
+                "docker=tmp-*",
                 "",
                 42
             ]
@@ -855,7 +856,12 @@ fn remote_ignore_recent_hosts_round_trip_and_matching() {
     let (config, problems) = Config::parse(text);
     assert_eq!(
         config.remote_ignore_recent_hosts,
-        ["*@cnb.space", "*.ephemeral.example", "dev-??.internal"]
+        [
+            "*@cloud-dev.example",
+            "*.ephemeral.example",
+            "dev-??.internal",
+            "docker=tmp-*",
+        ]
     );
     assert_eq!(problems.len(), 1);
 
@@ -867,17 +873,18 @@ fn remote_ignore_recent_hosts_round_trip_and_matching() {
     );
 
     let target = |s: &str| winc_backend::Target::new(s).unwrap();
-    assert!(config.ignores_recent_host(&target("cnb-276-abc@cnb.space")));
-    assert!(config.ignores_recent_host(&target("cnb-276-abc@CNB.SPACE:2222")));
-    assert!(config.ignores_recent_host(&target("docker=app@cnb-276-abc@cnb.space")));
+    assert!(config.ignores_recent_host(&target("ws-276-abc@cloud-dev.example")));
+    assert!(config.ignores_recent_host(&target("ws-276-abc@CLOUD-DEV.EXAMPLE:2222")));
+    assert!(config.ignores_recent_host(&target("docker=app@ws-276-abc@cloud-dev.example")));
+    assert!(config.ignores_recent_host(&target("docker=tmp-sandbox")));
     assert!(config.ignores_recent_host(&target("me@box1.ephemeral.example")));
     assert!(config.ignores_recent_host(&target("dev-01.internal")));
     assert!(!config.ignores_recent_host(&target("dev-1.internal")));
     assert!(!config.ignores_recent_host(&target("me@prod.example.com")));
 
     let (bare_host, bare_problems) =
-        Config::parse(r#"{"remote": {"ignoreRecentHosts": ["cnb.space"]}}"#);
+        Config::parse(r#"{"remote": {"ignoreRecentHosts": ["sandbox.example"]}}"#);
     assert!(bare_problems.is_empty(), "{bare_problems:?}");
-    assert!(bare_host.ignores_recent_host(&target("cnb-276@cnb.space")));
-    assert!(!bare_host.ignores_recent_host(&target("cnb-276@other-cnb.space")));
+    assert!(bare_host.ignores_recent_host(&target("ws-276@sandbox.example")));
+    assert!(!bare_host.ignores_recent_host(&target("ws-276@other-sandbox.example")));
 }
