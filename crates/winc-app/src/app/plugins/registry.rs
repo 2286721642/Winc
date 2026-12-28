@@ -356,9 +356,6 @@ pub(super) fn parse_index(body: &[u8]) -> Result<Index, CommunityError> {
             return Err(invalid_index());
         }
         let entry = Entry::parse(item, false).ok_or_else(invalid_index)?;
-        if entry.code && !entry.official {
-            continue;
-        }
         if positions.insert(entry.id.clone(), entries.len()).is_some() {
             return Err(invalid_index());
         }
