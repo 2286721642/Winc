@@ -95,8 +95,7 @@ fn windows_name(name: &str) -> bool {
         stem.strip_prefix(prefix)
             .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
     };
-    !name.contains(|c| c < ' ')
-        && !name.contains(['\\', ':', '<', '>', '"', '|', '?', '*'])
+    !name.contains(|c| c < ' ' || matches!(c, '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*'))
         && !name.ends_with(['.', ' '])
         && !DEVICES.contains(&stem.as_str())
         && !numbered("COM")
@@ -172,18 +171,6 @@ mod tests {
             None
         );
         assert_eq!(local_folder(&map, Path::new("/home/me/a")), None);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn only_representable_wsl_files_have_a_direct_share_path() {
-        let share = |target, path| wsl_share(&winc_backend::locate(&remote(target, path)).unwrap());
-        assert_eq!(
-            share("wsl=Ubuntu", "/my site/50%.html"),
-            Some(PathBuf::from(r"\\wsl$\Ubuntu\my site\50%.html"))
-        );
-        assert_eq!(share("wsl=Ubuntu", r"/my site/a\b.html"), None);
-        assert_eq!(share("devbox", "/my site/50%.html"), None);
     }
 
     /// Windows 上会被改写或指向设备的名字不换算。

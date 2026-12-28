@@ -68,13 +68,8 @@ impl App {
         })
     }
 
-    /// 当前标签的网页能在本机浏览器中打开时返回文档路径（标签栏右端显示「在浏览器中打开」）。
-    pub(crate) fn browser_page(&self) -> Option<&Path> {
-        self.browser_paths().map(|(document, _)| document)
-    }
-
-    /// 网页的文档路径与交给浏览器的本机路径。WSL 共享指向原文件，保留网页的相对引用。
-    fn browser_paths(&self) -> Option<(&Path, Cow<'_, Path>)> {
+    /// 当前网页在本机浏览器中打开时使用的路径。WSL 共享指向原文件，保留网页的相对引用。
+    pub(crate) fn browser_page(&self) -> Option<Cow<'_, Path>> {
         let doc = self.editor.active()?;
         if doc.unsupported.is_some() || doc.title.is_some() {
             return None;
@@ -87,13 +82,10 @@ impl App {
         {
             return None;
         }
-        let local = if winc_backend::is_remote(path) {
-            let at = winc_backend::locate(path)?;
-            Cow::Owned(crate::app::remote::mounts::wsl_share(&at)?)
-        } else {
-            Cow::Borrowed(path)
-        };
-        Some((path, local))
+        if !winc_backend::is_remote(path) {
+            return Some(Cow::Borrowed(path));
+        }
+        crate::app::remote::mounts::wsl_share(&winc_backend::locate(path)?).map(Cow::Owned)
     }
 
     /// 用默认浏览器打开当前的网页文件。
@@ -101,7 +93,7 @@ impl App {
     /// 查询和启动浏览器在后台线程进行，没有事件循环时（测试中）在本线程进行。浏览器读的是
     /// 磁盘上的文件：启动后有未保存的修改时在状态栏提示。
     pub(in crate::app) fn open_in_browser(&mut self) {
-        let Some((_, path)) = self.browser_paths() else {
+        let Some(path) = self.browser_page() else {
             return;
         };
         let path = path.into_owned();
