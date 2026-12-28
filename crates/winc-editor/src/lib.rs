@@ -1001,19 +1001,19 @@ impl Editor {
 
     /// 新建一个未命名的空文档并插入到当前活动标签右侧，同时切换到该标签，返回标签序号（从 0 起）。
     pub fn new_untitled(&mut self) -> usize {
-        let id = self.allocate_id();
-        let mut doc = Document::empty(id);
-        if self.default_encoding != Encoding::Utf8 && self.default_encoding.writable() {
-            doc.encoding = self.default_encoding;
-        }
+        let doc = self.untitled_document();
         let index = self.insert_tab_at(doc, self.next_to_active());
         self.active = Some(index);
         index
     }
 
-    /// 返回新建未命名文件的默认保存编码（`files.encoding`）。
-    pub fn default_encoding(&self) -> Encoding {
-        self.default_encoding
+    /// 创建采用默认保存编码的未命名文档，供插入标签前填入内容。
+    pub fn untitled_document(&mut self) -> Document {
+        let mut doc = Document::empty(self.allocate_id());
+        if self.default_encoding != Encoding::Utf8 && self.default_encoding.writable() {
+            doc.encoding = self.default_encoding;
+        }
+        doc
     }
 
     /// 设置新建未命名文件的默认保存编码（`files.encoding`）。
