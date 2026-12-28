@@ -220,3 +220,72 @@ pub(super) fn hosts_json(hosts: &BTreeMap<String, RemoteHost>) -> Option<Json> {
         .map(|(name, host)| (name.as_str(), entry(host)));
     (!hosts.is_empty()).then(|| Json::object(pairs))
 }
+
+/// 连接目标 `target` 是否命中 `patterns` 中的任一条忽略规则（`remote.ignoreRecentHosts`）。
+///
+/// 规则支持 `*`（匹配任意长度）和 `?`（匹配单个字符），按 ASCII 不区分大小写比较：
+/// - 含 `@` 或面向容器、WSL 目标时，匹配完整目标（`target.as_str()`）与去掉端口后的主机
+///   （`target.host()`），使 `*@cnb.space` 同时覆盖带端口的 `user@cnb.space:2222`；
+/// - 不含 `@` 的规则对 SSH 目标还匹配主机名部分（去掉 `user@`），使 `cnb.space`、
+///   `*.cnb.space` 也能匹配带用户名的连接目标；
+/// - 远端 Docker 容器（`docker=<容器>@<ssh目标>`）除自身外，同时检查所属的 SSH 宿主机。
+pub(crate) fn matches_ignored_host(patterns: &[String], target: &winc_backend::Target) -> bool {
+    patterns.iter().any(|pattern| {
+        let pattern = pattern.trim();
+        if pattern.is_empty() {
+            return false;
+        }
+        matches_target(pattern, target)
+            || target
+                .container()
+                .and_then(|(_, host)| host)
+                .is_some_and(|host| matches_target(pattern, &host))
+    })
+}
+
+fn matches_target(pattern: &str, target: &winc_backend::Target) -> bool {
+    let full = target.as_str();
+    let host = target.host();
+    if wildcard_matches(pattern, full) || wildcard_matches(pattern, &host) {
+        return true;
+    }
+    if !target.is_ssh() || pattern.contains('@') {
+        return false;
+    }
+    let bare = host.rsplit_once('@').map_or(host.as_ref(), |(_, h)| h);
+    if wildcard_matches(pattern, bare) {
+        return true;
+    }
+    let bare_full = full.rsplit_once('@').map_or(full, |(_, h)| h);
+    bare_full != bare && wildcard_matches(pattern, bare_full)
+}
+
+/// 通配符匹配：`*` 匹配任意个字符，`?` 匹配单个字符，比较时不区分 ASCII 大小写。
+fn wildcard_matches(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0, 0);
+    let mut star = None;
+    let mut backtrack = 0;
+
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi].eq_ignore_ascii_case(&t[ti])) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            pi += 1;
+            backtrack = ti;
+        } else if let Some(star_at) = star {
+            pi = star_at + 1;
+            backtrack += 1;
+            ti = backtrack;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}

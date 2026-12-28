@@ -857,3 +857,37 @@ fn shared_recovery_respects_cancel_and_refreshes_each_workspace_after_login() {
     remote::disconnect(&target);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn ignored_remote_hosts_are_not_recorded_as_recent() {
+    let _connections = remote_test();
+    let dir = sample_folder("remote-ignore-recent")
+        .canonicalize()
+        .unwrap();
+    let ephemeral = loopback("cnb-tmp@cnb.space");
+    let kept = loopback("kept-devbox");
+    let ephemeral_root = winc_backend::virtual_path(&ephemeral, dir.as_os_str().as_bytes());
+    let kept_root = winc_backend::virtual_path(&kept, dir.as_os_str().as_bytes());
+
+    let mut app = blank_app(true);
+    app.config.remote_enabled = Some(true);
+    app.config.remote_ignore_recent_hosts = vec!["*@cnb.space".into()];
+
+    app.open_folder_now(&kept_root);
+    assert!(app.state.recent.contains(&kept_root));
+
+    app.open_folder_now(&ephemeral_root);
+    app.note_opened_file(&ephemeral_root.join("a.txt"));
+    assert!(app.state.recent.contains(&kept_root));
+    assert!(!app.state.recent.contains(&ephemeral_root));
+    assert!(
+        !app.state
+            .recent_files
+            .contains(&ephemeral_root.join("a.txt"))
+    );
+    assert_eq!(app.state.last.as_deref(), Some(ephemeral_root.as_path()));
+
+    remote::disconnect(&ephemeral);
+    remote::disconnect(&kept);
+    let _ = std::fs::remove_dir_all(dir);
+}
