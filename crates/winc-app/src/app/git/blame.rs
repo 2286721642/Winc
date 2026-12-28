@@ -516,7 +516,11 @@ impl App {
         if let Some(entry) = self.git.blame.data.get(&key)
             && self.blame_head_stale(&entry.source, &entry.head)
         {
-            self.git.blame.due.insert(key, Instant::now());
+            // 已到期的时刻不推后：推后的时刻晚于 `blame_tick` 这一轮的 `now`，不需要重新计算的
+            // 文档会使事件循环不停地被唤醒。
+            let now = Instant::now();
+            let due = self.git.blame.due.entry(key).or_insert(now);
+            *due = now.min(*due);
         }
         let Some((rope, revision)) = self.blame_text(key) else {
             if let BlameKey::Doc(id) = key {
