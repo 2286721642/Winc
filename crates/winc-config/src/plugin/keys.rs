@@ -228,7 +228,10 @@ pub const COMMAND_STDIN: &[&str] = &[
 pub const COMMAND_SAVE: &[&str] = &["none", "file", "all"];
 
 /// 命令 `output` 写成对象时的键，出现其他键时命令无效。
-pub const OUTPUT_FIELDS: &[&str] = &["to", "path", "language", "title"];
+pub const OUTPUT_FIELDS: &[&str] = &["to", "path", "language", "split", "title"];
+
+/// 命令 `output` 的 `split` 取值。
+pub const OUTPUT_SPLITS: &[&str] = &["left", "right", "up", "down"];
 
 /// 命令输出的去向。
 pub const OUTPUT_TARGETS: &[&str] = &[

@@ -3750,6 +3750,15 @@
               "description": "Language of the new document. Only with newDocument.",
               "$ref": "#/$defs/identifier"
             },
+            "split": {
+              "description": "Opens the new document in a new split on this side of the current one. Only with newDocument.",
+              "enum": [
+                "left",
+                "right",
+                "up",
+                "down"
+              ]
+            },
             "title": {
               "description": "Set to false to leave the command title out of the success notification. Only with notify.",
               "type": "boolean"

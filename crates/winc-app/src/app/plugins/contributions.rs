@@ -494,7 +494,7 @@ impl Contributions {
             let outputs = (plugin.commands.iter())
                 .chain(plugin.picker_commands())
                 .filter_map(|command| match &command.output {
-                    plugin::CommandOutput::NewDocument { language } => language.as_ref(),
+                    plugin::CommandOutput::NewDocument { language, .. } => language.as_ref(),
                     _ => None,
                 });
             for id in conditions.chain(outputs) {

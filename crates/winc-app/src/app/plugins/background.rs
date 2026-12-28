@@ -3,7 +3,8 @@
 use std::ops::Range;
 
 use winc_config::Json;
-use winc_config::plugin::{CommandOutput, CommandStdin};
+use winc_config::plugin::{CommandOutput, CommandStdin, Split};
+use winc_editor::panes::Axis;
 use winc_editor::shell::{BackgroundExit, Cancel, Kept, PLUGIN_TEXT_LIMIT};
 
 use super::logs::LiveOutput;
@@ -28,7 +29,7 @@ pub(in crate::app) enum Destination {
     /// 在启动命令的编辑区中显示输出。
     Popup(Popup),
     Edit(Edit),
-    NewDocument(Option<String>),
+    NewDocument(Option<String>, Option<Split>),
     Clipboard,
     Open {
         base: PathBuf,
@@ -119,6 +120,7 @@ enum Effect {
     },
     NewDocument {
         language: Option<String>,
+        split: Option<Split>,
         text: String,
     },
     Clipboard(String),
@@ -226,7 +228,9 @@ impl Destination {
                 }),
                 None => Self::Notify { title: true },
             },
-            CommandOutput::NewDocument { language } => Self::NewDocument(language.clone()),
+            CommandOutput::NewDocument { language, split } => {
+                Self::NewDocument(language.clone(), *split)
+            }
             CommandOutput::Clipboard => Self::Clipboard,
             CommandOutput::OpenFolder => Self::OpenFolder(dir.to_path_buf()),
             CommandOutput::Open { path } => {
@@ -252,7 +256,7 @@ impl Destination {
         match self {
             Self::Notify { .. } | Self::Popup(_) => Kept::Tail(NOTIFY_TAIL),
             Self::Open { .. } => Kept::Nothing,
-            Self::Edit(_) | Self::NewDocument(_) | Self::Clipboard | Self::OpenFolder(_) => {
+            Self::Edit(_) | Self::NewDocument(..) | Self::Clipboard | Self::OpenFolder(_) => {
                 Kept::Whole
             }
         }
@@ -276,7 +280,11 @@ impl Destination {
                 edit: Box::new(edit),
                 text,
             },
-            Self::NewDocument(language) => Effect::NewDocument { language, text },
+            Self::NewDocument(language, split) => Effect::NewDocument {
+                language,
+                split,
+                text,
+            },
             Self::Clipboard => Effect::Clipboard(text),
             Self::Open { base, relative } => Effect::Open(open::OutputFile::read(&base, &relative)),
             Self::OpenFolder(dir) => Effect::OpenFolder(open::output_folder(&dir, &text, mask)),
@@ -537,7 +545,11 @@ impl App {
                 }
                 self.request_redraw();
             }
-            Effect::NewDocument { language, text } => {
+            Effect::NewDocument {
+                language,
+                split,
+                text,
+            } => {
                 let language = match language {
                     Some(id) => {
                         let Some(language) =
@@ -554,6 +566,13 @@ impl App {
                     None => None,
                 };
                 self.new_file_with_text(text, language);
+                match split {
+                    Some(Split::Left) => self.move_to_split_at(Axis::Row, true),
+                    Some(Split::Right) => self.move_to_split_at(Axis::Row, false),
+                    Some(Split::Up) => self.move_to_split_at(Axis::Column, true),
+                    Some(Split::Down) => self.move_to_split_at(Axis::Column, false),
+                    None => {}
+                }
             }
             Effect::Clipboard(text) => {
                 if self.clipboard.set_text(text, false) {
