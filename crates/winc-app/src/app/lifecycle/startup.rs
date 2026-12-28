@@ -303,6 +303,7 @@ impl App {
                 handoff: None,
             },
         };
+        app.apply_saved_search_options();
         if app.config.vim_enabled == Some(true) {
             app.vim_apply_config();
         }
