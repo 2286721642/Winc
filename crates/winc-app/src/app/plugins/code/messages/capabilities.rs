@@ -259,6 +259,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
             names([
                 "winc/initialize",
                 "winc/settingsChanged",
+                "winc/appearanceChanged",
                 "winc/workspaceChanged",
                 "winc/foldersChanged",
                 "winc/filesChanged",
@@ -478,7 +479,11 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "winc/initialize",
-                    "protocol version capabilities plugin locale window settings workspace folders",
+                    "protocol version capabilities plugin locale window settings workspace folders appearance",
+                ),
+                (
+                    "winc/appearanceChanged",
+                    "dark colors font.family font.weight font.size font.lineHeight",
                 ),
                 ("winc/pageResized", "page tab width height"),
                 (

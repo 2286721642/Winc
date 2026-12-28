@@ -4,6 +4,7 @@
 //! 过代码插件的窗口不创建线程，也不占用额外的内存。
 
 mod annotations;
+mod appearance;
 mod argv;
 mod asks;
 pub(super) mod assets;
@@ -182,6 +183,8 @@ struct Process {
     deferred_bytes: usize,
     /// 发给进程的最近一份设置值。
     settings: Json,
+    /// 发给进程的最近一份配色与字体。
+    appearance: Json,
     /// 最近一次插件活动，不计入向所有进程广播的通知和延迟写入。
     activity: Instant,
     /// 最近显示通知的时刻。
@@ -280,6 +283,7 @@ impl Process {
             outgoing: VecDeque::new(),
             deferred_bytes: 0,
             settings: Json::Null,
+            appearance: Json::Null,
             activity: now,
             notices: Vec::new(),
             ignored: 0,

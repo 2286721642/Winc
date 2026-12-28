@@ -411,6 +411,7 @@ impl App {
         let workspace = place::place(root);
         let folders = workspace::folder_list(&self.extra_folders());
         let window = projects::window_number(self.link.key);
+        let appearance = self.code_appearance();
         // 工作区所在主机的连接不正常时，紧接着 `winc/initialize` 告知进程。
         let link = (root.and_then(winc_backend::locate))
             .map(|at| (workspace::Link::of(&at.target), at.target))
@@ -440,6 +441,7 @@ impl App {
                     ("workspace", workspace),
                     ("folders", folders),
                     ("window", window),
+                    ("appearance", appearance.clone()),
                 ]);
                 let hello = messages::notification("winc/initialize", hello);
                 let ready = peer.send(hello)
@@ -453,6 +455,7 @@ impl App {
                 process.peer = Some(peer);
                 process.phase = Phase::Running;
                 process.settings = settings;
+                process.appearance = appearance;
                 process.activity = now;
                 plugins.code.missing_programs.remove(&plugin);
                 let grants = plugins
