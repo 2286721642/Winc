@@ -1161,7 +1161,10 @@ impl App {
                 }
                 After::Clone => {
                     // 通过上面的忙碌检查后才锁住克隆表单；连接完成前还没有 Git 操作编号。
-                    let Some(dialog) = &mut self.overlays.form_dialog else {
+                    let idle = |d: &&mut FormDialog| {
+                        matches!(d.kind, FormKind::Clone(_)) && d.running.is_none()
+                    };
+                    let Some(dialog) = self.overlays.form_dialog.as_mut().filter(idle) else {
                         return;
                     };
                     dialog.running = Some(CONNECTING);
@@ -1395,7 +1398,10 @@ impl App {
                         "workspace-remote-failed",
                         host = target.display_name(),
                         error = connection_summary(&error)
-                    ))
+                    ));
+                    if let Some(failed) = failed_download {
+                        self.notify_failed_download(target, connecting_folder, files, failed);
+                    }
                 }
             }
             self.request_redraw();
