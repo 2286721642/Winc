@@ -1034,6 +1034,8 @@ impl App {
             #[cfg(target_os = "macos")]
             UserEvent::NativeText(text) => self.insert_native_text(text),
             #[cfg(target_os = "macos")]
+            UserEvent::DirectTouch(touch) => self.on_touch(touch),
+            #[cfg(target_os = "macos")]
             UserEvent::LookUp => {
                 if let (Some((text, (x, y), size)), Some(window)) =
                     (self.look_up_target(), &self.window.handle)

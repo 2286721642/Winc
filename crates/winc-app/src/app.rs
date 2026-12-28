@@ -203,6 +203,9 @@ pub enum UserEvent {
     /// macOS 输入法未通过键盘事件派发的文本。
     #[cfg(target_os = "macos")]
     NativeText(String),
+    /// `AppKit` 直接触屏接触点，位置为内容视图内的物理像素。
+    #[cfg(target_os = "macos")]
+    DirectTouch(winit::event::Touch),
     /// macOS 上在指针处查询释义（三指轻点）。
     #[cfg(target_os = "macos")]
     LookUp,

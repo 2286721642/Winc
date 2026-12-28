@@ -5,6 +5,8 @@
 //! 提交发生在按键以外（离开窗口、点选候选词）时复位输入状态；按键中提交以后，带 `⌘` 或 `⌃` 的
 //! 按键仍作为快捷键派发。
 
+mod touch;
+
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -44,6 +46,7 @@ pub struct InputContext {
     window: objc2::rc::Weak<AnyObject>,
     proxy: Option<WindowProxy>,
     editor: RefCell<Option<(Rope, Selection)>>,
+    touches: RefCell<Vec<Retained<AnyObject>>>,
 }
 
 impl InputContext {
@@ -100,7 +103,12 @@ impl KeyInput {
 
 /// 在窗口接收按键之前接入内容视图的输入法消息。
 pub fn hook_text_input(window: &Window, proxy: Option<WindowProxy>) -> Option<Rc<InputContext>> {
-    Some(register(ns_view(window)?, ns_window(window)?, proxy))
+    let view = ns_view(window)?;
+    let context = register(view, ns_window(window)?, proxy);
+    if context.proxy.is_some() {
+        touch::enable(view);
+    }
+    Some(context)
 }
 
 fn register(view: &AnyObject, window: &AnyObject, proxy: Option<WindowProxy>) -> Rc<InputContext> {
@@ -115,6 +123,7 @@ fn register(view: &AnyObject, window: &AnyObject, proxy: Option<WindowProxy>) ->
         window: objc2::rc::Weak::new(window),
         proxy,
         editor: RefCell::default(),
+        touches: RefCell::default(),
     });
     WINDOWS.with_borrow_mut(|windows| {
         windows.retain(|(id, client)| *id != view && client.strong_count() != 0);
