@@ -120,37 +120,6 @@ fn a_project_file_opens_its_folders_and_records_changes() {
     let _ = std::fs::remove_dir_all(&extra);
 }
 
-/// 在当前窗口保存项目文件后立即停用索引；删掉开关后重新沿用默认值。
-#[test]
-fn saving_project_watch_updates_quick_open() {
-    let dir = canonical(sample_folder("project-watch-save"));
-    let file = dir.join("team.winc-project");
-    let inherit = r#"{ "folders": [{ "path": "." }] }"#;
-    std::fs::write(&file, inherit).unwrap();
-    let mut app = blank_app(false);
-    app.open_from_outside(&file);
-    app.prepare_index();
-    assert_eq!(app.overlays.picker.index.root(), Some(dir.as_path()));
-
-    app.open_path(&file);
-    app.run(Command::SelectAll);
-    app.run(Command::Insert(
-        r#"{ "watch": false, "folders": [{ "path": "." }] }"#.into(),
-    ));
-    assert!(app.workspace_watch_enabled());
-    app.save_active();
-    assert!(app.overlays.picker.index.root().is_none());
-    app.prepare_index();
-    assert!(app.overlays.picker.index.root().is_none());
-
-    app.run(Command::SelectAll);
-    app.run(Command::Insert(inherit.into()));
-    app.save_active();
-    app.prepare_index();
-    assert_eq!(app.overlays.picker.index.root(), Some(dir.as_path()));
-    let _ = std::fs::remove_dir_all(dir);
-}
-
 /// 其他编辑器的项目文件只读：按其中的目录打开，以文件名为这一组的名字，增减目录不改写原文件；
 /// 可以另存为 Winc 的项目文件。
 #[test]

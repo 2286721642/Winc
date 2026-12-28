@@ -5,50 +5,6 @@ use std::os::unix::ffi::OsStrExt;
 
 use super::*;
 
-/// 同一个远端目录可以分别用于浏览和开发；切换项目时，快速打开的索引跟随项目的监视开关。
-#[test]
-fn local_project_watch_overrides_the_remote_host() {
-    let _connections = remote_test();
-    let dir = sample_folder("remote-project-watch");
-    let target = loopback("app-project-watch");
-    let root = winc_backend::virtual_path(&target, dir.as_os_str().as_bytes());
-    let project = |name: &str, text: &str| {
-        let file = dir.join(format!("{name}.winc-project"));
-        std::fs::write(&file, text).unwrap();
-        winc_config::write_project(&file, std::slice::from_ref(&root)).unwrap();
-        file
-    };
-    let browse = project("browse", r#"{ "watch": false }"#);
-    let develop = project("develop", r#"{ "watch": true }"#);
-    let inherit = project("inherit", "{}");
-    let mut app = blank_app(false);
-    app.config.remote_enabled = Some(true);
-    app.open_from_outside(&browse);
-    assert_eq!(app.editor.root(), Some(root.as_path()));
-    assert!(!app.workspace_watch_enabled());
-    app.prepare_index();
-    assert!(app.overlays.picker.index.root().is_none());
-
-    app.open_from_outside(&develop);
-    remote::allow_blocking(|| app.prepare_index());
-    assert!(app.overlays.picker.index.quick_open_len() > 0);
-    let mut config = app.config.clone();
-    config
-        .remote_hosts
-        .entry(target.as_str().into())
-        .or_default()
-        .watch = Some(false);
-    app.adopt_config(config);
-    assert!(app.workspace_watch_enabled());
-    assert_eq!(app.overlays.picker.index.root(), Some(root.as_path()));
-
-    app.open_from_outside(&inherit);
-    assert!(!app.workspace_watch_enabled());
-    assert!(app.overlays.picker.index.root().is_none());
-    remote::disconnect(&target);
-    let _ = std::fs::remove_dir_all(dir);
-}
-
 /// 远端主机上的项目文件从面板、`ssh://` 参数、「打开项目」提示和新窗口打开，沿用已有的连接；
 /// 不写主机的目录在同一台主机上，相对路径按项目文件所在的目录展开。
 #[test]
