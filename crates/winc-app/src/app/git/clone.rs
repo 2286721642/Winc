@@ -95,9 +95,11 @@ impl App {
         };
         let parent = (dialog.folder.clone()).or_else(|| self.default_clone_parent());
         // 空窗口的系统选择器返回 UNC 路径。检查、克隆和打开都须使用同一发行版的虚拟路径。
-        let parent = parent.and_then(|path| match winc_editor::wsl::locate_here(&path) {
-            Some(place) => place.remote_folder().map(|(_, _, root)| root),
-            None => Some(path),
+        // 发行版的名字不能用作连接目标时仍用原路径。
+        let parent = parent.map(|path| {
+            winc_editor::wsl::locate_here(&path)
+                .and_then(winc_editor::wsl::Location::remote_folder)
+                .map_or(path, |(_, _, root)| root)
         });
         let typed = dialog.second.text().trim();
         let name = if typed.is_empty() {
