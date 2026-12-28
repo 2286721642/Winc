@@ -24,6 +24,26 @@ fn request(mode: Mode) -> Request {
     }
 }
 
+/// 远端收到的包含和排除规则应保留输入端的匹配范围，查询中的正则转义保持原样。
+#[test]
+fn remote_filters_follow_the_clients_glob_syntax() {
+    let mut request = request(Mode::Tree { ignored: false });
+    request.query.regex = true;
+    request.query.text = r"\bneedle\b".into();
+    request.query.include = r"src\*.rs".into();
+    request.query.exclude = r"src\generated".into();
+
+    let query = Request::decode(&request.encode()).unwrap().query;
+    assert_eq!(query.text, request.query.text);
+    if cfg!(windows) {
+        assert_eq!(query.include, "src/*.rs");
+        assert_eq!(query.exclude, "src/generated");
+    } else {
+        assert_eq!(query.include, request.query.include);
+        assert_eq!(query.exclude, request.query.exclude);
+    }
+}
+
 #[test]
 fn malformed_data_is_rejected() {
     let encoded = request(Mode::Files).encode();
