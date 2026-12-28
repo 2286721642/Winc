@@ -306,6 +306,7 @@ const UI: &[Field] = &[
 /// `tree` 一节。
 const TREE: &[Field] = &[
     bool_field!("confirmDragAndDrop", confirm_drag_and_drop),
+    bool_field!("confirmDelete", confirm_delete),
     bool_field!("compactFolders", compact_folders),
     bool_field!("previewOnClick", preview_on_click),
     bool_field!("autoReveal", tree_auto_reveal),

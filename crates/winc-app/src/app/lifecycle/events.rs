@@ -1072,7 +1072,12 @@ impl App {
             UserEvent::CommandMenu(tag) => self.run_command_menu(tag),
             #[cfg(not(target_os = "macos"))]
             UserEvent::CommandMenu(_) => {}
-            UserEvent::Delete(paths, permanent) => self.delete_entries(&paths, permanent),
+            UserEvent::Delete(paths, permanent) => {
+                // 询问期间工作区可能发生变化，不能再删除已移出工作区或成为根目录的项目。
+                if paths.iter().all(|p| self.can_delete_entry(p)) {
+                    self.delete_entries(paths, permanent);
+                }
+            }
             UserEvent::DeleteTheme(path) => self.delete_theme(&path),
             UserEvent::Formatted => self.poll_formatting(),
             UserEvent::HttpDone => self.poll_http(),

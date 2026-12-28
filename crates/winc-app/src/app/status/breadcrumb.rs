@@ -479,7 +479,7 @@ impl App {
                 branches: Vec::new(),
                 stashes: Vec::new(),
                 tags: Vec::new(),
-                recent: Vec::new(),
+                paths: Vec::new(),
                 popup: Some(popup),
             });
             self.overlays.menu_button = Some(MenuButton::Crumb(index));
