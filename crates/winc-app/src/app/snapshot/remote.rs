@@ -765,3 +765,48 @@ fn remote_ssh_host_is_shown_in_status_bar_left_pill() {
     remote::disconnect(&target);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// 通过正常的事件收尾同步目录快照。无头窗口没有配置文件，分别启用远程模块。
+fn shared_host(
+    target: &winc_backend::Target,
+    dir: &Path,
+) -> (
+    crate::winc::Winc,
+    crate::winc::WindowKey,
+    crate::winc::WindowKey,
+) {
+    let root = winc_backend::virtual_path(target, dir.as_os_str().as_bytes());
+    let mut winc = crate::winc::Winc::new(None, None);
+    let mut open = |folder: &Path| {
+        let mut app = blank_app(false);
+        app.config.remote_enabled = Some(true);
+        app.open_folder(folder);
+        winc.add_detached(app)
+    };
+    let a = open(&root);
+    let b = open(&root.join("src"));
+    winc.settle_for_test();
+    (winc, a, b)
+}
+
+#[test]
+fn disconnect_keeps_the_same_connection_until_the_last_window_leaves() {
+    let _connections = remote_test();
+    let dir = search_folder("shared-ssh");
+    let target = loopback("shared-ssh");
+    let (mut winc, a, b) = shared_host(&target, &dir);
+    let second = winc.app(b).editor.root().unwrap().to_owned();
+    let serial = remote::connection_state(&target).unwrap().0;
+
+    assert!(winc.app(a).run_action(Action::RemoteDisconnect));
+    assert_eq!(winc.app(a).editor.root(), None);
+    assert_eq!(winc.app(b).editor.root(), Some(second.as_path()));
+    assert_eq!(remote::connection_state(&target).unwrap().0, serial);
+    winc.app(b).open_path(&second.join("main.rs"));
+    assert_eq!(winc.app(b).editor.tab_count(), 1);
+
+    winc.settle_for_test();
+    assert!(winc.app(b).run_action(Action::RemoteDisconnect));
+    assert!(!remote::is_connected(&target));
+    let _ = std::fs::remove_dir_all(dir);
+}

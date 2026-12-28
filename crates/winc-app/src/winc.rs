@@ -11,6 +11,7 @@ mod plugin_messages;
 mod plugin_runs;
 mod plugin_watch;
 mod quit;
+mod reconnect;
 mod settings;
 pub use settings::{EditorRequest, LspSettingsAction};
 mod tab_windows;

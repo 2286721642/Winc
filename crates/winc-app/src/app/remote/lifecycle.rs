@@ -118,9 +118,7 @@ impl App {
             })
     }
 
-    /// 命令「断开 SSH 连接」：关闭打开的远端目录，并断开到该主机的连接。
-    ///
-    /// 连接是进程内各窗口共用的：其他窗口打开着同一主机上的目录时，它们会提示连接已断开。
+    /// 命令「断开 SSH 连接」先走正常的关闭流程，允许用户保存文档或取消。
     pub(in crate::app) fn remote_disconnect(&mut self) {
         let target = (self.editor.root())
             .and_then(winc_backend::locate)
@@ -129,6 +127,14 @@ impl App {
             return;
         };
         self.request_folder_close(Some(target));
+    }
+
+    /// 只在最后一个使用者关闭目录后断开，保留其他窗口的终端、端口转发和语言服务器。
+    pub(in crate::app) fn disconnect_unused(&mut self, target: &Target) {
+        let shared = target.is_ssh() && self.link.shared.other_window_on(target, self.link.key);
+        if !shared {
+            remote::disconnect(target);
+        }
     }
 
     /// 关闭 SSH 远程模块时调用：断开全部非 WSL 的远端连接（WSL 为本机子系统，不受该开关影响）。
