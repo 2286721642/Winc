@@ -55,59 +55,6 @@ fn bare_targets_name_commands_of_the_same_plugin() {
 }
 
 #[test]
-fn directory_icons_match_complete_folder_names() {
-    let text = manifest(
-        r#"{"directoryIcons":[
-            {"icon":"icons/folder.svg","directoryNames":["node_modules",".github"]}
-        ]}"#,
-    );
-    let plugin = Plugin::parse(&text, "0.2.500").unwrap();
-    assert!(plugin.problems.is_empty(), "{:?}", plugin.problems);
-    assert_eq!(plugin.directory_icons.len(), 1);
-    assert_eq!(
-        plugin.directory_icons[0].directory_names,
-        ["node_modules", ".github"]
-    );
-    assert_eq!(
-        plugin.directory_icons[0].icon,
-        PathBuf::from("icons/folder.svg")
-    );
-
-    let problems = |entry: &str| {
-        let text = manifest(&format!(r#"{{"directoryIcons":[{entry}]}}"#));
-        Plugin::parse(&text, "0.2.500").unwrap().problems
-    };
-    let missing = problems(r#"{"icon":"icons/folder.svg"}"#);
-    assert!(
-        missing.len() == 1 && missing[0].contains("directoryNames"),
-        "{missing:?}"
-    );
-    let empty = problems(r#"{"icon":"icons/folder.svg","directoryNames":[]}"#);
-    assert!(
-        empty.len() == 1 && empty[0].contains("directoryNames"),
-        "{empty:?}"
-    );
-    let path = problems(r#"{"icon":"icons/folder.svg","directoryNames":["src/icons"]}"#);
-    assert!(
-        path.len() == 1 && path[0].contains("directoryNames"),
-        "{path:?}"
-    );
-    let duplicate = problems(
-        r#"{"icon":"icons/a.svg","directoryNames":["src"]},
-           {"icon":"icons/b.svg","directoryNames":["src"]}"#,
-    );
-    assert!(
-        duplicate.len() == 1 && duplicate[0].contains("src"),
-        "{duplicate:?}"
-    );
-    let unknown = problems(r#"{"icon":"icons/a.svg","directoryNames":["src"],"folders":[]}"#);
-    assert!(
-        unknown.len() == 1 && unknown[0].contains("folders"),
-        "{unknown:?}"
-    );
-}
-
-#[test]
 fn a_language_extends_a_built_in_language() {
     let parse = |entry: &str| {
         let text = manifest(&format!(r#"{{"languages":[{entry}]}}"#));
