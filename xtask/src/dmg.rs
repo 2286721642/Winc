@@ -1116,14 +1116,15 @@ fn document_types() -> String {
     let documents = ["com.adobe.pdf", "org.idpf.epub-container"];
     let types = "LSItemContentTypes";
     [
-        document_type("Text Document", "Editor", "Alternate", types, &text),
+        document_type("Text Document", "Editor", "Alternate", types, &text).icon(ICON_NAME),
         document_type(
             "Text Document",
             "Editor",
             "Default",
             "CFBundleTypeExtensions",
             TEXT_EXTENSIONS,
-        ),
+        )
+        .icon(ICON_NAME),
         document_type("Document", "Viewer", "Alternate", types, &documents),
         document_type("Document", "Editor", "Alternate", types, &["public.data"]),
         document_type("Folder", "Editor", "Alternate", types, &["public.folder"]),
