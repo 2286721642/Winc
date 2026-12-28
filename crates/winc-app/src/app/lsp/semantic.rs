@@ -553,14 +553,17 @@ fn decode(
         } else {
             *offset as usize
         };
-        let Some(mut kind) = kinds.get(*kind as usize).copied().flatten() else {
+        // 条件编译中未启用的代码按注释着色，不论类别是否认识。标准库来源不改变函数、命名空间等
+        // 类别。
+        let kind = match kinds.get(*kind as usize) {
+            Some(_) if bits & inactive != 0 => Some(TokenKind::Comment),
+            Some(kind) => *kind,
+            None => None,
+        };
+        let Some(mut kind) = kind else {
             continue;
         };
-        // 条件编译中未启用的代码按注释着色。标准库来源不改变函数、命名空间等类别。
-        if bits & inactive != 0 {
-            kind = TokenKind::Comment;
-        } else if bits & readonly != 0 && matches!(kind, TokenKind::Variable | TokenKind::Property)
-        {
+        if bits & readonly != 0 && matches!(kind, TokenKind::Variable | TokenKind::Property) {
             kind = TokenKind::Constant;
         } else if bits & builtin != 0 && matches!(kind, TokenKind::Type | TokenKind::Variable) {
             kind = TokenKind::Builtin;
