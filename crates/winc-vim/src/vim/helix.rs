@@ -16,11 +16,12 @@ use std::sync::OnceLock;
 use winc_core::selection::merge;
 use winc_core::{Lines, Selection, movement as grapheme};
 
-use super::{Shared, Vim, swallowed};
-use crate::command::{Focusing, Mode, Scrolling};
+use super::{Shared, Vim, edit, swallowed};
+use crate::command::{Focusing, Mode, Motion, Operator, Scrolling};
 use crate::host::{AppCommand, Host, Input, Listing, Message};
 use crate::key::{Key, Named, notation};
 use crate::motion::Want;
+use crate::operator;
 use crate::parser::MAX_COUNT;
 use crate::text;
 
@@ -36,41 +37,6 @@ enum Word {
     NextEnd,
     /// 前一个词的开头。
     PreviousStart,
-}
-
-/// 行内的位置。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum InLine {
-    /// 行首。
-    Start,
-    /// 最后一个字符。
-    End,
-    /// 第一个非空白字符。
-    NonBlank,
-    /// 次数给出的显示列。
-    Column,
-}
-
-/// 窗口中的行。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum InWindow {
-    /// 第一行。
-    Top,
-    /// 中间一行。
-    Middle,
-    /// 最后一行。
-    Bottom,
-}
-
-/// 大小写的变换。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Case {
-    /// 大小写互换。
-    Toggle,
-    /// 小写。
-    Lower,
-    /// 大写。
-    Upper,
 }
 
 /// 进入插入模式的位置。
@@ -91,7 +57,7 @@ pub(super) enum Entry {
 }
 
 /// 一条命令。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 enum Cmd {
     /// 左右移动一个字符，越过行的两端。真为向右。
     Char(bool),
@@ -111,9 +77,9 @@ enum Cmd {
     /// 重复上一次的字符查找。
     RepeatFind,
     /// 移到行内的位置。
-    InLine(InLine),
+    InLine(Motion),
     /// 移到窗口中的行。
-    InWindow(InWindow),
+    InWindow(Motion),
     /// 移到文本开头，有次数时移到该行。
     FileStart,
     /// 移到次数给出的行。
@@ -189,8 +155,8 @@ enum Cmd {
     Change(bool),
     /// 删除选区。真为写入寄存器。
     Delete(bool),
-    /// 复制选区。
-    Yank,
+    /// 复制选区。真为只复制主选区。
+    Yank(bool),
     /// 粘贴。真为在选区之后。
     Paste(bool),
     /// 以寄存器的内容替换选区。
@@ -198,7 +164,7 @@ enum Cmd {
     /// 把各字符替换为键入的字符。
     ReplaceChar,
     /// 变换大小写。
-    Recase(Case),
+    Recase(Operator),
     /// 改变缩进。真为增加。
     Indent(bool),
     /// 格式化。
@@ -234,55 +200,17 @@ enum Cmd {
     CommandLine,
     /// 切换标签。真为下一个。
     Buffer(bool),
-    /// 移动焦点。
-    Focus(Focusing),
-    /// 使用系统剪贴板的命令。
-    Clipboard(Clip),
+    /// 以系统剪贴板为寄存器执行命令。
+    Clipboard(&'static Self),
     /// 交给宿主的命令。
-    App(Handed),
+    App(AppCommand),
     /// 按英文名执行宿主的命令。
     Run(&'static str),
 }
 
-/// 使用系统剪贴板的命令。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Clip {
-    /// 复制各选区。
-    Yank,
-    /// 复制主选区。
-    YankPrimary,
-    /// 粘贴。真为在选区之后。
-    Paste(bool),
-    /// 替换选区。
-    Replace,
-}
-
-/// 交给宿主的命令。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Handed {
-    /// 转到定义。
-    Definition,
-    /// 重命名符号。
-    Rename,
-    /// 显示说明。
-    Hover,
-    /// 打开光标处的路径。
-    OpenFile,
-    /// 在全部文件中查找。
-    SearchFiles,
-    /// 上一个文档。
-    Alternate,
-    /// 列出打开的文档。
-    Buffers,
-    /// 关闭其他标签。
-    Only,
-    /// 关闭当前标签。
-    Close,
-}
-
 impl Cmd {
     /// 命令之后还要键入的字符数。
-    fn args(self) -> usize {
+    fn args(&self) -> usize {
         match self {
             Self::SurroundReplace => 2,
             Self::Find { .. }
@@ -296,9 +224,15 @@ impl Cmd {
     }
 }
 
+/// 关闭当前标签。
+const CLOSE: Cmd = Cmd::App(AppCommand::Quit {
+    write: false,
+    force: false,
+});
+
 /// 按键表：按键记法与命令，没有一项是另一项的前缀。
 #[rustfmt::skip]
-const KEYS: &[(&str, Cmd)] = &[
+static KEYS: &[(&str, Cmd)] = &[
     ("h", Cmd::Char(false)), ("<Left>", Cmd::Char(false)),
     ("l", Cmd::Char(true)), ("<Right>", Cmd::Char(true)),
     ("j", Cmd::Line(true)), ("<Down>", Cmd::Line(true)),
@@ -309,7 +243,7 @@ const KEYS: &[(&str, Cmd)] = &[
     ("f", Cmd::Find { till: false, forward: true }), ("F", Cmd::Find { till: false, forward: false }),
     ("t", Cmd::Find { till: true, forward: true }), ("T", Cmd::Find { till: true, forward: false }),
     ("<M-.>", Cmd::RepeatFind),
-    ("<Home>", Cmd::InLine(InLine::Start)), ("<End>", Cmd::InLine(InLine::End)),
+    ("<Home>", Cmd::InLine(Motion::LineStart)), ("<End>", Cmd::InLine(Motion::LineEnd)),
     ("G", Cmd::GotoLine),
     ("<C-b>", Cmd::Scroll(Scrolling::PageUp)), ("<PageUp>", Cmd::Scroll(Scrolling::PageUp)),
     ("<C-f>", Cmd::Scroll(Scrolling::PageDown)), ("<PageDown>", Cmd::Scroll(Scrolling::PageDown)),
@@ -317,12 +251,12 @@ const KEYS: &[(&str, Cmd)] = &[
     ("<C-o>", Cmd::Jump(true)), ("<Tab>", Cmd::Jump(false)), ("<C-s>", Cmd::SaveJump),
 
     ("r", Cmd::ReplaceChar), ("R", Cmd::ReplaceWithYanked),
-    ("~", Cmd::Recase(Case::Toggle)), ("`", Cmd::Recase(Case::Lower)), ("<M-`>", Cmd::Recase(Case::Upper)),
+    ("~", Cmd::Recase(Operator::ToggleCase)), ("`", Cmd::Recase(Operator::Lowercase)), ("<M-`>", Cmd::Recase(Operator::Uppercase)),
     ("i", Cmd::Insert(Entry::Before)), ("a", Cmd::Insert(Entry::After)),
     ("I", Cmd::Insert(Entry::LineStart)), ("A", Cmd::Insert(Entry::LineEnd)),
     ("o", Cmd::Insert(Entry::Below)), ("O", Cmd::Insert(Entry::Above)),
     (".", Cmd::RepeatInsert), ("u", Cmd::Undo), ("U", Cmd::Redo),
-    ("y", Cmd::Yank), ("p", Cmd::Paste(true)), ("P", Cmd::Paste(false)), ("\"", Cmd::Register),
+    ("y", Cmd::Yank(false)), ("p", Cmd::Paste(true)), ("P", Cmd::Paste(false)), ("\"", Cmd::Register),
     (">", Cmd::Indent(true)), ("<lt>", Cmd::Indent(false)), ("=", Cmd::Format),
     ("d", Cmd::Delete(true)), ("<M-d>", Cmd::Delete(false)),
     ("c", Cmd::Change(true)), ("<M-c>", Cmd::Change(false)),
@@ -347,15 +281,15 @@ const KEYS: &[(&str, Cmd)] = &[
     ("n", Cmd::SearchAgain(true)), ("N", Cmd::SearchAgain(false)),
     ("*", Cmd::SearchSelection(true)), ("<M-*>", Cmd::SearchSelection(false)),
 
-    ("gg", Cmd::FileStart), ("ge", Cmd::FileEnd), ("g|", Cmd::InLine(InLine::Column)),
-    ("gh", Cmd::InLine(InLine::Start)), ("gl", Cmd::InLine(InLine::End)), ("gs", Cmd::InLine(InLine::NonBlank)),
-    ("gt", Cmd::InWindow(InWindow::Top)), ("gc", Cmd::InWindow(InWindow::Middle)),
-    ("gb", Cmd::InWindow(InWindow::Bottom)),
+    ("gg", Cmd::FileStart), ("ge", Cmd::FileEnd), ("g|", Cmd::InLine(Motion::Column)),
+    ("gh", Cmd::InLine(Motion::LineStart)), ("gl", Cmd::InLine(Motion::LineEnd)), ("gs", Cmd::InLine(Motion::FirstNonBlank)),
+    ("gt", Cmd::InWindow(Motion::WindowTop)), ("gc", Cmd::InWindow(Motion::WindowMiddle)),
+    ("gb", Cmd::InWindow(Motion::WindowBottom)),
     ("gj", Cmd::TextLine(true)), ("gk", Cmd::TextLine(false)), ("g.", Cmd::LastChange),
-    ("gd", Cmd::App(Handed::Definition)), ("gD", Cmd::Run("Go to Declaration")),
+    ("gd", Cmd::App(AppCommand::Definition)), ("gD", Cmd::Run("Go to Declaration")),
     ("gy", Cmd::Run("Go to Type Definition")), ("gi", Cmd::Run("Go to Implementation")),
-    ("gr", Cmd::Run("Find All References")), ("gf", Cmd::App(Handed::OpenFile)),
-    ("ga", Cmd::App(Handed::Alternate)), ("gn", Cmd::Buffer(true)), ("gp", Cmd::Buffer(false)),
+    ("gr", Cmd::Run("Find All References")), ("gf", Cmd::App(AppCommand::OpenFile)),
+    ("ga", Cmd::App(AppCommand::Alternate)), ("gn", Cmd::Buffer(true)), ("gp", Cmd::Buffer(false)),
 
     ("mm", Cmd::MatchPair), ("ms", Cmd::SurroundAdd), ("mr", Cmd::SurroundReplace), ("md", Cmd::SurroundDelete),
     ("ma", Cmd::Object(true)), ("mi", Cmd::Object(false)),
@@ -376,34 +310,34 @@ const KEYS: &[(&str, Cmd)] = &[
     ("]g", Cmd::Run("Go to Next Difference")), ("[g", Cmd::Run("Go to Previous Difference")),
     ("]<Space>", Cmd::BlankLine(true)), ("[<Space>", Cmd::BlankLine(false)),
 
-    ("<C-w>h", Cmd::Focus(Focusing::Left)), ("<C-w>j", Cmd::Focus(Focusing::Down)),
-    ("<C-w>k", Cmd::Focus(Focusing::Up)), ("<C-w>l", Cmd::Focus(Focusing::Right)),
-    ("<C-w>w", Cmd::Focus(Focusing::Next)), ("<C-w><C-w>", Cmd::Focus(Focusing::Next)),
+    ("<C-w>h", Cmd::App(AppCommand::Focus(Focusing::Left))), ("<C-w>j", Cmd::App(AppCommand::Focus(Focusing::Down))),
+    ("<C-w>k", Cmd::App(AppCommand::Focus(Focusing::Up))), ("<C-w>l", Cmd::App(AppCommand::Focus(Focusing::Right))),
+    ("<C-w>w", Cmd::App(AppCommand::Focus(Focusing::Next))), ("<C-w><C-w>", Cmd::App(AppCommand::Focus(Focusing::Next))),
     ("<C-w>v", Cmd::Run("Split Editor Right")), ("<C-w>s", Cmd::Run("Split Editor Down")),
-    ("<C-w>q", Cmd::App(Handed::Close)), ("<C-w>o", Cmd::App(Handed::Only)),
+    ("<C-w>q", CLOSE), ("<C-w>o", Cmd::App(AppCommand::Only)),
 
-    ("<Space>f", Cmd::Run("Go to File")), ("<Space>b", Cmd::App(Handed::Buffers)),
+    ("<Space>f", Cmd::Run("Go to File")), ("<Space>b", Cmd::App(AppCommand::List(Listing::Buffers))),
     ("<Space>s", Cmd::Run("Go to Symbol in Editor")), ("<Space>d", Cmd::Run("Show or Hide Problems")),
-    ("<Space>g", Cmd::Run("Git: Show Uncommitted Changes")), ("<Space>/", Cmd::App(Handed::SearchFiles)),
-    ("<Space>?", Cmd::Run("Show All Commands")), ("<Space>k", Cmd::App(Handed::Hover)),
-    ("<Space>r", Cmd::App(Handed::Rename)), ("<Space>a", Cmd::Run("Show Code Actions")),
+    ("<Space>g", Cmd::Run("Git: Show Uncommitted Changes")), ("<Space>/", Cmd::App(AppCommand::SearchFiles)),
+    ("<Space>?", Cmd::Run("Show All Commands")), ("<Space>k", Cmd::App(AppCommand::Hover)),
+    ("<Space>r", Cmd::App(AppCommand::Rename)), ("<Space>a", Cmd::Run("Show Code Actions")),
     ("<Space>c", Cmd::Comment), ("<Space>C", Cmd::Run("Toggle Block Comment")),
-    ("<Space>y", Cmd::Clipboard(Clip::Yank)), ("<Space>Y", Cmd::Clipboard(Clip::YankPrimary)),
-    ("<Space>p", Cmd::Clipboard(Clip::Paste(true))), ("<Space>P", Cmd::Clipboard(Clip::Paste(false))),
-    ("<Space>R", Cmd::Clipboard(Clip::Replace)),
-    ("<Space>wh", Cmd::Focus(Focusing::Left)), ("<Space>wj", Cmd::Focus(Focusing::Down)),
-    ("<Space>wk", Cmd::Focus(Focusing::Up)), ("<Space>wl", Cmd::Focus(Focusing::Right)),
-    ("<Space>ww", Cmd::Focus(Focusing::Next)),
+    ("<Space>y", Cmd::Clipboard(&Cmd::Yank(false))), ("<Space>Y", Cmd::Clipboard(&Cmd::Yank(true))),
+    ("<Space>p", Cmd::Clipboard(&Cmd::Paste(true))), ("<Space>P", Cmd::Clipboard(&Cmd::Paste(false))),
+    ("<Space>R", Cmd::Clipboard(&Cmd::ReplaceWithYanked)),
+    ("<Space>wh", Cmd::App(AppCommand::Focus(Focusing::Left))), ("<Space>wj", Cmd::App(AppCommand::Focus(Focusing::Down))),
+    ("<Space>wk", Cmd::App(AppCommand::Focus(Focusing::Up))), ("<Space>wl", Cmd::App(AppCommand::Focus(Focusing::Right))),
+    ("<Space>ww", Cmd::App(AppCommand::Focus(Focusing::Next))),
     ("<Space>wv", Cmd::Run("Split Editor Right")), ("<Space>ws", Cmd::Run("Split Editor Down")),
-    ("<Space>wq", Cmd::App(Handed::Close)), ("<Space>wo", Cmd::App(Handed::Only)),
+    ("<Space>wq", CLOSE), ("<Space>wo", Cmd::App(AppCommand::Only)),
 ];
 
 /// 返回解析之后的按键表。
-fn table() -> &'static [(Vec<Key>, Cmd)] {
-    static TABLE: OnceLock<Vec<(Vec<Key>, Cmd)>> = OnceLock::new();
+fn table() -> &'static [(Vec<Key>, &'static Cmd)] {
+    static TABLE: OnceLock<Vec<(Vec<Key>, &Cmd)>> = OnceLock::new();
     TABLE.get_or_init(|| {
         (KEYS.iter())
-            .map(|(keys, cmd)| (notation::parse(keys), *cmd))
+            .map(|(keys, cmd)| (notation::parse(keys), cmd))
             .collect()
     })
 }
@@ -435,7 +369,7 @@ pub(super) struct Helix {
     /// 寄存器。
     register: Option<char>,
     /// 等待字符的命令与已键入的字符。
-    waiting: Option<(Cmd, Vec<char>)>,
+    waiting: Option<(&'static Cmd, Vec<char>)>,
     /// 滚动命令是否省去前缀。
     sticky: bool,
     /// 上下移动时各选区的期望列。为空时按光标所在的列。
@@ -698,7 +632,7 @@ impl Vim {
         let mut found = table().iter().filter(|(keys, _)| keys.starts_with(typed));
         match found.next() {
             Some((keys, cmd)) if keys.len() == typed.len() => {
-                self.helix_command(shared, host, *cmd, Vec::new());
+                self.helix_command(shared, host, cmd, Vec::new());
                 true
             }
             Some(_) => true,
@@ -715,20 +649,20 @@ impl Vim {
         &mut self,
         shared: &mut Shared,
         host: &mut impl Host,
-        cmd: Cmd,
+        cmd: &'static Cmd,
         args: Vec<char>,
     ) {
         if args.len() < cmd.args() {
             self.helix.waiting = Some((cmd, args));
             return;
         }
-        if cmd == Cmd::Register {
+        if *cmd == Cmd::Register {
             self.helix.register = args.first().copied();
             self.helix.typed.clear();
             return;
         }
         let (count, register) = (self.helix.count, self.helix.register);
-        self.helix.sticky |= cmd == Cmd::Sticky;
+        self.helix.sticky |= *cmd == Cmd::Sticky;
         self.helix.clear();
         if self.helix_ask(host, cmd, count) {
             return;
@@ -748,13 +682,13 @@ impl Vim {
         &mut self,
         shared: &mut Shared,
         host: &mut impl Host,
-        cmd: Cmd,
+        cmd: &'static Cmd,
         args: &[char],
         count: Option<u32>,
         register: Option<char>,
     ) {
         let arg = args.first().copied().unwrap_or_default();
-        match cmd {
+        match *cmd {
             Cmd::Char(right) => self.move_chars(host, right, times(count)),
             Cmd::Line(down) => self.move_lines(host, down, true, times(count)),
             Cmd::TextLine(down) => self.move_lines(host, down, false, times(count)),
@@ -823,11 +757,13 @@ impl Vim {
             Cmd::Insert(entry) => self.insert_beside(host, entry),
             Cmd::Change(yank) => self.change_ranges(shared, host, register, yank),
             Cmd::Delete(yank) => self.delete_ranges(shared, host, register, yank),
-            Cmd::Yank => self.yank_ranges(shared, host, register, false),
+            Cmd::Yank(only) => self.yank_ranges(shared, host, register, only),
             Cmd::Paste(after) => self.paste_ranges(shared, host, register, after, times(count)),
             Cmd::ReplaceWithYanked => self.replace_ranges(shared, host, register, times(count)),
-            Cmd::ReplaceChar => self.replace_chars(host, arg),
-            Cmd::Recase(case) => self.recase_ranges(host, case),
+            Cmd::ReplaceChar => self.transform(host, |text| edit::replaced(text, arg)),
+            Cmd::Recase(operator) => {
+                self.transform(host, |text| operator::recased(text, operator));
+            }
             Cmd::Indent(right) => self.indent_ranges(host, right, times(count)),
             Cmd::Format => {
                 let (ranges, primary) = self.ranges(host);
@@ -841,23 +777,15 @@ impl Vim {
             Cmd::SurroundAdd => self.surround_add(host, arg),
             Cmd::SurroundReplace => self.surround_replace(host, arg, args.get(1).copied()),
             Cmd::SurroundDelete => self.surround_replace(host, arg, None),
-            Cmd::Undo | Cmd::Redo => self.undo_ranges(host, cmd == Cmd::Undo, times(count)),
+            Cmd::Undo | Cmd::Redo => self.undo_ranges(host, *cmd == Cmd::Undo, times(count)),
             Cmd::RepeatInsert => self.repeat_insert(shared, host, times(count)),
 
             Cmd::Record => self.start_recording(Some(register.unwrap_or('@'))),
             Cmd::Play => {
                 self.play_register(shared, host, count, Some(register.unwrap_or('@')));
             }
-            Cmd::Clipboard(clip) => {
-                let system = Some('+');
-                match clip {
-                    Clip::Yank => self.yank_ranges(shared, host, system, false),
-                    Clip::YankPrimary => self.yank_ranges(shared, host, system, true),
-                    Clip::Paste(after) => {
-                        self.paste_ranges(shared, host, system, after, times(count));
-                    }
-                    Clip::Replace => self.replace_ranges(shared, host, system, times(count)),
-                }
+            Cmd::Clipboard(cmd) => {
+                self.helix_run(shared, host, cmd, args, count, Some('+'));
             }
             Cmd::Buffer(next) => {
                 let step = isize::try_from(times(count)).unwrap_or(isize::MAX);
@@ -866,25 +794,8 @@ impl Vim {
                     AppCommand::BufferStep(if next { step } else { -step }),
                 );
             }
-            Cmd::Focus(focusing) => self.hand(host, AppCommand::Focus(focusing)),
             Cmd::Run(name) => self.hand(host, AppCommand::Run(name.to_owned())),
-            Cmd::App(handed) => {
-                let command = match handed {
-                    Handed::Definition => AppCommand::Definition,
-                    Handed::Rename => AppCommand::Rename,
-                    Handed::Hover => AppCommand::Hover,
-                    Handed::OpenFile => AppCommand::OpenFile,
-                    Handed::SearchFiles => AppCommand::SearchFiles,
-                    Handed::Alternate => AppCommand::Alternate,
-                    Handed::Buffers => AppCommand::List(Listing::Buffers),
-                    Handed::Only => AppCommand::Only,
-                    Handed::Close => AppCommand::Quit {
-                        write: false,
-                        force: false,
-                    },
-                };
-                self.hand(host, command);
-            }
+            Cmd::App(ref command) => self.hand(host, command.clone()),
         }
     }
 

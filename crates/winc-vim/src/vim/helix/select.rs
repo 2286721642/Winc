@@ -67,14 +67,14 @@ fn split_lines(text: &impl Lines, s: Selection, limit: usize, out: &mut Vec<Sele
 
 impl Vim {
     /// 执行只改变选区的命令 `cmd`。
-    pub(super) fn reselect_ranges(&mut self, host: &mut impl Host, cmd: Cmd, count: usize) {
+    pub(super) fn reselect_ranges(&mut self, host: &mut impl Host, cmd: &Cmd, count: usize) {
         let limit = host.max_selections();
         let (ranges, mut primary) = self.ranges(host);
         let text = host.text();
         let each = |f: &dyn Fn(Selection) -> Selection| ranges.iter().map(|s| f(*s)).collect();
         let bounds =
             ranges.first().map_or(0, Selection::from)..ranges.last().map_or(0, Selection::to);
-        let changed: Vec<Selection> = match cmd {
+        let changed: Vec<Selection> = match *cmd {
             Cmd::SelectAll => vec![Selection::new(0, text.end_pos())],
             Cmd::ExtendLine => each(&|s| extend_line(text, s, count)),
             Cmd::GrowToLines => each(&|s| {
@@ -285,7 +285,7 @@ impl Vim {
     /// 轮换各选区的文本。
     pub(super) fn rotate_text(&mut self, host: &mut impl Host, next: bool, count: usize) {
         let (ranges, primary) = self.ranges(host);
-        if ranges.len() < 2 || self.blocked(host) {
+        if ranges.len() < 2 {
             self.failed = true;
             return;
         }
@@ -298,11 +298,9 @@ impl Vim {
         } else {
             texts.rotate_left(by);
         }
-        if let Some(ranges) = self.rewrite(host, &ranges, texts) {
-            let len = ranges.len();
-            let primary = (primary + if next { by } else { len - by }) % len;
-            self.set_ranges(host, ranges, primary);
-        }
+        let len = ranges.len();
+        let primary = (primary + if next { by } else { len - by }) % len;
+        self.rewrite(host, &ranges, texts, primary);
     }
 
     /// 在选区之前插入空格，使同一列的选区对齐。跨行的选区不能对齐。
@@ -330,9 +328,6 @@ impl Vim {
                 columns.push(Vec::new());
             }
             columns[row.1].push((range.from(), first, cell));
-        }
-        if self.blocked(host) {
-            return;
         }
         let mut shifted = std::collections::HashMap::new();
         let mut edits = Vec::new();

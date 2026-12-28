@@ -2,14 +2,14 @@
 
 use winc_core::{Change, Lines, Selection};
 
-use super::{Case, Entry, cursor, directed, lines_of};
-use crate::command::{Action, Mode, Operator};
+use super::{Entry, cursor, directed, lines_of};
+use crate::command::{Action, Mode};
 use crate::host::{Host, Message};
 use crate::operator::{self, normalized};
 use crate::parser::{Body, Command};
 use crate::register::{Content, Kind, Source};
 use crate::text;
-use crate::vim::{MAX_OUTPUT, Shared, Vim, edit, number, surround};
+use crate::vim::{MAX_OUTPUT, Shared, Vim, number, surround};
 
 use super::select::is_linewise;
 
@@ -102,6 +102,9 @@ impl Vim {
                 _ => merged.push(edit),
             }
         }
+        if self.blocked(host) {
+            return None;
+        }
         let Some(first) = merged.first().map(|edit| edit.0) else {
             return Some(Mapped::default());
         };
@@ -148,57 +151,37 @@ impl Vim {
         true
     }
 
-    /// 把各选区的文本换成 `texts`，返回换成的文本的选区。
+    /// 把各选区的文本换成 `texts` 并选中换成的文本，返回是否已修改。
     pub(super) fn rewrite(
         &mut self,
         host: &mut impl Host,
         ranges: &[Selection],
         texts: Vec<String>,
-    ) -> Option<Vec<Selection>> {
-        let lens: Vec<usize> = texts.iter().map(|text| text.chars().count()).collect();
+        primary: usize,
+    ) -> bool {
         let edits = (ranges.iter().zip(texts))
             .map(|(s, text)| (s.from(), s.to(), text))
             .collect();
-        self.apply_edits(host, edits)?;
-        let (mut removed, mut inserted) = (0, 0);
-        let changed = ranges.iter().zip(lens).map(|(s, len)| {
-            let start = s.from() + inserted - removed;
-            inserted += len;
-            removed += s.to() - s.from();
-            directed(start, start + len, *s)
-        });
-        Some(changed.collect())
+        let Some(mapped) = self.apply_edits(host, edits) else {
+            return false;
+        };
+        let changed = (ranges.iter().zip(&mapped.edits))
+            .map(|(s, edit)| directed(edit.2, edit.3, *s))
+            .collect();
+        self.set_ranges(host, changed, primary);
+        true
     }
 
     /// 以 `f` 变换各选区的文本，选区保持覆盖变换之后的文本，回到普通模式。
-    fn transform(&mut self, host: &mut impl Host, f: impl Fn(&str) -> String) {
-        if self.blocked(host) {
-            return;
-        }
+    pub(super) fn transform(&mut self, host: &mut impl Host, f: impl Fn(&str) -> String) {
         let (ranges, primary) = self.ranges(host);
         let Some(texts) = self.texts(host, &ranges) else {
             return;
         };
         let texts = texts.iter().map(|text| f(text)).collect();
-        if let Some(ranges) = self.rewrite(host, &ranges, texts) {
+        if self.rewrite(host, &ranges, texts, primary) {
             self.mode = Mode::Normal;
-            self.set_ranges(host, ranges, primary);
         }
-    }
-
-    /// 把各选区中换行符之外的字符换成 `with`。
-    pub(super) fn replace_chars(&mut self, host: &mut impl Host, with: char) {
-        self.transform(host, |text| edit::replaced(text, with));
-    }
-
-    /// 变换各选区的大小写。
-    pub(super) fn recase_ranges(&mut self, host: &mut impl Host, case: Case) {
-        let operator = match case {
-            Case::Toggle => Operator::ToggleCase,
-            Case::Lower => Operator::Lowercase,
-            Case::Upper => Operator::Uppercase,
-        };
-        self.transform(host, |text| operator::recased(text, operator));
     }
 
     /// 把选区 `ranges` 的文本写入寄存器，返回是否成功。
@@ -243,6 +226,22 @@ impl Vim {
         }
     }
 
+    /// 返回将要删除的选区与主选区的下标，`yank` 为真时先把文本写入寄存器。不能删除时返回 `None`。
+    fn taken(
+        &mut self,
+        shared: &mut Shared,
+        host: &mut impl Host,
+        register: Option<char>,
+        yank: bool,
+    ) -> Option<(Vec<Selection>, usize)> {
+        if self.blocked(host) {
+            return None;
+        }
+        let (ranges, primary) = self.ranges(host);
+        let source = Source::Delete { numbered: true };
+        (!yank || self.store(shared, host, register, &ranges, source)).then_some((ranges, primary))
+    }
+
     /// 删除各选区。`yank` 为真时写入寄存器。
     pub(super) fn delete_ranges(
         &mut self,
@@ -251,44 +250,52 @@ impl Vim {
         register: Option<char>,
         yank: bool,
     ) {
-        if self.blocked(host) {
-            return;
-        }
-        let (ranges, primary) = self.ranges(host);
-        let source = Source::Delete { numbered: true };
-        if yank && !self.store(shared, host, register, &ranges, source) {
-            return;
-        }
-        let texts = vec![String::new(); ranges.len()];
-        if let Some(ranges) = self.rewrite(host, &ranges, texts) {
+        if let Some((ranges, primary)) = self.taken(shared, host, register, yank)
+            && self.rewrite(host, &ranges, vec![String::new(); ranges.len()], primary)
+        {
             self.mode = Mode::Normal;
-            self.set_ranges(host, ranges, primary);
         }
     }
 
-    /// 返回寄存器中依次用于各选区的文本，换行为 `\n`。寄存器为空时提示并返回 `None`。
+    /// 返回寄存器中依次用于 `ranges` 个选区的文本，各重复 `count` 次，换行为文档的换行符，
+    /// 以及寄存器中是否有以换行结尾的文本。寄存器为空或文本过大时提示并返回 `None`。
     fn stored(
         &mut self,
         shared: &mut Shared,
         host: &mut impl Host,
         register: Option<char>,
-    ) -> Option<Vec<String>> {
+        ranges: usize,
+        count: usize,
+    ) -> Option<(Vec<String>, bool)> {
         let Some(content) = Self::read_register(shared, host, register) else {
             self.error(host, Message::EmptyRegister(register.unwrap_or('"')));
             return None;
         };
-        if let Some(pieces) = &shared.pieces
-            && pieces.len() > 1
-            && content.kind == Kind::Charwise
-            && pieces.join("\n") == content.text
-        {
-            return Some(pieces.clone());
+        let pieces = match &shared.pieces {
+            Some(pieces)
+                if pieces.len() > 1
+                    && content.kind == Kind::Charwise
+                    && pieces.join("\n") == content.text =>
+            {
+                pieces.clone()
+            }
+            _ => {
+                let mut text = normalized(content.text);
+                if content.kind == Kind::Linewise {
+                    text.push('\n');
+                }
+                vec![text]
+            }
+        };
+        let ending = host.line_ending();
+        let texts: Option<Vec<String>> = (0..ranges)
+            .map(|index| repeated(&pieces[index.min(pieces.len() - 1)], count))
+            .map(|text| Some(text?.replace('\n', ending)))
+            .collect();
+        if texts.is_none() {
+            self.error(host, Message::TooLarge);
         }
-        let mut text = normalized(content.text);
-        if content.kind == Kind::Linewise {
-            text.push('\n');
-        }
-        Some(vec![text])
+        Some((texts?, pieces.iter().any(|piece| piece.ends_with('\n'))))
     }
 
     /// 把寄存器的内容粘贴到各选区之后（`after` 为真）或之前，并选中粘贴的文本。内容按行时
@@ -301,26 +308,18 @@ impl Vim {
         after: bool,
         count: usize,
     ) {
-        if self.blocked(host) {
-            return;
-        }
-        let Some(values) = self.stored(shared, host, register) else {
+        let (ranges, primary) = self.ranges(host);
+        let Some((values, linewise)) = self.stored(shared, host, register, ranges.len(), count)
+        else {
             return;
         };
-        let linewise = values.iter().any(|value| value.ends_with('\n'));
-        let (ranges, primary) = self.ranges(host);
         let text = host.text();
         let ending = host.line_ending();
         let mut edits = Vec::with_capacity(ranges.len());
         // 各选区粘贴的文本在修改之后的选区。
         let mut pasted = Vec::with_capacity(ranges.len());
         let mut grown = 0;
-        for (index, range) in ranges.iter().enumerate() {
-            let value = &values[index.min(values.len() - 1)];
-            let Some(value) = repeated(value, count) else {
-                return self.error(host, Message::TooLarge);
-            };
-            let mut value = value.replace('\n', ending);
+        for (range, mut value) in ranges.iter().zip(values) {
             let (first, last) = lines_of(text, *range);
             let mut lead = 0;
             let pos = match (linewise, after) {
@@ -357,24 +356,11 @@ impl Vim {
         register: Option<char>,
         count: usize,
     ) {
-        if self.blocked(host) {
-            return;
-        }
-        let Some(values) = self.stored(shared, host, register) else {
-            return;
-        };
         let (ranges, primary) = self.ranges(host);
-        let mut texts = Vec::with_capacity(ranges.len());
-        for index in 0..ranges.len() {
-            let value = &values[index.min(values.len() - 1)];
-            let Some(value) = repeated(value, count) else {
-                return self.error(host, Message::TooLarge);
-            };
-            texts.push(value.replace('\n', host.line_ending()));
-        }
-        if let Some(ranges) = self.rewrite(host, &ranges, texts) {
+        if let Some((texts, _)) = self.stored(shared, host, register, ranges.len(), count)
+            && self.rewrite(host, &ranges, texts, primary)
+        {
             self.mode = Mode::Normal;
-            self.set_ranges(host, ranges, primary);
         }
     }
 
@@ -393,9 +379,6 @@ impl Vim {
 
     /// 增加（`right` 为真）或减少各选区所在行的缩进。
     pub(super) fn indent_ranges(&mut self, host: &mut impl Host, right: bool, count: usize) {
-        if self.blocked(host) {
-            return;
-        }
         let (ranges, primary) = self.ranges(host);
         let edits = (self.line_groups(host, &ranges).into_iter())
             .flat_map(|(first, last)| {
@@ -415,9 +398,6 @@ impl Vim {
 
     /// 合并各选区之内的行，只有一行时与下一行合并。`select` 为真时选中插入的空格。
     pub(super) fn join_ranges(&mut self, host: &mut impl Host, select: bool) {
-        if self.blocked(host) {
-            return;
-        }
         let (ranges, primary) = self.ranges(host);
         let text = host.text();
         let mut lines: Vec<usize> = Vec::new();
@@ -457,9 +437,6 @@ impl Vim {
 
     /// 把各选区起点处的数增加（`up` 为真）或减少 `by`，并选中结果。
     pub(super) fn add_numbers(&mut self, host: &mut impl Host, up: bool, by: usize) {
-        if self.blocked(host) {
-            return;
-        }
         let by = u64::try_from(by).unwrap_or(u64::MAX);
         let (mut ranges, primary) = self.ranges(host);
         let text = host.text();
@@ -546,9 +523,6 @@ impl Vim {
 
     /// 在各选区的下方（`below` 为真）或上方新增 `count` 个空行，选区留在原来的文本上。
     pub(super) fn blank_lines(&mut self, host: &mut impl Host, below: bool, count: usize) {
-        if self.blocked(host) {
-            return;
-        }
         let Some(lines) = repeated(host.line_ending(), count) else {
             return self.error(host, Message::TooLarge);
         };
@@ -573,38 +547,14 @@ impl Vim {
 
     /// 在各选区的两端加上成对的符号 `with`。
     pub(super) fn surround_add(&mut self, host: &mut impl Host, with: char) {
-        if self.blocked(host) {
-            return;
-        }
-        let Some((open, close)) = pair_text(with) else {
-            self.failed = true;
-            return;
-        };
-        let (ranges, primary) = self.ranges(host);
-        let (before, both) = (
-            open.chars().count(),
-            open.chars().count() + close.chars().count(),
-        );
-        let mut edits = Vec::with_capacity(ranges.len() * 2);
-        let mut changed = Vec::with_capacity(ranges.len());
-        for (index, range) in ranges.iter().enumerate() {
-            edits.push((range.from(), range.from(), open.clone()));
-            edits.push((range.to(), range.to(), close.clone()));
-            let start = range.from() + index * both;
-            let end = range.to() + index * both + before + (both - before);
-            changed.push(directed(start, end, *range));
-        }
-        if self.apply_edits(host, edits).is_some() {
-            self.mode = Mode::Normal;
-            self.set_ranges(host, changed, primary);
+        match pair_text(with) {
+            Some((open, close)) => self.transform(host, |text| format!("{open}{text}{close}")),
+            None => self.failed = true,
         }
     }
 
     /// 把各选区两侧的符号 `old` 换成 `new`，`new` 为 `None` 时删除。
     pub(super) fn surround_replace(&mut self, host: &mut impl Host, old: char, new: Option<char>) {
-        if self.blocked(host) {
-            return;
-        }
         let (open, close) = match new.map(pair_text) {
             Some(Some(pair)) => pair,
             Some(None) => {
@@ -734,20 +684,15 @@ impl Vim {
         register: Option<char>,
         yank: bool,
     ) {
-        if self.blocked(host) {
+        let Some((ranges, primary)) = self.taken(shared, host, register, yank) else {
             return;
-        }
-        let (ranges, primary) = self.ranges(host);
-        let source = Source::Delete { numbered: true };
-        if yank && !self.store(shared, host, register, &ranges, source) {
-            return;
-        }
+        };
         let text = host.text();
         let whole = ranges.iter().all(|s| is_linewise(text, *s));
-        let (kept, texts): (Vec<Selection>, Vec<String>) = (ranges.iter())
+        let edits = (ranges.iter())
             .map(|s| {
                 if !whole {
-                    return (*s, String::new());
+                    return (s.from(), s.to(), String::new());
                 }
                 let (first, last) = lines_of(text, *s);
                 let start = text.line_start(first);
@@ -756,11 +701,11 @@ impl Vim {
                 } else {
                     String::new()
                 };
-                (Selection::new(start, text.line_end(last)), indent)
+                (start, text.line_end(last), indent)
             })
-            .unzip();
-        if let Some(ranges) = self.rewrite(host, &kept, texts) {
-            let points = ranges.iter().map(Selection::to).collect();
+            .collect();
+        if let Some(mapped) = self.apply_edits(host, edits) {
+            let points = mapped.edits.iter().map(|edit| edit.3).collect();
             let how = How::Change(register, yank);
             self.insert_points(host, how, points, Vec::new(), primary);
         }

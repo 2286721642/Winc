@@ -77,8 +77,13 @@ impl Matches<'_> {
 
 impl Vim {
     /// 命令 `cmd` 需要先输入文字时进入等待输入的状态并返回真。
-    pub(super) fn helix_ask(&mut self, host: &mut impl Host, cmd: Cmd, count: Option<u32>) -> bool {
-        let prompt = match cmd {
+    pub(super) fn helix_ask(
+        &mut self,
+        host: &mut impl Host,
+        cmd: &Cmd,
+        count: Option<u32>,
+    ) -> bool {
+        let prompt = match *cmd {
             Cmd::Search(forward) => Prompt::Search { forward },
             Cmd::Filter(filter) => Prompt::Filter(filter),
             Cmd::CommandLine => {

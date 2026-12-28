@@ -2,10 +2,10 @@
 
 use winc_core::{Lines, Selection, movement as grapheme};
 
-use super::{InLine, InWindow, Word, cursor, line_start, put};
+use super::{Word, cursor, line_start, put};
 use crate::command::{Mode, Motion};
 use crate::host::Host;
-use crate::motion::{self, Env, MAX_STEPS, Want, WantUpdate};
+use crate::motion::{self, Env, MAX_STEPS, Moved, Want, WantUpdate};
 use crate::parser::Movement;
 use crate::text;
 use crate::vim::Vim;
@@ -224,6 +224,25 @@ fn paragraphs(
     }
 }
 
+/// 从 `from` 起执行 Vim 键位的动作 `motion`。
+fn evaluate(
+    host: &impl Host,
+    motion: Motion,
+    from: usize,
+    want: Want,
+    count: Option<u32>,
+) -> Option<Moved> {
+    let env = Env {
+        host,
+        from,
+        want,
+        count,
+        operator: None,
+        visual: true,
+    };
+    motion::evaluate(&env, Movement { motion, arg: None }, &mut None)
+}
+
 impl Vim {
     /// 是否在选择模式下：移动时延伸选区。
     pub(super) fn extends(&self) -> bool {
@@ -293,16 +312,9 @@ impl Vim {
                 Some(want) => *want,
                 None => Want::Cell(text::want_cell(text, from, host.tab_width())),
             };
-            let evaluate = |count: usize| {
-                let env = Env {
-                    host: &*host,
-                    from,
-                    want,
-                    count: Some(u32::try_from(count).unwrap_or(u32::MAX)),
-                    operator: None,
-                    visual: true,
-                };
-                motion::evaluate(&env, Movement { motion, arg: None }, &mut None)
+            let go = |count: usize| {
+                let count = u32::try_from(count).unwrap_or(u32::MAX);
+                evaluate(&*host, motion, from, want, Some(count))
             };
             // 次数超过剩余的行数时移到第一行或最后一行。
             let line = text::line_of(text, from);
@@ -311,7 +323,7 @@ impl Vim {
             } else {
                 line
             };
-            let moved = evaluate(count).or_else(|| (rest > 0).then(|| evaluate(rest)).flatten());
+            let moved = go(count).or_else(|| (rest > 0).then(|| go(rest)).flatten());
             let Some(moved) = moved else {
                 wants.push(want);
                 continue;
@@ -366,15 +378,15 @@ impl Vim {
     }
 
     /// 移到行内的位置。`count` 是显示列。
-    pub(super) fn move_in_line(&mut self, host: &mut impl Host, place: InLine, count: usize) {
+    pub(super) fn move_in_line(&mut self, host: &mut impl Host, motion: Motion, count: usize) {
         self.move_to(host, |host, s| {
             let text = host.text();
             let line = text.line_of(cursor(text, s));
-            Some(match place {
-                InLine::Start => text.line_start(line),
-                InLine::End => text::last_char(text, line),
-                InLine::NonBlank => text::first_non_blank(text, line),
-                InLine::Column => text::pos_at_cell(text, line, count - 1, host.tab_width()),
+            Some(match motion {
+                Motion::LineStart => text.line_start(line),
+                Motion::LineEnd => text::last_char(text, line),
+                Motion::FirstNonBlank => text::first_non_blank(text, line),
+                _ => text::pos_at_cell(text, line, count - 1, host.tab_width()),
             })
         });
     }
@@ -383,28 +395,11 @@ impl Vim {
     pub(super) fn move_in_window(
         &mut self,
         host: &mut impl Host,
-        place: InWindow,
+        motion: Motion,
         count: Option<u32>,
     ) {
-        let motion = match place {
-            InWindow::Top => Motion::WindowTop,
-            InWindow::Middle => Motion::WindowMiddle,
-            InWindow::Bottom => Motion::WindowBottom,
-        };
-        let env = Env {
-            host: &*host,
-            from: self.caret(host),
-            want: self.want,
-            count,
-            operator: None,
-            visual: true,
-        };
-        match motion::evaluate(&env, Movement { motion, arg: None }, &mut None) {
-            Some(moved) => {
-                let text = host.text();
-                let pos = text.line_start(text.line_of(moved.pos));
-                self.goto_pos(host, pos);
-            }
+        match evaluate(&*host, motion, self.caret(host), self.want, count) {
+            Some(moved) => self.goto_line(host, host.text().line_of(moved.pos)),
             None => self.failed = true,
         }
     }
