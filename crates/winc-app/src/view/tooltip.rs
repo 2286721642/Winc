@@ -806,6 +806,15 @@ fn tip_rect(
 
 /// 返回编辑区内语言提示所附的字符区域。
 pub(in crate::view) fn language_anchor(app: &App, at: usize) -> Option<Rect> {
+    if app.command_popup_active() && app.markdown_live() {
+        let caret = super::preview::markdown::caret_rect(app, at)?;
+        return app
+            .preview
+            .markdown
+            .area
+            .contains(caret.x, caret.y + caret.h / 2.0)
+            .then_some(caret);
+    }
     let (x, y) = app.anchor_point(at)?;
     if !app.layout.text.contains(x, y + app.fonts.line_height / 2.0) {
         return None;
