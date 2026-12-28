@@ -524,7 +524,7 @@ impl Git {
         prepare: impl FnOnce(&mut Command),
         progress: impl Fn(u8) + Send + Sync + 'static,
     ) -> Result<String, String> {
-        let target = parent.join(dir);
+        let target = winc_backend::join(parent, dir);
         let before =
             winc_backend::fs::read_dir(&target).map(|mut entries| entries.next().is_none());
         let absent = !winc_backend::fs::exists(&target);
