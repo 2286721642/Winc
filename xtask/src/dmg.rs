@@ -726,13 +726,13 @@ pub(crate) fn macos_icon(
 /// 把 RGBA 像素（未预乘）写成 PNG。
 fn write_png(path: &Path, pixels: &winc_preview::image::Pixels) -> Result<(), String> {
     let file = File::create(path).map_err(|e| format!("{}：{e}", path.display()))?;
-    let mut encoder = png::Encoder::new(BufWriter::new(file), pixels.width, pixels.height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder
-        .write_header()
-        .and_then(|mut writer| writer.write_image_data(&pixels.rgba))
-        .map_err(|e| format!("{}：{e}", path.display()))
+    super::icons::write_png(
+        BufWriter::new(file),
+        pixels.width,
+        pixels.height,
+        &pixels.rgba,
+    )
+    .map_err(|e| format!("{}：{e}", path.display()))
 }
 
 /// 访达「服务」菜单中的服务名，也是 `ServicesMenu.strings` 中各语言译文的键。
