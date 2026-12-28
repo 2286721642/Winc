@@ -165,12 +165,22 @@ fn prepare(
     Some(nonce)
 }
 
+/// 远端终端注入的随机数：主随机数用于命令块和打开文件，网址随机数用于 `$BROWSER`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteNonces {
+    /// 命令块（OSC 133）与 `winc` 文件打开请求的随机数。
+    pub nonce: String,
+    /// `$BROWSER` 助手的独立随机数；命令里不含该记号时为 `None`。
+    pub browser: Option<String>,
+}
+
 /// 为经 `ssh`、`docker` 或 `wsl.exe` 在远端启动的 shell 准备注入：`args` 的最后一项（在远端运行的
-/// 命令）里有 [`winc_pty::scripts::REMOTE_NONCE`] 时，把最后一处换成新生成的随机数并返回它。
+/// 命令）里有 [`winc_pty::scripts::REMOTE_NONCE`] 时，把最后一处换成新生成的随机数并返回它；含有
+/// [`winc_pty::scripts::REMOTE_BROWSER_NONCE`] 时一并替换为其独立随机数。
 ///
-/// 脚本已由 winc 经它自己的连接写到远端。命令里没有该记号（没有启用集成、脚本没有写好）时
+/// 脚本已由 winc 经它自己的连接写到远端。命令里没有主记号（没有启用集成、脚本没有写好）时
 /// 不注入，返回 `None`。
-pub fn inject_remote(program: &[u8], args: &mut [Vec<u8>]) -> Option<String> {
+pub fn inject_remote(program: &[u8], args: &mut [Vec<u8>]) -> Option<RemoteNonces> {
     let name = program
         .rsplit(|&b| b == b'/' || b == b'\\')
         .next()
@@ -193,19 +203,43 @@ pub fn inject_remote(program: &[u8], args: &mut [Vec<u8>]) -> Option<String> {
     }
 }
 
-/// 把在远端运行的命令 `command` 中的随机数换成新生成的并返回它，见 [`inject_remote`]。
-pub fn set_remote_nonce(command: &mut Vec<u8>) -> Option<String> {
+/// 把在远端运行的命令 `command` 中的随机数记号换成新生成的随机数并返回它们，见 [`inject_remote`]。
+pub fn set_remote_nonce(command: &mut Vec<u8>) -> Option<RemoteNonces> {
     let mark = winc_pty::scripts::REMOTE_NONCE.as_bytes();
     let at = command.windows(mark.len()).rposition(|part| part == mark)?;
-    let nonce = match nonce() {
-        Ok(nonce) => nonce,
+    let browser_mark = winc_pty::scripts::REMOTE_BROWSER_NONCE.as_bytes();
+    let browser_at = command
+        .windows(browser_mark.len())
+        .rposition(|part| part == browser_mark);
+    let main = match nonce() {
+        Ok(token) => token,
         Err(error) => {
             eprintln!("winc-pty: 无法生成 shell 集成的随机数：{error}");
             return None;
         }
     };
-    command.splice(at..at + mark.len(), nonce.bytes());
-    Some(nonce)
+    let browser = match browser_at {
+        Some(_) => match nonce() {
+            Ok(token) => Some(token),
+            Err(error) => {
+                eprintln!("winc-pty: 无法生成网址打开的随机数：{error}");
+                return None;
+            }
+        },
+        None => None,
+    };
+    command.splice(at..at + mark.len(), main.bytes());
+    if let Some(token) = &browser
+        && let Some(pos) = command
+            .windows(browser_mark.len())
+            .rposition(|part| part == browser_mark)
+    {
+        command.splice(pos..pos + browser_mark.len(), token.bytes());
+    }
+    Some(RemoteNonces {
+        nonce: main,
+        browser,
+    })
 }
 
 /// 为 WSL 发行版的默认 shell 准备注入：写入脚本，并修改 `args`、`env`。

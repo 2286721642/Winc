@@ -56,8 +56,9 @@ impl Helper {
         if self.refuse_duplicate(id) {
             return;
         }
-        let nonce = integration::set_remote_nonce(&mut command);
-        let term = self.terminal(size, scrollback, banner, (replay, false), nonce);
+        let nonces = integration::set_remote_nonce(&mut command);
+        let nonces = nonces.map_or((None, None), |nonces| (Some(nonces.nonce), nonces.browser));
+        let term = self.terminal(size, scrollback, banner, (replay, false), nonces);
         let mut tab = Tab::new(term, None, !banner.is_empty(), record);
         tab.remote = Some(Remote {
             requests: vec![RemoteRequest::Start { command, size }],

@@ -667,7 +667,13 @@ impl Helper {
             None
         };
         // 远端主机上的 shell：脚本已在那台主机上，这里只生成随机数。
-        let nonce = nonce.or_else(|| integration::inject_remote(&path, &mut args));
+        let (nonce, browser_nonce) = match nonce {
+            Some(nonce) => (Some(nonce), None),
+            None => match integration::inject_remote(&path, &mut args) {
+                Some(nonces) => (Some(nonces.nonce), nonces.browser),
+                None => (None, None),
+            },
+        };
         #[cfg(windows)]
         if integration::is_wsl(&path) {
             integration::forward_to_wsl(&mut env);
@@ -706,7 +712,13 @@ impl Helper {
                 #[cfg(not(windows))]
                 let repaints = false;
                 #[cfg_attr(not(windows), allow(unused_mut))]
-                let mut term = self.terminal(size, scrollback, banner, (replay, repaints), nonce);
+                let mut term = self.terminal(
+                    size,
+                    scrollback,
+                    banner,
+                    (replay, repaints),
+                    (nonce, browser_nonce),
+                );
                 #[cfg(windows)]
                 term.set_msys(msys);
                 let tab = Tab::new(term, Some(pty), !banner.is_empty(), record);
@@ -743,7 +755,7 @@ impl Helper {
         scrollback: u32,
         banner: &[u8],
         (replay, repaints): (&[u8], bool),
-        nonce: Option<String>,
+        (nonce, browser_nonce): (Option<String>, Option<String>),
     ) -> Terminal {
         let mut term = Terminal::new(
             usize::from(size.cols),
@@ -756,6 +768,9 @@ impl Helper {
         term.feed(banner);
         if let Some(nonce) = nonce {
             term.set_nonce(nonce);
+        }
+        if let Some(browser_nonce) = browser_nonce {
+            term.set_browser_nonce(browser_nonce);
         }
         term
     }

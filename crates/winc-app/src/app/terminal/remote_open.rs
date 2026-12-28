@@ -142,4 +142,29 @@ impl App {
         self.open_path_or_new(&path, pos);
         self.raise();
     }
+
+    /// 打开远端终端 `id` 中 `$BROWSER` 助手发出的网址：指向回环地址时先转发端口再在本机打开，
+    /// 其余合法网址交给系统默认浏览器。
+    ///
+    /// 来源终端不是 Unix 远端终端（SSH、容器、WSL）或网址不合法时忽略请求。
+    pub(super) fn terminal_open_url(&mut self, id: u16, url: &str) {
+        let Some(target) = self.terminal_remote_target(id) else {
+            return;
+        };
+        if !winc_pty::protocol::is_remote_open_url(url)
+            || winc_backend::remote::host(&target)
+                .is_some_and(winc_backend::remote::Host::is_windows)
+        {
+            return;
+        }
+        if !self.open_remote_url(target, url)
+            && let Err(error) = crate::system::open_url(url)
+        {
+            self.notify(
+                NoticeKind::Error,
+                winc_i18n::t!("terminal-link-open-failed", error = error.to_string()),
+            );
+        }
+        self.request_redraw();
+    }
 }
