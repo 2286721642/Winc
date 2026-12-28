@@ -363,8 +363,8 @@ pub(super) enum Inbound {
         line: Option<usize>,
         /// 从 1 起的列号。
         column: Option<usize>,
-        /// 是否总在文本编辑器中打开（`view` 为 `"text"`），否则按文件树中打开的方式打开。
-        text: bool,
+        /// 打开的方式。
+        how: Opens,
     },
     /// 把页面 `page` 上输入框 `id` 的文字换成 `value`。
     SetInput {
@@ -908,8 +908,27 @@ fn open_file(params: &Json) -> Result<Inbound, Reason> {
         file,
         line: position("line")?,
         column: position("column")?,
-        text,
+        how: Opens {
+            text,
+            read_only: optional_bool(params, "winc/openFile", "readOnly")?.unwrap_or(false),
+            workspace: match params.get("origin") {
+                None | Some(Json::Null) => false,
+                Some(Json::String(origin)) if origin == "workspace" => true,
+                Some(_) => return Err(bad("origin")),
+            },
+        },
     })
+}
+
+/// `winc/openFile` 打开文件的方式。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Opens {
+    /// 是否总在文本编辑器中打开（`view` 为 `"text"`），否则按文件树中打开的方式打开。
+    pub(super) text: bool,
+    /// 新开的文本标签是否设为只读。
+    pub(super) read_only: bool,
+    /// 项目外的文件是否使用当前项目的语言服务器，并且不记入最近打开的文件。
+    pub(super) workspace: bool,
 }
 
 /// Winc 应答的请求及其参数。

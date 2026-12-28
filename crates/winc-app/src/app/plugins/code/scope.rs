@@ -7,6 +7,7 @@ use winc_editor::Document;
 
 use super::workspace::Receipt;
 use super::*;
+use crate::app::workspace::files::OpenOrigin;
 
 /// 不限制目录时返回空根目录，未获授权时返回错误。
 ///
@@ -327,7 +328,7 @@ impl App {
         root: PathBuf,
         path: PathBuf,
         position: (Option<usize>, Option<usize>),
-        text: bool,
+        how: messages::Opens,
         receipt: Receipt,
     ) {
         let Some(process) = self
@@ -346,7 +347,7 @@ impl App {
             root: root.clone(),
             receipt: receipt.clone(),
             position,
-            text,
+            how,
             result,
         });
         let proxy = self.link.proxy.clone();
@@ -427,7 +428,7 @@ impl App {
                     continue;
                 }
             };
-            if !open.text
+            if !open.how.text
                 && self.open_in_file_page(
                     &path,
                     false,
@@ -437,11 +438,59 @@ impl App {
                 self.request_redraw();
                 continue;
             }
-            self.open_checked_text(&path, opened);
-            if let (Some(line), column) = open.position {
-                self.when_loaded(move |app| app.jump_to(line - 1, column.unwrap_or(1) - 1, 0));
-            }
+            let before = self.code_text_opening(&path, open.how);
+            self.open_checked_text(&path, opened, before.origin());
+            self.code_text_opened(&before, open.position);
         }
+    }
+
+    /// 插件即将按方式 `how` 在文本编辑器中打开文件 `path`，记下此时的标签。
+    pub(super) fn code_text_opening(&self, path: &Path, how: messages::Opens) -> Before {
+        let file = self.editor.document_path(path);
+        let open = (self.editor.documents.iter()).any(|doc| doc.path.as_ref() == Some(&file));
+        Before {
+            active: self.editor.active().map(|doc| doc.id),
+            lock: how.read_only && !open,
+            outside: how.workspace && !self.file_in_workspace(&file),
+        }
+    }
+
+    /// 插件已在文本编辑器中打开文件，`before` 为打开之前的标签：新开的标签按要求设为只读，读好
+    /// 之后跳到 `position`（行号和列号从 1 起）。换了标签时直接到位，不做平滑滚动。
+    pub(super) fn code_text_opened(
+        &mut self,
+        before: &Before,
+        position: (Option<usize>, Option<usize>),
+    ) {
+        let active = self.editor.active().map(|doc| doc.id);
+        let switched = active != before.active;
+        if let Some(id) = active.filter(|_| before.lock && switched) {
+            self.set_read_only(id, true);
+        }
+        if let (Some(line), column) = position {
+            self.when_loaded(move |app| {
+                app.jump_to(line - 1, column.unwrap_or(1) - 1, 0);
+                if switched {
+                    app.scroll.glide = None;
+                }
+            });
+        }
+    }
+}
+
+/// 插件在文本编辑器中打开文件之前的状态。
+pub(super) struct Before {
+    active: Option<DocumentId>,
+    /// 文件尚未打开，且新开的标签要设为只读。
+    lock: bool,
+    /// 文件在项目之外，且要使用当前项目的语言服务器。
+    outside: bool,
+}
+
+impl Before {
+    /// 新开的标签的来源。
+    pub(super) fn origin(&self) -> Option<OpenOrigin> {
+        self.outside.then_some(OpenOrigin::Workspace)
     }
 }
 
@@ -452,7 +501,7 @@ pub(super) struct Opening {
     root: PathBuf,
     receipt: Receipt,
     position: (Option<usize>, Option<usize>),
-    text: bool,
+    how: messages::Opens,
     result: std::sync::mpsc::Receiver<std::io::Result<(PathBuf, winc_editor::Opened)>>,
 }
 

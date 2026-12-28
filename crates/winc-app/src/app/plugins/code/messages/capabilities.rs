@@ -575,7 +575,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "winc/ghostTextDismissed",
                     "document position.line position.column reason",
                 ),
-                ("winc/openFile", "view line column"),
+                ("winc/openFile", "view line column readOnly origin"),
                 ("winc/openFolder", "path remote newWindow"),
                 ("winc/showPage", "page focus"),
                 ("winc/worktreeCreated", "worktree repository branch"),

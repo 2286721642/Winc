@@ -97,7 +97,7 @@ pub(crate) struct Debugger {
     focus: usize,
     /// 显示的位置每次改变后加一，用于忽略此前请求的跳转。
     visit: u64,
-    /// 由调试器跳转到调用栈帧时新打开的标签（不写入最近打开的文件列表）。
+    /// 由调试器跳转到调用栈帧，或由插件打开项目外文件时新打开的标签（不写入最近打开的文件列表）。
     opened: HashSet<DocumentId>,
     /// 正在构建、构建成功后开始调试的配置，和构建的标签名。
     building: Option<(DebugEntry, String)>,
@@ -110,17 +110,17 @@ pub(crate) struct Debugger {
 }
 
 impl Debugger {
-    /// 记录由调试器新打开的标签，避免标准库等外部源码进入最近文件列表。
+    /// 记录由调试器或插件新打开的标签，避免标准库等外部源码进入最近文件列表。
     pub(in crate::app) fn record_opened(&mut self, id: DocumentId) {
         self.opened.insert(id);
     }
 
-    /// 文档 `id` 是否是由调试器新打开的标签。
+    /// 文档 `id` 是否是由调试器或插件新打开的标签。
     pub(in crate::app) fn has_opened(&self, id: DocumentId) -> bool {
         self.opened.contains(&id)
     }
 
-    /// 标签关闭后移除其调试打开记录。
+    /// 标签关闭后移除其打开记录。
     pub(in crate::app) fn forget_opened(&mut self, id: DocumentId) {
         self.opened.remove(&id);
     }

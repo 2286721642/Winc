@@ -429,7 +429,10 @@ impl App {
                     plugin,
                     file,
                     (Some(line + 1), Some(col + 1)),
-                    true,
+                    messages::Opens {
+                        text: true,
+                        ..messages::Opens::default()
+                    },
                     (Instant::now(), &receipt),
                 );
             }

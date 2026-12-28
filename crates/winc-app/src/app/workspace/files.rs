@@ -169,6 +169,8 @@ pub(in crate::app) enum OpenOrigin {
     Lsp(LspSource),
     /// 由调试器停在调用栈帧时打开。
     Debug,
+    /// 由插件打开的项目外文件，使用当前项目的语言服务器，不记入最近打开的文件列表。
+    Workspace,
 }
 
 impl App {
@@ -403,8 +405,13 @@ impl App {
     }
 
     /// 直接使用在工作线程核对的路径和同一次读取的内容。
-    pub(in crate::app) fn open_checked_text(&mut self, path: &Path, opened: winc_editor::Opened) {
-        self.open_text_tab(false, Some(opened), None, |editor| {
+    pub(in crate::app) fn open_checked_text(
+        &mut self,
+        path: &Path,
+        opened: winc_editor::Opened,
+        origin: Option<OpenOrigin>,
+    ) {
+        self.open_text_tab(false, Some(opened), origin, |editor| {
             editor.open_resolved(path)
         });
     }
@@ -436,7 +443,11 @@ impl App {
                 (true, OpenOrigin::Lsp(source)) => self.record_lsp_origin(id, source),
                 (false, OpenOrigin::Lsp(source)) => self.rebind_lsp_origin(id, source),
                 (true, OpenOrigin::Debug) => self.debug.record_opened(id),
-                (false, OpenOrigin::Debug) => {}
+                (true, OpenOrigin::Workspace) => {
+                    self.debug.record_opened(id);
+                    self.record_workspace_origin(id);
+                }
+                (false, OpenOrigin::Debug | OpenOrigin::Workspace) => {}
             }
         }
         // 从别的窗格带入固定标签时，原标签的下标可能已经改变。
