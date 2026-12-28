@@ -66,6 +66,8 @@ impl Setting {
             Setting::TreeIndentGuides => Some(t!("settings-tree-indent-guides-desc")),
             Setting::ExpandLongNames => Some(t!("settings-expand-long-names-desc")),
             Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
+            Setting::FilesEncoding => Some(t!("settings-files-encoding-desc")),
+            Setting::FilesFallbackEncodings => Some(t!("settings-files-fallback-encodings-desc")),
             Setting::AutoReveal => Some(t!("settings-auto-reveal-desc")),
             Setting::ConfirmDragAndDrop => Some(t!("settings-confirm-drag-and-drop-desc")),
             Setting::PreviewOnClick => Some(t!("settings-preview-on-click-desc")),

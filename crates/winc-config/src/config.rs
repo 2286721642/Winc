@@ -576,6 +576,10 @@ pub struct Config {
     /// 的写法；为 `None` 时使用默认的名单（`winc_search::DEFAULT_EXCLUDE`）。项目配置中的规则
     /// 追加在用户配置之后。
     pub files_exclude: Option<Vec<String>>,
+    /// 新建文件的默认保存编码与打开非 UTF-8 文件时的首选解码编码（`files.encoding`，默认 `UTF-8`）。
+    pub files_encoding: Option<String>,
+    /// 打开非 UTF-8 文件时按顺序尝试无损解码的候选编码列表（`files.fallbackEncodings`）。
+    pub files_fallback_encodings: Option<Vec<String>>,
     /// 保存时是否删除行尾空白（`files.trimTrailingWhitespace`），默认为否；Markdown 文件不删，
     /// `.editorconfig` 写了的以它为准。
     pub files_trim_trailing_whitespace: Option<bool>,
@@ -833,6 +837,51 @@ impl CodeActionsOnSave {
         }
         merged
     }
+}
+
+/// 把配置中写的编码名（不区分大小写、容忍常见别名如 `utf8`、`gb2312`、`shift-jis`、`latin1`）
+/// 规范化为 `Encoding::from_key` 接受的标准名称；不认识的返回 `None`。
+pub fn canonical_encoding(input: &str) -> Option<&'static str> {
+    let key: String = input
+        .trim()
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '_'))
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    match key.as_str() {
+        "utf8" => Some("UTF-8"),
+        "utf8bom" | "utf8withbom" => Some("UTF-8 BOM"),
+        "utf16le" => Some("UTF-16LE"),
+        "utf16be" => Some("UTF-16BE"),
+        "gb18030" => Some("gb18030"),
+        "gbk" | "gb2312" | "cp936" | "windows936" => Some("GBK"),
+        "big5" | "cp950" => Some("Big5"),
+        "shiftjis" | "sjis" | "cp932" | "windows31j" => Some("Shift_JIS"),
+        "eucjp" => Some("EUC-JP"),
+        "euckr" | "cp949" => Some("EUC-KR"),
+        "windows1252" | "cp1252" | "latin1" | "iso88591" => Some("windows-1252"),
+        "macintosh" | "macroman" => Some("macintosh"),
+        "windows1250" | "cp1250" => Some("windows-1250"),
+        "windows1251" | "cp1251" => Some("windows-1251"),
+        "koi8r" => Some("KOI8-R"),
+        "windows1253" | "cp1253" => Some("windows-1253"),
+        "windows1254" | "cp1254" | "iso88599" => Some("windows-1254"),
+        "windows1255" | "cp1255" => Some("windows-1255"),
+        "windows1256" | "cp1256" => Some("windows-1256"),
+        "windows1257" | "cp1257" => Some("windows-1257"),
+        "windows1258" | "cp1258" => Some("windows-1258"),
+        "windows874" | "cp874" | "iso885911" => Some("windows-874"),
+        _ => None,
+    }
+}
+
+/// 规范化 `files.fallbackEncodings` 中使用的非 UTF-8 候选编码名称；UTF-8/UTF-16 与不认识的名称返回 `None`。
+pub fn canonical_fallback_encoding(input: &str) -> Option<&'static str> {
+    let canonical = canonical_encoding(input)?;
+    if matches!(canonical, "UTF-8" | "UTF-8 BOM" | "UTF-16LE" | "UTF-16BE") {
+        return None;
+    }
+    Some(canonical)
 }
 
 /// 大纲的位置（`editor.outlinePosition`）。

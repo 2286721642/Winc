@@ -577,6 +577,13 @@ impl App {
                     self.set_outline_position(position);
                 }
             }
+            MenuTarget::FilesEncoding => {
+                if let MenuCommand::FilesEncoding(i) = command
+                    && let Some(&(enc, _)) = winc_editor::encoding::CHOICES.get(i)
+                {
+                    self.set_files_encoding(enc);
+                }
+            }
             MenuTarget::TextWidth => {
                 if let MenuCommand::TextWidth(i) = command
                     && let Some(&width) = winc_config::TextWidth::ALL.get(i)

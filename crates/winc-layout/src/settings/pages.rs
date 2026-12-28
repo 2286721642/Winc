@@ -378,6 +378,11 @@ impl SettingsPage {
                     ],
                 ),
                 group(
+                    t!("settings-group-encoding"),
+                    vec![S::FilesEncoding, S::FilesFallbackEncodings],
+                ),
+                ),
+                group(
                     t!("settings-group-outline"),
                     vec![S::Outline, S::OutlinePosition],
                 ),
@@ -773,6 +778,8 @@ impl Setting {
             | S::TreeIndentGuides
             | S::ExpandLongNames
             | S::FilesExclude
+            | S::FilesEncoding
+            | S::FilesFallbackEncodings
             | S::CompactFolders
             | S::ConfirmDragAndDrop
             | S::CopyPathSeparator

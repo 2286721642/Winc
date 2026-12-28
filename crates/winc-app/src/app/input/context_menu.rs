@@ -547,6 +547,8 @@ pub enum MenuCommand {
     OutlinePosition(winc_config::OutlinePosition),
     /// 大纲标题行、大纲标签菜单中的一项：把大纲移到文件树下方或某个辅助栏。
     MoveOutline(winc_config::OutlinePosition),
+    /// 设置中「默认编码」菜单的一项，参数为 `winc_editor::encoding::CHOICES` 中的下标。
+    FilesEncoding(usize),
     /// 大纲、插件收缩栏标题行菜单中的一项：显示或关闭大纲。
     ToggleOutline,
     /// 辅助标签菜单中的一项：把这个辅助标签移到右侧（`true`）或下方的辅助栏。

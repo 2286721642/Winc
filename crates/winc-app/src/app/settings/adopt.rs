@@ -58,6 +58,8 @@ impl App {
         let tree_details = old.tree_show_details != new.tree_show_details;
         let exclude = old.files_exclude != new.files_exclude
             || old.git_ignored_repositories != new.git_ignored_repositories;
+        let encoding = old.files_encoding != new.files_encoding
+            || old.files_fallback_encodings != new.files_fallback_encodings;
         let diff_layout = old.diff_inline != new.diff_inline
             || old.diff_align_unchanged != new.diff_align_unchanged;
         let diff_collapse = old.diff_collapse_unchanged != new.diff_collapse_unchanged;
@@ -178,6 +180,8 @@ impl App {
         }
         if exclude {
             self.refresh_exclude();
+        } else if encoding {
+            self.apply_encoding_settings();
         }
         if diff_collapse {
             self.apply_diff_collapse();

@@ -26,8 +26,9 @@ pub use config::{
     OptionAsMeta, OutlinePosition, PathSeparator, PullMode, RemoteHost, RenderWhitespace, Saved,
     SearchStyle, SmoothCaret, SplitPosition, StartupView, TerminalRightClick, TextWidth,
     ThemeChoice, TreeSortOrder, VimClipboard, VimMapMode, VimMapping, WorktreeOpen,
-    add_settings_sections, config_path, export_config, import_config, move_server_options,
-    plugins_dir, project_config_path, server_settings_span, themes_dir,
+    add_settings_sections, canonical_encoding, canonical_fallback_encoding, config_path,
+    export_config, import_config, move_server_options, plugins_dir, project_config_path,
+    server_settings_span, themes_dir,
 };
 pub use font::{FontRequest, font_list, parse_font_features, resolve_font, resolve_font_list};
 pub use json::Json;

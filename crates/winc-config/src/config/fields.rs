@@ -1212,6 +1212,52 @@ pub(super) const FILES: &[Field] = &[
         },
         write: |config| config.files_exclude.as_deref().map(string_array_json),
     },
+    Field {
+        key: "encoding",
+        hint: Hint::String,
+        read: |config, value, name, problems| match value
+            .as_str()
+            .and_then(crate::canonical_encoding)
+        {
+            Some(encoding) => config.files_encoding = Some(encoding.to_owned()),
+            None => problems.push(t!("config-encoding-invalid", name = name)),
+        },
+        write: |config| config.files_encoding.clone().map(Json::String),
+    },
+    Field {
+        key: "fallbackEncodings",
+        hint: Hint::Array,
+        read: |config, value, name, problems| {
+            let Some(items) = value.as_array() else {
+                problems.push(t!("config-not-array", name = name));
+                return;
+            };
+            let mut out = Vec::new();
+            for (index, item) in items.iter().enumerate() {
+                let problems = &mut problems.index(index);
+                let Some(raw) = item.as_str() else {
+                    problems.push(t!("config-item-not-string", name = name));
+                    continue;
+                };
+                match crate::canonical_fallback_encoding(raw) {
+                    Some(canonical) => {
+                        let s = canonical.to_owned();
+                        if !out.contains(&s) {
+                            out.push(s);
+                        }
+                    }
+                    None => problems.push(t!("config-fallback-encoding-invalid", name = name)),
+                }
+            }
+            config.files_fallback_encodings = Some(out);
+        },
+        write: |config| {
+            config
+                .files_fallback_encodings
+                .as_deref()
+                .map(string_array_json)
+        },
+    },
 ];
 
 /// `format` 一节，用户配置和项目配置共用。

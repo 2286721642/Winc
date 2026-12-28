@@ -379,6 +379,17 @@ impl App {
             MenuCommand::OutlinePosition(position) => {
                 self.config.outline_position.unwrap_or_default() == position
             }
+            MenuCommand::FilesEncoding(i) => {
+                let current = self
+                    .config
+                    .files_encoding
+                    .as_deref()
+                    .and_then(winc_editor::Encoding::from_key)
+                    .unwrap_or(winc_editor::Encoding::Utf8);
+                winc_editor::encoding::CHOICES
+                    .get(i)
+                    .is_some_and(|(enc, _)| *enc == current)
+            }
             MenuCommand::TerminalPosition(right) => self.terminal_right() == right,
             MenuCommand::TerminalTabPosition(right) => {
                 (self.config.terminal_vertical_tabs == Some(true)) == right

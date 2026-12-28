@@ -319,6 +319,14 @@ impl App {
             MenuTarget::OutlinePosition => (winc_config::OutlinePosition::ALL.into_iter())
                 .map(|position| MenuEntry::Item(MenuCommand::OutlinePosition(position), true))
                 .collect(),
+            MenuTarget::FilesEncoding => winc_editor::encoding::CHOICES
+                .iter()
+                .enumerate()
+                .filter(|(_, (enc, _))| {
+                    !matches!(enc, winc_editor::Encoding::UnicodeEscapes { .. })
+                })
+                .map(|(i, _)| MenuEntry::Item(MenuCommand::FilesEncoding(i), true))
+                .collect(),
             MenuTarget::DefaultLanguage => {
                 document_language_menu(self.editor.languages(), false, &[], false)
             }
@@ -1441,6 +1449,7 @@ impl App {
                 | MenuTarget::TextWidth
                 | MenuTarget::SplitPreviewPosition
                 | MenuTarget::OutlinePosition
+                | MenuTarget::FilesEncoding
                 | MenuTarget::DefaultLanguage
                 | MenuTarget::TerminalPosition
                 | MenuTarget::TerminalTabPosition
@@ -1478,6 +1487,7 @@ impl App {
             MenuTarget::TextWidth => Some(Setting::TextWidth),
             MenuTarget::SplitPreviewPosition => Some(Setting::SplitPreviewPosition),
             MenuTarget::OutlinePosition => Some(Setting::OutlinePosition),
+            MenuTarget::FilesEncoding => Some(Setting::FilesEncoding),
             MenuTarget::DefaultLanguage => Some(Setting::DefaultLanguage),
             MenuTarget::TerminalPosition => Some(Setting::TerminalPosition),
             MenuTarget::TerminalTabPosition => Some(Setting::TerminalTabPosition),

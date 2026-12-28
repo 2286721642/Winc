@@ -15,6 +15,7 @@ impl Setting {
                 | Setting::EditorRulers
                 | Setting::WordSeparators
                 | Setting::FilesExclude
+                | Setting::FilesFallbackEncodings
                 | Setting::AiHeader(_)
                 | Setting::AiApiKey
                 | Setting::GithubToken
@@ -273,6 +274,7 @@ impl Setting {
             | Setting::EditorRulers
             | Setting::WordSeparators
             | Setting::FilesExclude
+            | Setting::FilesFallbackEncodings
             | Setting::AiBaseUrl
             | Setting::AiModel
             | Setting::AiReasoningEffort
@@ -291,6 +293,7 @@ impl Setting {
             | Setting::TextWidth
             | Setting::SplitPreviewPosition
             | Setting::OutlinePosition
+            | Setting::FilesEncoding
             | Setting::DefaultLanguage
             | Setting::Zoom
             | Setting::RenderWhitespace

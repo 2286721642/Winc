@@ -748,6 +748,31 @@ fn remote_default_server_dir_and_env_round_trip() {
 }
 
 #[test]
+fn files_encoding_and_fallbacks_round_trip() {
+    let text = r#"{
+        "files": {
+            "encoding": "gb2312",
+            "fallbackEncodings": ["gb18030", "shift-jis", "utf-8", "bogus"]
+        }
+    }"#;
+    let (config, problems) = Config::parse(text);
+    assert_eq!(config.files_encoding.as_deref(), Some("GBK"));
+    assert_eq!(
+        config.files_fallback_encodings,
+        Some(vec!["gb18030".to_owned(), "Shift_JIS".to_owned()])
+    );
+    assert_eq!(problems.len(), 2, "{problems:?}");
+
+    let (reparsed, reparsed_problems) = Config::parse(&config.to_json());
+    assert!(reparsed_problems.is_empty(), "{reparsed_problems:?}");
+    assert_eq!(reparsed.files_encoding, config.files_encoding);
+    assert_eq!(
+        reparsed.files_fallback_encodings,
+        config.files_fallback_encodings
+    );
+}
+
+#[test]
 fn code_actions_on_save_resolve_and_round_trip() {
     let user_text = r#"{
         "format": {
