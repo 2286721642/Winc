@@ -1127,6 +1127,8 @@ impl App {
             MenuCommand::ListBookmarks => self.list_bookmarks(),
             MenuCommand::ToggleBreakpoint => self.toggle_breakpoint(None),
             MenuCommand::CopyReference => self.copy_reference(false),
+            MenuCommand::CopyGitWebLink => self.copy_or_open_file_web_link(true),
+            MenuCommand::OpenGitWebLink => self.copy_or_open_file_web_link(false),
             _ => {}
         }
     }

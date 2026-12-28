@@ -245,6 +245,10 @@ pub enum MenuCommand {
     CopyAsPrompt,
     /// 编辑区：复制 `路径:行`。
     CopyReference,
+    /// 复制当前文件及选中行的远程仓库网页链接。
+    CopyGitWebLink,
+    /// 在浏览器中打开当前文件及选中行的远程仓库网页。
+    OpenGitWebLink,
     Rename,
     Delete,
     /// 文件树里多选时：在编辑区打开选中的各个文件（目录跳过）；搜索结果里：打开这一行所在的
@@ -973,6 +977,8 @@ impl MenuCommand {
             MenuCommand::CopyRelativePath => Action::CopyRelativePath,
             MenuCommand::CopyAsPrompt => Action::CopyAsPrompt,
             MenuCommand::CopyReference => Action::CopyReference,
+            MenuCommand::CopyGitWebLink => Action::CopyGitWebLink,
+            MenuCommand::OpenGitWebLink => Action::OpenGitWebLink,
             MenuCommand::Rename => Action::RenameFile,
             MenuCommand::Delete => Action::DeleteFile,
             MenuCommand::Save => Action::Save,

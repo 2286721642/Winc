@@ -261,6 +261,8 @@ impl App {
             }
             CopyKeyPath => self.copy_key_path(),
             CopyReference => self.copy_reference(false),
+            CopyGitWebLink => self.copy_or_open_file_web_link(true),
+            OpenGitWebLink => self.copy_or_open_file_web_link(false),
             CopyAbsoluteReference => self.copy_reference(true),
             OpenInTerminal => {
                 let target = self.shortcut_target();

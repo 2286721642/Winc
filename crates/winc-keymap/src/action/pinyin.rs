@@ -98,6 +98,8 @@ impl Action {
             CopyFileName => "fuzhiwenjianming fzwjm",
             CopyAsPrompt => "fuzhiweitishici fzwtsc",
             CopyReference => "fuzhidaimayinyong fzdmyy",
+            CopyGitWebLink => "fuzhicangkuwangyelianjie fzckwylj",
+            OpenGitWebLink => "zailiulanqizhongdakaicangkuwenjian zllqzdkckwj",
             CopyAbsoluteReference => "fuzhidaimayinyongjueduilujing fzdmyyjdlj",
             RevealInFinder => {
                 if cfg!(target_os = "macos") {

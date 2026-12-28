@@ -94,6 +94,8 @@ impl Action {
             | ClearRecent
             | OpenRecentFile
             | CopyReference
+            | CopyGitWebLink
+            | OpenGitWebLink
             | CopyAbsoluteReference => Group::File,
             Undo
             | Redo

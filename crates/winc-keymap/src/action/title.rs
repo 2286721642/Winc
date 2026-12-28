@@ -97,6 +97,8 @@ impl Action {
             CopyFileName => t!("cmd-copy-file-name"),
             CopyAsPrompt => t!("menu-copy-as-prompt"),
             CopyReference => t!("cmd-copy-reference"),
+            CopyGitWebLink => t!("cmd-copy-git-web-link"),
+            OpenGitWebLink => t!("cmd-open-git-web-link"),
             CopyAbsoluteReference => t!("cmd-copy-absolute-reference"),
             RevealInFinder => {
                 if cfg!(target_os = "macos") {

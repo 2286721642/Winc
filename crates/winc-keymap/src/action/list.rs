@@ -120,6 +120,8 @@ pub const ACTIONS: &[Action] = {
         CopyFileName,
         CopyAsPrompt,
         CopyReference,
+        CopyGitWebLink,
+        OpenGitWebLink,
         CopyAbsoluteReference,
         RevealInFinder,
         CopyActivePath,

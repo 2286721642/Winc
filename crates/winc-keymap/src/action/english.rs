@@ -95,6 +95,8 @@ impl Action {
             CopyFileName => "Copy File Name",
             CopyAsPrompt => "Copy as Prompt",
             CopyReference => "Copy Reference",
+            CopyGitWebLink => "Copy Repository Link",
+            OpenGitWebLink => "Open in Repository",
             CopyAbsoluteReference => "Copy Absolute Reference",
             RevealInFinder => "Reveal in File Explorer",
             CopyActivePath => "Copy Path of Active File",

@@ -141,6 +141,10 @@ pub enum Action {
     /// 将文件树中选中的文件或目录复制为提示词。
     CopyAsPrompt,
     CopyReference,
+    /// 复制当前文件及选中行在远程仓库中的网页链接（`HEAD` 永久链接）。
+    CopyGitWebLink,
+    /// 在浏览器中打开当前文件及选中行在远程仓库中的网页。
+    OpenGitWebLink,
     CopyAbsoluteReference,
     RevealInFinder,
     CopyActivePath,
