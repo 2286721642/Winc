@@ -25,11 +25,11 @@ enum Radix {
 
 /// 一行中找到的数。
 #[derive(Debug, Clone, Copy)]
-struct Found {
+pub(super) struct Found {
     /// 起点在行内的字符偏移，含负号与前缀。
-    start: usize,
+    pub(super) start: usize,
     /// 终点（不含）在行内的字符偏移。
-    end: usize,
+    pub(super) end: usize,
     /// 进制。
     radix: Radix,
     /// 是否带负号。
@@ -39,7 +39,7 @@ struct Found {
 }
 
 /// 在 `chars`（一行的全部字符）中找到下标 `col` 处或其后的数。
-fn find(chars: &[char], col: usize) -> Option<Found> {
+pub(super) fn find(chars: &[char], col: usize) -> Option<Found> {
     let get = |i: usize| chars.get(i).copied();
     let digit = |i: usize, radix: u32| get(i).is_some_and(|c| c.is_digit(radix));
     let prefixed = |i: usize, letters: [char; 2], radix: u32| {
@@ -133,7 +133,7 @@ fn find(chars: &[char], col: usize) -> Option<Found> {
 }
 
 /// 返回把 `found` 加上（`subtract` 为假）或减去 `by` 之后的写法；`old` 是原来的写法。
-fn changed(found: Found, old: &[char], by: u64, subtract: bool) -> String {
+pub(super) fn changed(found: Found, old: &[char], by: u64, subtract: bool) -> String {
     let mut negative = found.negative;
     let subtract = subtract != negative;
     let mut value = if subtract {

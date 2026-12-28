@@ -26,4 +26,5 @@ pub use host::{Query, Scroll};
 pub use key::{Code, Key, Mods, Named, notation};
 pub use parser::{Body, Command, Movement, Outcome, Parser, Target};
 pub use register::{Clipboard, Registers};
-pub use vim::{Mapped, Mapping, Options, Prompt, Shared, Vim, VisualKind, option_list};
+pub use vim::{Filter, Mapped, Mapping, Options, Prompt, Shared, Vim, VisualKind};
+pub use vim::{helix_app_commands, helix_defines, option_list};

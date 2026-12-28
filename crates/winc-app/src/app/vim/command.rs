@@ -236,6 +236,7 @@ impl App {
         let kind = match prompt {
             Prompt::Search { forward } => PromptKind::VimSearch { forward },
             Prompt::Command => PromptKind::VimCommand,
+            Prompt::Filter(filter) => PromptKind::VimFilter(filter),
         };
         if let Some(state) = &mut self.vim {
             let prefill = state.vim.prompt_prefill().to_owned();

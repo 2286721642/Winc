@@ -8,6 +8,7 @@ mod block;
 mod edit;
 mod ex;
 mod global;
+mod helix;
 mod insert;
 mod macros;
 mod map;
@@ -22,6 +23,7 @@ mod substitute;
 mod surround;
 mod view;
 
+pub use helix::{Filter, helix_app_commands, helix_defines};
 pub use map::{Mapped, Mapping};
 pub(crate) use options::option_names;
 pub use options::{Options, option_list};
@@ -109,6 +111,8 @@ pub struct Shared {
     last_find: Option<Find>,
     /// 上一次修改。
     repeat: Option<Repeat>,
+    /// Helix 键位的上一次插入：进入的命令与输入。
+    helix_insert: Option<(helix::How, Vec<Input>)>,
     /// 上一次查找。
     search: Option<search::Searched>,
     /// 查找历史，从旧到新排列。
@@ -212,6 +216,8 @@ pub struct Vim {
     ex_last: bool,
     /// 等待映射的后续按键期间保存的按键，以及各按键是否已显示在文本里。
     mapped: Vec<(Key, bool)>,
+    /// Helix 键位的状态。
+    helix: helix::Helix,
 }
 
 impl Default for Vim {
@@ -251,6 +257,7 @@ impl Default for Vim {
             held: None,
             ex_last: true,
             mapped: Vec::new(),
+            helix: helix::Helix::default(),
         }
     }
 }
@@ -280,7 +287,7 @@ impl Vim {
 
     /// 下一个按键是否为写入文本或在行内查找的字符，而不是命令。
     pub fn awaits_text(&self) -> bool {
-        self.parser.awaits_text()
+        self.parser.awaits_text() || self.helix.awaits_text()
     }
 
     /// 是否正在插入模式中执行一条普通模式的命令：命令结束后回到插入模式，期间光标可以停在
@@ -296,6 +303,9 @@ impl Vim {
 
     /// 返回未完成命令已输入的按键，用于显示。
     pub fn pending(&self) -> &[Key] {
+        if self.helix.on && self.mode != Mode::Insert {
+            return self.helix.pending();
+        }
         self.parser.pending()
     }
 
@@ -303,6 +313,10 @@ impl Vim {
     pub fn caret(&self, host: &impl Host) -> usize {
         match self.visual {
             Some(visual) => visual.cursor.min(host.text().end_pos()),
+            None if self.helix.on && self.mode != Mode::Insert => {
+                let text = host.text();
+                helix::cursor(text, host.selection().clamped(text.end_pos()))
+            }
             None => host.selection().head,
         }
     }
@@ -379,6 +393,9 @@ impl Vim {
         if self.mode == Mode::Insert {
             return self.insert_key(shared, host, key);
         }
+        if self.helix.on {
+            return self.helix_key(shared, host, key);
+        }
         let handled = match self.parser.feed(self.mode, key) {
             Outcome::Pending => return true,
             Outcome::Command(command) => {
@@ -421,6 +438,7 @@ impl Vim {
     /// 丢弃未完成的命令；焦点离开编辑区时调用。
     pub fn cancel_pending(&mut self) {
         self.parser.reset();
+        self.helix.cancel();
         self.mapped.clear();
     }
 
@@ -461,6 +479,7 @@ impl Vim {
         self.context = None;
         self.change_index = None;
         self.last_visual = None;
+        self.helix.detach();
         self.mode = Mode::Normal;
         // 可视模式的选区收回为光标，否则下一次同步会重新进入可视模式。
         match self.visual.take() {
@@ -489,6 +508,7 @@ impl Vim {
         self.replayed = None;
         self.owned = false;
         self.visual = None;
+        self.helix.detach();
         self.mode = Mode::Normal;
         self.shown = None;
     }
@@ -502,6 +522,9 @@ impl Vim {
         let selection = host.selection();
         if self.mode == Mode::Insert || self.shown == Some(selection) {
             return;
+        }
+        if self.helix.on {
+            return self.helix_sync(host);
         }
         // 选区被其他操作改动：逐处确认到此结束。
         if self.confirm.take().is_some() {

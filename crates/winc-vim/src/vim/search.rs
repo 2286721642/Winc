@@ -6,7 +6,7 @@
 
 use winc_core::Lines;
 
-use super::{Shared, Vim, Visual, VisualKind};
+use super::{Shared, Vim, Visual, VisualKind, helix::Filter};
 use crate::command::{Mode, Motion};
 use crate::host::{Host, Message, Query};
 use crate::key::{Key, Named};
@@ -23,7 +23,7 @@ const MAX_HISTORY: usize = 100;
 /// 一次查找中依次检查的匹配数上限（处）；超过时按找不到处理。
 ///
 /// 取自调参：限制次数很大或同一行上匹配极多时的耗时。
-const MAX_MATCHES: usize = 10_000;
+pub(super) const MAX_MATCHES: usize = 10_000;
 
 /// 查找之后光标相对匹配的偏移。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -59,6 +59,8 @@ pub enum Prompt {
     },
     /// 命令行；预填的文本见 [`Vim::prompt_prefill`]。
     Command,
+    /// Helix 键位按匹配改动选区的模式。
+    Filter(Filter),
 }
 
 /// 等待输入期间保存的状态。
@@ -168,7 +170,7 @@ fn key<H: Host>(host: &H, found: (usize, usize), by_end: bool) -> usize {
 
 /// 返回起点不小于 `from`（`forward` 为真）或小于 `from` 的最近一处匹配；起点不在字素边界上，
 /// 或以字面字符结尾而终点不在字素边界上的匹配不算（组合字符属于其前的字符）。
-fn find<H: Host>(
+pub(super) fn find<H: Host>(
     host: &mut H,
     query: &Query,
     from: usize,
@@ -256,7 +258,7 @@ impl Shared {
     }
 
     /// 把 `text` 记入查找历史；已有相同的一条时移到最后。
-    fn remember_search(&mut self, text: &str) {
+    pub(super) fn remember_search(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
@@ -331,6 +333,9 @@ impl Vim {
         if self.cmdline {
             return Some(Prompt::Command);
         }
+        if let Some(asking) = &self.helix.asking {
+            return Some(asking.prompt);
+        }
         self.prompt.map(|pending| Prompt::Search {
             forward: pending.forward,
         })
@@ -402,12 +407,15 @@ impl Vim {
 
     /// 输入过程中调用：把光标移到 `text` 的第一处匹配上；没有匹配时回到输入开始时的位置。
     pub fn prompt_preview(&mut self, shared: &Shared, host: &mut impl Host, text: &str) {
-        let Some(pending) = self.prompt else {
-            return;
-        };
         if !shared.options.incsearch {
             return;
         }
+        if self.helix.on {
+            return self.helix_preview(host, text);
+        }
+        let Some(pending) = self.prompt else {
+            return;
+        };
         let separator = if pending.forward { '/' } else { '?' };
         let (pattern, _) = split(text, separator);
         let found = (!pattern.is_empty())
@@ -435,8 +443,11 @@ impl Vim {
 
     /// 放弃输入：光标回到输入开始时的位置，命令不执行。
     pub fn prompt_cancel(&mut self, host: &mut impl Host) {
-        if self.prompt.is_some() || self.cmdline {
+        if self.prompt().is_some() {
             self.record_line(None);
+        }
+        if let Some(asking) = self.helix.asking.take() {
+            self.helix_restore(host, &asking);
         }
         self.cmdline = false;
         self.line.clear();
@@ -448,6 +459,7 @@ impl Vim {
     /// 放弃输入，光标留在当前的位置；输入框被其他操作关闭时调用。
     pub fn prompt_abandon(&mut self) {
         self.prompt = None;
+        self.helix.asking = None;
         self.cmdline = false;
         self.line.clear();
     }
@@ -500,6 +512,9 @@ impl Vim {
             self.command_line(shared, host, text);
             self.resume_if_done(host);
             return;
+        }
+        if self.helix.on {
+            return self.helix_submit(shared, host, text);
         }
         let Some(pending) = self.prompt.take() else {
             return;
