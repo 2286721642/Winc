@@ -596,6 +596,10 @@ impl Contributions {
                                 .take(room)
                                 .map(|(i, _)| (plugin.id.clone(), i)),
                         );
+                        (out.interface.project_files).extend(
+                            (code.pages.iter())
+                                .flat_map(|page| page.project_files.iter().flatten().cloned()),
+                        );
                         if code.formatting.is_some() {
                             out.code_formatters.push(plugin.id.clone());
                         }

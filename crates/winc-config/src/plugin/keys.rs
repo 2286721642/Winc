@@ -488,7 +488,16 @@ pub const BINARY_TARGETS: &[&str] = &[
 pub const BINARY_FIELDS: &[&str] = &["url", "sha256", "size"];
 
 /// 页面条目的键。
-pub const PAGE_FIELDS: &[&str] = &["id", "title", "opens", "where", "icon", "preview"];
+pub const PAGE_FIELDS: &[&str] = &[
+    "id",
+    "title",
+    "opens",
+    "openWithOnly",
+    "where",
+    "when",
+    "icon",
+    "preview",
+];
 
 /// 页面 `where` 的取值。
 pub const PAGE_PLACES: &[&str] = &["tab", "sidebar", "section", "panel", "dock", "preview"];

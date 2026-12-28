@@ -1771,6 +1771,35 @@
               ]
             }
           }
+        },
+        {
+          "if": {
+            "required": [
+              "openWithOnly"
+            ]
+          },
+          "then": {
+            "required": [
+              "opens"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "when"
+            ]
+          },
+          "then": {
+            "required": [
+              "where"
+            ],
+            "properties": {
+              "where": {
+                "const": "sidebar"
+              }
+            }
+          }
         }
       ],
       "properties": {
@@ -1792,6 +1821,21 @@
             "type": "string",
             "minLength": 1,
             "pattern": "^[^/\\\\:]+$"
+          }
+        },
+        "openWithOnly": {
+          "description": "true lists the page in Open With for the files that match opens without making it their default viewer. The user can still choose it as the default for an extension. Only with opens.",
+          "type": "boolean"
+        },
+        "when": {
+          "description": "Condition for showing the page in the sidebar's view switcher. Only for sidebar pages.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "projectFiles": {
+              "description": "Paths in the project folder, at least one of which must exist. * matches any text within a segment.",
+              "$ref": "#/$defs/stringList"
+            }
           }
         },
         "where": {
