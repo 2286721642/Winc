@@ -37,7 +37,7 @@ pub(super) struct Pending {
     pub(super) plugin: String,
     id: u64,
     pub(super) tab: DocumentId,
-    file: PathBuf,
+    pub(super) file: PathBuf,
     to: Option<PathBuf>,
     version: u64,
     local_revision: u64,
@@ -80,6 +80,11 @@ impl Pending {
         self.token
             .as_ref()
             .map(|_| self.to.as_deref().unwrap_or(&self.file))
+    }
+
+    /// 是否持有保存凭据 `token`。
+    pub(super) fn holds(&self, token: &str) -> bool {
+        self.token.as_deref() == Some(token)
     }
 
     /// 保存标识、所属进程、文件和有效期必须同时匹配。

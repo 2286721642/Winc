@@ -554,8 +554,14 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "winc/revert",
                     "page tab path remote version view snapshot content",
                 ),
-                ("winc/readFile", "offset length tab staged unsaved"),
-                ("winc/writeFile", "offset length saveToken"),
+                (
+                    "winc/readFile",
+                    "offset length range tab staged unsaved changed",
+                ),
+                (
+                    "winc/writeFile",
+                    "offset length saveToken edits edits.offset edits.length edits.base64",
+                ),
                 ("winc/keepChanges", "paths"),
                 ("winc/rejectChanges", "paths"),
                 (

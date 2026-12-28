@@ -20,6 +20,7 @@ use crate::app::plugins::pages::DiskVersion;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 mod content;
+mod ranges;
 #[cfg(test)]
 mod tests;
 mod writes;
@@ -77,6 +78,10 @@ pub(super) enum HostRequest {
     Read(FileRef, Option<Chunk>, Option<DocumentId>, bool),
     /// `winc/writeFile`：位置与要写入的内容。
     Write(FileRef, Vec<u8>, Option<Chunk>, Option<String>),
+    /// 按范围读取的 `winc/readFile`。
+    Range(FileRef, ranges::Range, Option<DocumentId>),
+    /// 以局部改动保存的 `winc/writeFile`：位置、改动与保存凭据。
+    Patch(FileRef, Vec<fs::Patch>, String),
 }
 
 /// 请求失败时的错误码和说明。
@@ -344,6 +349,9 @@ pub(super) fn read_file(params: &Json) -> Result<Request, Reason> {
                 })
         })
         .transpose()?;
+    if let Some(range) = ranges::range(params)? {
+        return Ok(Request::Host(HostRequest::Range(file, range, tab)));
+    }
     Ok(Request::Host(HostRequest::Read(
         file,
         chunk(params, "winc/readFile", None)?,
@@ -375,6 +383,9 @@ pub(super) fn write_file(params: &Json) -> Result<Request, Reason> {
     let file = read_file_ref(params, method, None)?;
     if let Some(request) = super::buffers::plain_write(params, &file) {
         return Ok(request);
+    }
+    if params.get("edits").is_some() {
+        return ranges::patches(params, file);
     }
     let data = match (params.get("text"), params.get("base64")) {
         (Some(Json::String(text)), None) => text.as_bytes().to_vec(),
@@ -568,13 +579,14 @@ impl PageFile {
         data: Option<&[u8]>,
         access: &fs::FileAccess<'_>,
     ) -> Result<Vec<u8>, Failure> {
+        let data = data.map(ranges::Data::Whole);
         self.complete(path, data, access, self.ordinary.as_deref())
     }
 
     fn complete(
         &self,
         path: &Path,
-        data: Option<&[u8]>,
+        data: Option<ranges::Data<'_>>,
         access: &fs::FileAccess<'_>,
         ordinary: Option<&writes::Ordinary>,
     ) -> Result<Vec<u8>, Failure> {
@@ -594,21 +606,21 @@ impl PageFile {
         };
         let result = if let Some(disk) = &self.disk {
             let mut version = disk.try_lock().map_err(|_| busy(1))?;
-            if let Some(bytes) = data {
+            if let Some(data) = data {
                 version.write(path, &access, |meta| {
-                    access.write_excluding(path, bytes, Some(meta), &self.protected)
+                    data.publish(path, meta, &self.protected, &access)
                 })
             } else if version.unread() {
                 let mut meta = None;
-                let result = access.transfer_checked(path, data, &mut meta);
+                let result = access.transfer_checked(path, None, &mut meta);
                 if result.is_ok() {
                     version.record_read(meta, false);
                 }
                 result
             } else {
-                access.transfer(path, data)
+                access.transfer(path, None)
             }
-        } else if let Some(bytes) = data {
+        } else if let Some(ranges::Data::Whole(bytes)) = data {
             ordinary
                 .ok_or_else(denied)?
                 .write(path, bytes, &self.protected, &access)
@@ -751,7 +763,7 @@ impl Transfers {
                 drop(pending);
                 page.complete(
                     path,
-                    Some(&complete.bytes),
+                    Some(ranges::Data::Whole(&complete.bytes)),
                     access,
                     complete.ordinary.as_deref(),
                 )?;
@@ -1028,6 +1040,7 @@ impl App {
         let grants = Arc::clone(&code.grants);
         let folder = code.launch.folder.clone();
         let staged = matches!(request, HostRequest::Read(_, _, _, true));
+        let (mut range, mut patches) = (None, None);
         let (file, write, chunk, tab) = match request {
             HostRequest::Run(run) => {
                 let place = match self.code_run_place(run.cwd.as_ref()) {
@@ -1081,6 +1094,14 @@ impl App {
             HostRequest::Write(file, data, chunk, token) => {
                 (file, Some((data, token)), chunk, None)
             }
+            HostRequest::Range(file, part, tab) => {
+                range = Some(part);
+                (file, None, None, tab)
+            }
+            HostRequest::Patch(file, edits, token) => {
+                patches = Some(edits);
+                (file, Some((Vec::new(), Some(token))), None, None)
+            }
         };
         let path = match self.code_reach(&file) {
             Ok(path) => path,
@@ -1095,6 +1116,14 @@ impl App {
         let deadline = Instant::now() + FILE_TIMEOUT;
         // 用户放下或选中的文件只能读取，且只限这个确切的路径。
         let granted = write.is_none() && self.code_user_file(plugin, &path);
+        let patches = match patches.zip(write.as_ref().and_then(|(_, token)| token.as_deref())) {
+            Some((edits, token)) => match self.patch_source(plugin, token) {
+                Ok(source) => Some((edits, source)),
+                Err(error) => return self.code_answer(plugin, id, method, Err(error)),
+            },
+            None => None,
+        };
+        let rebase = tab.is_some_and(|tab| self.page_may_rebase(tab));
         let (data, page) = match write {
             Some((data, token)) => (
                 Some(data),
@@ -1143,6 +1172,18 @@ impl App {
                     deadline,
                     cancelled: &|| cancel.is_cancelled() || !bound.valid(),
                 };
+                let whole = fs::FileAccess {
+                    limit: i64::MAX as usize,
+                    ..access
+                };
+                if let Some(range) = range {
+                    return page.range(&path, range, rebase, &whole).map(Payload::File);
+                }
+                if let Some((edits, source)) = patches {
+                    return page
+                        .patch(&path, &edits, &source, &whole)
+                        .map(Payload::File);
+                }
                 if let Some(chunk) = chunk {
                     return transfers
                         .ok_or_else(denied)?
