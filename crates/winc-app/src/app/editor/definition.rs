@@ -219,8 +219,7 @@ impl App {
                     row.indent
                 }
                 None => {
-                    let name = winc_editor::display_name(&place.path);
-                    let language = self.editor.detect_language(&name);
+                    let language = self.editor.detect_language(&place.path);
                     return winc_syntax::highlight_block(language, &place.preview)
                         .into_iter()
                         .next()
@@ -910,6 +909,8 @@ impl App {
 
     /// 按输入框的文字筛选列表：路径或所在行的内容包含输入的文字（不区分大小写）即保留。
     pub(in crate::app) fn places_refresh(&mut self) {
+        // 筛选或移除后，可见行与书签的对应关系已改变，不能继续使用上一帧的按钮。
+        self.hits.picker_parts.clear();
         let query = self.overlays.picker.input.text().trim().to_lowercase();
         let Some(places) = self.overlays.picker.places() else {
             return;

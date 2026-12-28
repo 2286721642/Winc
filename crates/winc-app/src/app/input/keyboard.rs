@@ -72,7 +72,9 @@ impl App {
     pub(in crate::app) fn on_key(&mut self, event: &KeyEvent) {
         let composed = ime::composed_with_space(event, self.pointer.modifiers);
         let event = composed.as_ref().unwrap_or(event);
+        self.input.repeating_key = event.repeat;
         self.key_pressed(event);
+        self.input.repeating_key = false;
         self.sweep_ghost_text();
         self.settle_tree();
         if self.plugins.is_some()
@@ -221,8 +223,8 @@ impl App {
         if self.snippet.is_some() && self.snippet_key(&event.logical_key) {
             return;
         }
-        // 链接地址的补全列表开着时，选择、写入和关掉列表的键先给它。
-        if self.suggest_key(&event.logical_key)
+        // 补全列表打开时，先交给它处理选择、写入和关闭。
+        if self.pointer.modifiers.is_empty() && self.suggest_key(&event.logical_key)
             || matches!(event.logical_key, Key::Named(NamedKey::Escape))
                 && self.dismiss_editor_completion_on_escape()
         {
@@ -537,6 +539,7 @@ impl App {
             None => self.lookup_shortcut(stroke, None),
         };
         match lookup {
+            Lookup::Run(actions) if self.suggest_shortcut(stroke, &actions) => true,
             Lookup::Run(actions)
                 if self.focus == Focus::Terminal
                     && self.run_terminal_shortcut(stroke, &actions) =>

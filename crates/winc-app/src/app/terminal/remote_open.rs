@@ -50,6 +50,13 @@ impl App {
         self.terminal_pane(id)?.remote_target.clone()
     }
 
+    /// 文件和网址打开请求只来自安装了集成脚本的 Unix 远端终端。
+    fn terminal_open_target(&self, id: u16) -> Option<winc_backend::Target> {
+        self.terminal_remote_target(id).filter(|target| {
+            !winc_backend::remote::host(target).is_some_and(winc_backend::remote::Host::is_windows)
+        })
+    }
+
     /// 终端报告的绝对路径属于启动时连接的主机。独立远端终端用自己的目录解析相对路径。
     pub(in crate::app) fn terminal_root(&self, id: u16) -> Option<PathBuf> {
         let pane = self.terminal_pane(id)?;
@@ -110,14 +117,11 @@ impl App {
         line: u64,
         col: u64,
     ) {
-        let Some(target) = self.terminal_remote_target(id) else {
+        let Some(target) = self.terminal_open_target(id) else {
             return;
         };
         // 辅助进程已校验路径；主程序仍逐项核对，不依赖对端的实现。
-        if !winc_pty::protocol::is_remote_open_path(path)
-            || winc_backend::remote::host(&target)
-                .is_some_and(winc_backend::remote::Host::is_windows)
-        {
+        if !winc_pty::protocol::is_remote_open_path(path) {
             return;
         }
         // 连接已断开时不打开：否则会留下一个无法读取的空标签页。
@@ -148,23 +152,11 @@ impl App {
     ///
     /// 来源终端不是 Unix 远端终端（SSH、容器、WSL）或网址不合法时忽略请求。
     pub(super) fn terminal_open_url(&mut self, id: u16, url: &str) {
-        let Some(target) = self.terminal_remote_target(id) else {
-            return;
-        };
-        if !winc_pty::protocol::is_remote_open_url(url)
-            || winc_backend::remote::host(&target)
-                .is_some_and(winc_backend::remote::Host::is_windows)
+        if let Some(target) = self.terminal_open_target(id)
+            && winc_pty::protocol::is_remote_open_url(url)
         {
-            return;
+            self.open_url_for_target(Some(target), url);
+            self.request_redraw();
         }
-        if !self.open_remote_url(target, url)
-            && let Err(error) = crate::system::open_url(url)
-        {
-            self.notify(
-                NoticeKind::Error,
-                winc_i18n::t!("terminal-link-open-failed", error = error.to_string()),
-            );
-        }
-        self.request_redraw();
     }
 }

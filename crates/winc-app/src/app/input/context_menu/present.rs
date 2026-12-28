@@ -27,6 +27,7 @@ impl App {
         {
             return;
         }
+        let mut menu_paths = Vec::new();
         let entries = match &target {
             MenuTarget::PageCopy(..) => vec![MenuEntry::Item(MenuCommand::Copy, true)],
             MenuTarget::PageImage(..) => vec![MenuEntry::Item(MenuCommand::CopyImage, true)],
@@ -169,6 +170,13 @@ impl App {
                 tool_menu(task, id, auto, global, install, removal)
             }
             MenuTarget::Project => {
+                menu_paths = self
+                    .state
+                    .recent
+                    .iter()
+                    .take(winc_config::RECENT_IN_MENU)
+                    .cloned()
+                    .collect();
                 let root = self.session_path();
                 let current = root.and_then(|r| self.state.recent.iter().position(|p| p == r));
                 let mut menu: Vec<MenuEntry> = Vec::new();
@@ -211,9 +219,9 @@ impl App {
                     .as_ref()
                     .is_some_and(|w| w.multi_selected()) =>
             {
-                let targets = self.tree_targets();
+                menu_paths = self.tree_targets();
                 let remote =
-                    !targets.is_empty() && targets.iter().all(|p| winc_backend::is_remote(p));
+                    !menu_paths.is_empty() && menu_paths.iter().all(|p| winc_backend::is_remote(p));
                 tree_selection_menu(self.tree_selected_files().len(), remote)
             }
             MenuTarget::Tree(path) => {
@@ -384,15 +392,22 @@ impl App {
                 menu
             }
             // 可编辑的预览：选区即文档的选区，剪切、复制、粘贴按编辑区的方式处理。
-            MenuTarget::Markdown(link) if self.markdown_live() => {
-                let selected = self
-                    .editor
-                    .active()
-                    .is_some_and(|d| !d.selection.is_empty());
+            MenuTarget::Markdown {
+                link,
+                live: Some(selection),
+                reference,
+                ..
+            } => {
+                let selected = !selection.is_empty();
                 let mut menu = self.markdown_link_menu_for(link.as_ref());
                 menu.extend([
                     MenuEntry::Item(MenuCommand::Cut, selected),
                     MenuEntry::Item(MenuCommand::Copy, selected),
+                ]);
+                if reference.is_some() {
+                    menu.push(MenuEntry::Item(MenuCommand::CopyReference, true));
+                }
+                menu.extend([
                     MenuEntry::Item(MenuCommand::Paste, true),
                     MenuEntry::Item(MenuCommand::PastePlain, true),
                     MenuEntry::Separator,
@@ -443,12 +458,17 @@ impl App {
                 ]);
                 menu
             }
-            MenuTarget::Markdown(link) => {
+            MenuTarget::Markdown {
+                link, reference, ..
+            } => {
                 let mut menu = self.markdown_link_menu_for(link.as_ref());
-                let has_selection = self.markdown_selected_text().is_some();
+                let has_selection = self.markdown_selected_range().is_some();
                 menu.push(MenuEntry::Item(MenuCommand::Copy, has_selection));
                 if self.markdown_selected_source().is_some() {
                     menu.push(MenuEntry::Item(MenuCommand::CopyMarkdown, true));
+                }
+                if reference.is_some() {
+                    menu.push(MenuEntry::Item(MenuCommand::CopyReference, true));
                 }
                 menu.push(MenuEntry::Item(MenuCommand::SelectAll, true));
                 if has_selection {
@@ -1235,14 +1255,14 @@ impl App {
             // 块把手菜单在可编辑的预览里弹出，键位按 Markdown 的算，写作命令的快捷键被关掉时
             // （分栏模式下 `markdown.shortcuts = false`）这些键不生效，菜单右侧也就不显示它们。
             MenuTarget::MarkdownBlock(..) if self.markdown_keys() => Context::Markdown,
-            MenuTarget::Editor(_) | MenuTarget::Markdown(_) if self.markdown_keys() => {
+            MenuTarget::Editor(_) | MenuTarget::Markdown { .. } if self.markdown_keys() => {
                 Context::Markdown
             }
             MenuTarget::Editor(_)
             | MenuTarget::PageCopy(..)
             | MenuTarget::Diff(..)
             | MenuTarget::DiffGutter(..)
-            | MenuTarget::Markdown(_)
+            | MenuTarget::Markdown { .. }
             | MenuTarget::MarkdownBlock(..)
             | MenuTarget::LogCommit(_)
             | MenuTarget::LogCommits(_) => Context::Editor,
@@ -1365,16 +1385,6 @@ impl App {
         } else {
             Vec::new()
         };
-        let recent = if target == MenuTarget::Project {
-            self.state
-                .recent
-                .iter()
-                .take(winc_config::RECENT_IN_MENU)
-                .cloned()
-                .collect()
-        } else {
-            Vec::new()
-        };
         let log_root = match target {
             MenuTarget::LogCommit(_) | MenuTarget::LogCommits(_) | MenuTarget::LogFile(..) => {
                 self.active_log_root().map(Path::to_owned)
@@ -1391,7 +1401,7 @@ impl App {
             branches,
             stashes,
             tags,
-            recent,
+            paths: menu_paths,
             popup: None,
         });
         self.set_hover(Hover::None);

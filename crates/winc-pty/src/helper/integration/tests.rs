@@ -86,12 +86,13 @@ fn wsl_and_container_shells_get_a_nonce_without_rewriting_other_commands() {
 fn a_remote_shell_gets_a_fresh_nonce_in_its_command() {
     let command = |text: &str| vec![b"-t".to_vec(), b"host".to_vec(), text.as_bytes().to_vec()];
     // 只换最后一处：目录名里恰好有这个记号时不动它。
-    let mut args = command("cd '/a @WINC_NONCE@' && exec sh -c 'x' winc @WINC_NONCE@ 1");
+    let mut args =
+        command("cd '/@WINC_BROWSER_NONCE@/@WINC_NONCE@' && exec sh -c 'x' winc @WINC_NONCE@ 1");
     let nonces = inject_remote(b"/usr/bin/ssh", &mut args).unwrap();
     assert_eq!(nonces.nonce.len(), 32);
     assert_eq!(nonces.browser, None);
     let expected = format!(
-        "cd '/a @WINC_NONCE@' && exec sh -c 'x' winc {} 1",
+        "cd '/@WINC_BROWSER_NONCE@/@WINC_NONCE@' && exec sh -c 'x' winc {} 1",
         nonces.nonce
     );
     assert_eq!(args[2], expected.as_bytes());

@@ -123,13 +123,7 @@ fn prepare(
         );
         return None;
     }
-    let nonce = match nonce() {
-        Ok(nonce) => nonce,
-        Err(error) => {
-            eprintln!("winc-pty: 无法生成 shell 集成的随机数：{error}");
-            return None;
-        }
-    };
+    let nonce = nonce()?;
     set(env, b"WINC_NONCE", nonce.clone().into_bytes());
     let path = |relative: &str| [shown, b"/", relative.as_bytes()].concat();
 
@@ -165,9 +159,9 @@ fn prepare(
     Some(nonce)
 }
 
-/// 远端终端注入的随机数：主随机数用于命令块和打开文件，网址随机数用于 `$BROWSER`。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteNonces {
+/// shell 集成的随机数。只有远端终端另有 `$BROWSER` 的随机数。
+#[derive(Debug, PartialEq, Eq)]
+pub struct Nonces {
     /// 命令块（OSC 133）与 `winc` 文件打开请求的随机数。
     pub nonce: String,
     /// `$BROWSER` 助手的独立随机数；命令里不含该记号时为 `None`。
@@ -180,7 +174,7 @@ pub struct RemoteNonces {
 ///
 /// 脚本已由 winc 经它自己的连接写到远端。命令里没有主记号（没有启用集成、脚本没有写好）时
 /// 不注入，返回 `None`。
-pub fn inject_remote(program: &[u8], args: &mut [Vec<u8>]) -> Option<RemoteNonces> {
+pub fn inject_remote(program: &[u8], args: &mut [Vec<u8>]) -> Option<Nonces> {
     let name = program
         .rsplit(|&b| b == b'/' || b == b'\\')
         .next()
@@ -204,39 +198,26 @@ pub fn inject_remote(program: &[u8], args: &mut [Vec<u8>]) -> Option<RemoteNonce
 }
 
 /// 把在远端运行的命令 `command` 中的随机数记号换成新生成的随机数并返回它们，见 [`inject_remote`]。
-pub fn set_remote_nonce(command: &mut Vec<u8>) -> Option<RemoteNonces> {
+pub fn set_remote_nonce(command: &mut Vec<u8>) -> Option<Nonces> {
     let mark = winc_pty::scripts::REMOTE_NONCE.as_bytes();
     let at = command.windows(mark.len()).rposition(|part| part == mark)?;
     let browser_mark = winc_pty::scripts::REMOTE_BROWSER_NONCE.as_bytes();
-    let browser_at = command
-        .windows(browser_mark.len())
-        .rposition(|part| part == browser_mark);
-    let main = match nonce() {
-        Ok(token) => token,
-        Err(error) => {
-            eprintln!("winc-pty: 无法生成 shell 集成的随机数：{error}");
-            return None;
-        }
-    };
+    // 启动脚本把两个记号放在一起。目录或其他参数中出现的同名字符串不参与替换。
+    let browser_at = command[..at]
+        .strip_suffix(b" ")
+        .and_then(|prefix| prefix.strip_suffix(browser_mark))
+        .filter(|prefix| prefix.is_empty() || prefix.ends_with(b" "))
+        .map(<[u8]>::len);
+    let main = nonce()?;
     let browser = match browser_at {
-        Some(_) => match nonce() {
-            Ok(token) => Some(token),
-            Err(error) => {
-                eprintln!("winc-pty: 无法生成网址打开的随机数：{error}");
-                return None;
-            }
-        },
+        Some(_) => Some(nonce()?),
         None => None,
     };
     command.splice(at..at + mark.len(), main.bytes());
-    if let Some(token) = &browser
-        && let Some(pos) = command
-            .windows(browser_mark.len())
-            .rposition(|part| part == browser_mark)
-    {
+    if let (Some(pos), Some(token)) = (browser_at, &browser) {
         command.splice(pos..pos + browser_mark.len(), token.bytes());
     }
-    Some(RemoteNonces {
+    Some(Nonces {
         nonce: main,
         browser,
     })
@@ -264,13 +245,7 @@ pub fn inject_wsl(
             return None;
         }
     }
-    let nonce = match nonce() {
-        Ok(nonce) => nonce,
-        Err(error) => {
-            eprintln!("winc-pty: 无法生成 shell 集成的随机数：{error}");
-            return None;
-        }
-    };
+    let nonce = nonce()?;
     set(env, b"WINC_NONCE", nonce.clone().into_bytes());
     args.extend(
         ["--exec", "sh", "-c", WSL_RUN, &text]
@@ -315,9 +290,11 @@ pub fn forward_to_wsl(env: &mut Env) {
 }
 
 /// 生成 128 位的随机数，写成 32 个十六进制数字的字符串。
-fn nonce() -> io::Result<String> {
-    let bytes = random_bytes()?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+fn nonce() -> Option<String> {
+    let bytes = random_bytes()
+        .inspect_err(|error| eprintln!("winc-pty: 无法生成 shell 集成的随机数：{error}"))
+        .ok()?;
+    Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[cfg(unix)]
