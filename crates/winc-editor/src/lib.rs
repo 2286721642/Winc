@@ -242,7 +242,13 @@ impl Editor {
     /// 新开的标签尚未读取（[`Document::pending`]），由调用方在后台读取（[`Editor::begin_load`]）。
     /// 换成文档路径的写法（[`Self::document_path`]）后与已打开文档相同时切换到已有标签。
     pub fn open_tab(&mut self, path: &Path) -> usize {
-        let index = self.open_pending(path);
+        let index = self.open_document_pending(path);
+        self.activate_document(index)
+    }
+
+    /// 新文档或其他窗格的文档须先加入当前标签栏，加入时下标可能改变。
+    fn activate_document(&mut self, index: usize) -> usize {
+        let index = self.bring(index);
         self.active = Some(index);
         index
     }
@@ -288,8 +294,7 @@ impl Editor {
     /// 使用已核对的文档路径打开标签，不再解析符号链接。
     pub fn open_resolved(&mut self, path: &Path) -> usize {
         let index = self.pending_at(path.to_owned(), None);
-        self.active = Some(index);
-        index
+        self.activate_document(index)
     }
 
     fn pending_at(&mut self, canonical: PathBuf, opened_path: Option<PathBuf>) -> usize {
