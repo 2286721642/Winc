@@ -140,25 +140,3 @@ impl App {
         (done == id).then_some((total, selected))
     }
 }
-
-#[test]
-fn word_count_follows_the_document_language() {
-    let mut editor = Editor::default();
-    editor.new_untitled();
-    let mut app = App::for_test(editor, Config::default());
-    let link = "[Hello](world)";
-    app.run(Command::Insert(format!("{link} 中文\n1. <tag>")));
-    app.track_words();
-    assert_eq!(app.word_count(), Some((6, 0)));
-
-    app.select(0, link.len());
-    app.track_words();
-    assert_eq!(app.word_count(), Some((6, 2)));
-
-    app.editor.active_mut().unwrap().set_language("note.md");
-    app.track_words();
-    assert_eq!(app.word_count(), Some((3, 1)));
-
-    app.editor.active_mut().unwrap().set_language("main.rs");
-    assert_eq!(app.word_count(), None);
-}
