@@ -131,22 +131,15 @@ impl App {
         })
     }
 
-    /// 返回用来匹配文件的查询：去掉粘贴的路径开头的工作区目录和 `./`，使绝对路径、相对路径都能
-    /// 匹配文件表。
+    /// 返回用来匹配文件的查询：去掉粘贴的路径开头的工作区目录和 `./`，附加目录换成其在
+    /// 文件表中的前缀，使绝对路径、相对路径都能匹配文件表。
     fn file_query(&self, query: &str) -> String {
         let query = query.trim();
-        let root = self.editor.root();
-        let relative = root.and_then(|root| match winc_backend::is_remote(root) {
-            true if query.starts_with('/') => {
-                let resolved = winc_backend::resolve(root, query)?;
-                winc_backend::relative_lossy(&resolved, root)
-            }
+        let index = &self.overlays.picker.index;
+        let relative = (self.editor.root()).and_then(|root| match winc_backend::is_remote(root) {
+            true if query.starts_with('/') => index.relative(&winc_backend::resolve(root, query)?),
             true => None,
-            false => Path::new(query)
-                .strip_prefix(root)
-                .ok()
-                .and_then(Path::to_str)
-                .map(str::to_owned),
+            false => index.relative(Path::new(query)),
         });
         let query = relative.as_deref().unwrap_or(query);
         let dotted = (query.strip_prefix("./")).or_else(|| query.strip_prefix(".\\"));
@@ -641,12 +634,16 @@ impl App {
         let (path, goto) = goto::split_typed(self.overlays.picker.input.text());
         let path = path.to_owned();
         self.overlays.picker.goto = goto;
+        // 本机的工作区文件不在文件表中（被忽略、刚创建）时也列出，`typed_path` 已确认它存在。
+        let index = &self.overlays.picker.index;
         let typed = match self.editor.root() {
-            Some(root) if winc_backend::is_remote(root) => remote_typed_path(root, &path),
-            _ => typed_path(&path, home_dir().as_deref()),
+            Some(root) if winc_backend::is_remote(root) => {
+                remote_typed_path(root, &path).filter(|file| index.indexed(file).is_none())
+            }
+            _ => typed_path(&path, home_dir().as_deref())
+                .filter(|file| index.indexed(file) != Some(true)),
         };
-        if let Some(file) = typed.filter(|file| self.overlays.picker.index.indexed(file).is_none())
-        {
+        if let Some(file) = typed {
             let index = self.overlays.picker.index.outside(file);
             self.overlays.picker.hits = vec![index];
             self.overlays.picker.query.clear();

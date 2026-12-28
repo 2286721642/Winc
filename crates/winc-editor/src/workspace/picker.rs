@@ -722,7 +722,7 @@ impl FileIndex {
     }
 
     /// 返回绝对路径在工作区文件表中的显示路径，附加目录带有各自的前缀。
-    fn relative(&self, path: &Path) -> Option<String> {
+    pub fn relative(&self, path: &Path) -> Option<String> {
         let inside = |(label, folder): &(String, PathBuf)| {
             let relative = relative_in(folder, path)?;
             Some(format!("{label}/{relative}"))
