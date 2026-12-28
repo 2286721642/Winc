@@ -594,6 +594,9 @@ pub struct Config {
     pub fix_on_save: Option<bool>,
     /// 保存时由语言服务器整理导入（在修复之后、格式化之前），默认为否。
     pub organize_imports_on_save: Option<bool>,
+    /// 保存时按 LSP 代码操作类别执行的操作（`format.codeActionsOnSave`）：顶层字符串项作用于全部
+    /// 语言，顶层对象项按语言 id 覆盖（如 `"javascript": { "source.removeUnusedImports.ts": "explicit" }`）。
+    pub code_actions_on_save: CodeActionsOnSave,
     /// 各语言的修复命令，键是语言的 id。
     ///
     /// 没写的语言自动选择工具，值为 [`NO_TOOL`] 的语言不修复。
@@ -762,6 +765,74 @@ pub enum FolderDrop {
 impl FolderDrop {
     /// 全部取值，按设置菜单中的顺序排列。
     pub const ALL: [Self; 3] = [Self::Ask, Self::Add, Self::Open];
+}
+
+/// 保存时代码操作的触发时机（`format.codeActionsOnSave` 的值）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeActionOnSave {
+    /// 仅手动保存时执行（`"explicit"`）。
+    Explicit,
+    /// 手动保存与自动保存时都执行（`"always"`）。
+    Always,
+    /// 禁用该操作（`"never"`），可覆盖全局或旧开关。
+    Never,
+}
+
+impl CodeActionOnSave {
+    /// 配置中的写法。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Explicit => "explicit",
+            Self::Always => "always",
+            Self::Never => "never",
+        }
+    }
+
+    /// 按配置中的写法解析；不认识的返回 `None`。
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "explicit" => Some(Self::Explicit),
+            "always" => Some(Self::Always),
+            "never" => Some(Self::Never),
+            _ => None,
+        }
+    }
+}
+
+/// `format.codeActionsOnSave`：全局按操作类别配置，以及按语言 id 覆盖。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CodeActionsOnSave {
+    /// 适用于全部语言的代码操作类别 → 触发时机。
+    pub global: BTreeMap<String, CodeActionOnSave>,
+    /// 按语言 id 覆盖：语言 id →（代码操作类别 → 触发时机）。
+    pub languages: BTreeMap<String, BTreeMap<String, CodeActionOnSave>>,
+}
+
+impl CodeActionsOnSave {
+    /// 既没有全局项也没有语言覆盖。
+    pub fn is_empty(&self) -> bool {
+        self.global.is_empty() && self.languages.is_empty()
+    }
+
+    /// 合并用户配置与项目配置在 `language` 下生效的 `codeActionsOnSave` 映射：
+    /// 用户全局 → 用户语言覆盖 → 项目全局 → 项目语言覆盖，后者覆盖前者。
+    pub fn resolve(
+        user: &Self,
+        project: Option<&Self>,
+        language: &str,
+    ) -> BTreeMap<String, CodeActionOnSave> {
+        let mut merged = user.global.clone();
+        if let Some(overrides) = user.languages.get(language) {
+            merged.extend(overrides.iter().map(|(k, &v)| (k.clone(), v)));
+        }
+        if let Some(project) = project {
+            merged.extend(project.global.iter().map(|(k, &v)| (k.clone(), v)));
+            if let Some(overrides) = project.languages.get(language) {
+                merged.extend(overrides.iter().map(|(k, &v)| (k.clone(), v)));
+            }
+        }
+        merged
+    }
 }
 
 /// 大纲的位置（`editor.outlinePosition`）。

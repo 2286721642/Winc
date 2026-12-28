@@ -746,3 +746,51 @@ fn remote_default_server_dir_and_env_round_trip() {
     assert_eq!(reparsed.remote_server_dir, config.remote_server_dir);
     assert_eq!(reparsed.remote_env, config.remote_env);
 }
+
+#[test]
+fn code_actions_on_save_resolve_and_round_trip() {
+    let user_text = r#"{
+        "format": {
+            "codeActionsOnSave": {
+                "source.fixAll": "explicit",
+                "JavaScript": {
+                    "source.removeUnusedImports.ts": "always",
+                    "source.fixAll": "never"
+                }
+            }
+        }
+    }"#;
+    let (user, problems) = Config::parse(user_text);
+    assert!(problems.is_empty(), "{problems:?}");
+
+    let project_text = r#"{
+        "format": {
+            "codeActionsOnSave": {
+                "rust": { "source.fixAll": "never" }
+            }
+        }
+    }"#;
+    let (project, p_problems) = Config::parse(project_text);
+    assert!(p_problems.is_empty(), "{p_problems:?}");
+
+    let js = CodeActionsOnSave::resolve(
+        &user.code_actions_on_save,
+        Some(&project.code_actions_on_save),
+        "javascript",
+    );
+    assert_eq!(js.get("source.fixAll"), Some(&CodeActionOnSave::Never));
+    assert_eq!(
+        js.get("source.removeUnusedImports.ts"),
+        Some(&CodeActionOnSave::Always)
+    );
+    let rs = CodeActionsOnSave::resolve(
+        &user.code_actions_on_save,
+        Some(&project.code_actions_on_save),
+        "rust",
+    );
+    assert_eq!(rs.get("source.fixAll"), Some(&CodeActionOnSave::Never));
+
+    let (reparsed, reparsed_problems) = Config::parse(&user.to_json());
+    assert!(reparsed_problems.is_empty(), "{reparsed_problems:?}");
+    assert_eq!(reparsed.code_actions_on_save, user.code_actions_on_save);
+}

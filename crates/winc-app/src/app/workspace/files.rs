@@ -1307,7 +1307,11 @@ impl App {
                 continue;
             }
             self.deleted_told.remove(&id);
-            if candidate && doc.can_save_quietly() && !self.is_formatting(id) {
+            if candidate
+                && doc.can_save_quietly()
+                && !self.is_formatting(id)
+                && !self.start_auto_save_code_actions(id)
+            {
                 self.write_document_with(id, None, true, true);
             }
         }

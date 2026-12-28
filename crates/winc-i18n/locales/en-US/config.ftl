@@ -70,6 +70,7 @@ config-background-fit-invalid = { $name } must be fill, fit, stretch, or tile; i
 config-text-width-invalid = { $name } must be standard, wide, or full; ignored
 config-split-preview-position-invalid = { $name } must be right, left, bottom or top and was ignored
 config-outline-position-invalid = { $name } must be sidebar, bottom, or right and was ignored
+config-code-action-on-save-invalid = { $name } must be explicit, always, or never and was ignored
 config-language-invalid = { $name } must be auto, zh-CN, en-US, or another language tag; ignored
 config-not-integer = { $name } should be an integer (currently { $value }); ignored
 config-not-string = { $name } should be a string; ignored

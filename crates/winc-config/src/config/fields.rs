@@ -1256,6 +1256,14 @@ pub(super) const FORMAT: &[Field] = &[
     bool_field!("fixOnSave", fix_on_save),
     bool_field!("organizeImportsOnSave", organize_imports_on_save),
     Field {
+        key: "codeActionsOnSave",
+        hint: Hint::Object,
+        read: |config, value, name, problems| {
+            read_code_actions_on_save(value, name, &mut config.code_actions_on_save, problems)
+        },
+        write: |config| write_code_actions_on_save(&config.code_actions_on_save),
+    },
+    Field {
         key: "fixCommands",
         hint: Hint::Object,
         read: |config, value, name, problems| {
@@ -1480,4 +1488,83 @@ fn bracket_guides_json(guides: BracketGuides) -> Json {
         BracketGuides::Active => Json::String("active".to_owned()),
         BracketGuides::All => Json::Bool(true),
     }
+}
+
+/// 解析 `format.codeActionsOnSave`：
+/// - 值为字符串（`explicit` / `always` / `never`）时，键为全局 LSP 代码操作类别；
+/// - 值为对象时，键为语言 id（或显示名），内部为该语言的代码操作类别映射。
+fn read_code_actions_on_save(
+    value: &Json,
+    name: &str,
+    target: &mut CodeActionsOnSave,
+    problems: &mut Problems,
+) {
+    let Some(map) = value.as_object() else {
+        problems.push(t!("config-not-object", name = name));
+        return;
+    };
+    let read_mode = |val: &Json, full: &str, problems: &mut Problems| -> Option<CodeActionOnSave> {
+        match val.as_str().and_then(CodeActionOnSave::parse) {
+            Some(mode) => Some(mode),
+            None => {
+                problems.push(t!("config-code-action-on-save-invalid", name = full));
+                None
+            }
+        }
+    };
+    for (key, entry) in map {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let child_problems = &mut problems.key(key);
+        let full = format!("{name}.{key}");
+        match entry {
+            Json::Object(lang_map) => {
+                let Some(lang_id) = language_id(trimmed, name, true, child_problems) else {
+                    continue;
+                };
+                let bucket = target.languages.entry(lang_id).or_default();
+                for (kind, mode_val) in lang_map {
+                    let kind_trimmed = kind.trim();
+                    if kind_trimmed.is_empty() {
+                        continue;
+                    }
+                    let kind_problems = &mut child_problems.key(kind);
+                    let kind_full = format!("{full}.{kind}");
+                    if let Some(mode) = read_mode(mode_val, &kind_full, kind_problems) {
+                        bucket.insert(kind_trimmed.to_owned(), mode);
+                    }
+                }
+            }
+            other => {
+                if let Some(mode) = read_mode(other, &full, child_problems) {
+                    target.global.insert(trimmed.to_owned(), mode);
+                }
+            }
+        }
+    }
+    target.languages.retain(|_, actions| !actions.is_empty());
+}
+
+/// 把 `format.codeActionsOnSave` 写回配置。
+fn write_code_actions_on_save(actions: &CodeActionsOnSave) -> Option<Json> {
+    if actions.is_empty() {
+        return None;
+    }
+    let mut out = BTreeMap::new();
+    for (kind, &mode) in &actions.global {
+        out.insert(kind.clone(), Json::String(mode.as_str().to_owned()));
+    }
+    for (lang, entries) in &actions.languages {
+        if entries.is_empty() {
+            continue;
+        }
+        let mut inner = BTreeMap::new();
+        for (kind, &mode) in entries {
+            inner.insert(kind.clone(), Json::String(mode.as_str().to_owned()));
+        }
+        out.insert(lang.clone(), Json::Object(inner));
+    }
+    (!out.is_empty()).then_some(Json::Object(out))
 }
