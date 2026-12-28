@@ -50,6 +50,37 @@ fn span(line: usize, start: usize, end: usize) -> Range {
     }
 }
 
+/// 服务器没有给出目标时，RPC 的请求类型指向消息声明，跳过注释和其他 RPC 的类型引用。
+#[test]
+fn empty_lsp_definition_finds_the_proto_message() {
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.new_file();
+    let source = "message GetUserDetailReq {}
+        // message GetUserDetailReq {}
+        service User {
+          rpc Watch(stream GetUserDetailReq) returns (UserInfo);
+          rpc Get(GetUserDetailReq) returns (UserInfo);
+        }";
+    let name = "GetUserDetailReq";
+    let doc = app.editor.active_mut().unwrap();
+    doc.set_language("user.proto");
+    doc.execute(winc_editor::Command::Insert(source.into()), 20, 4);
+    doc.selection = winc_core::Selection::point(source.rfind(name).unwrap() + 1);
+
+    app.lsp_navigation_result(
+        test_server(),
+        Goal::Definition,
+        name.into(),
+        0,
+        PositionEncoding::Utf16,
+        Ok(Response::Definition(Vec::new())),
+    );
+
+    let selection = app.editor.active().unwrap().selection;
+    assert_eq!(selection.from(), source.find(name).unwrap());
+    assert_eq!(selection.to() - selection.from(), name.len());
+}
+
 #[test]
 fn lsp_definition_loads_a_pending_target() {
     let dir = tempfile::tempdir().unwrap();

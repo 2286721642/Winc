@@ -118,6 +118,8 @@ enum Check {
     None,
     /// 关键字引出的声明：所在的上下文只是提到名字时不算（[`only_names`]）。
     Keyword,
+    /// 只在 Protocol Buffers 文件中识别消息、服务、联合字段和 RPC 声明。
+    Protobuf,
     /// 名字之前的单词不是语句关键字（[`NOT_RETURN_TYPES`]）。
     Statement,
     /// 名字之前是类型：不是语句关键字（[`NOT_TYPES`]），也不是乘法 `a * b` 或按位与 `a & b`。
@@ -330,6 +332,19 @@ fn forms(name: &str, local: bool) -> Vec<(String, Form)> {
             },
         ));
     }
+    // 声明体可从下一行开始。字段的类型名即使与关键字同名，字段名之后也是 `=`。
+    for pattern in [
+        format!(r"\b(?:message|service|oneof)\s+(?P<NAME>{escaped})\s*(?:\{{|//|/\*|$)"),
+        format!(r"\brpc\s+(?P<NAME>{escaped})\s*(?:\(|//|/\*|$)"),
+    ] {
+        all.push((
+            pattern,
+            Form {
+                kind: Kind::Declaration,
+                check: Check::Protobuf,
+            },
+        ));
+    }
     all.push(enumerator_form(&escaped));
     all
 }
@@ -515,6 +530,9 @@ impl Finder {
     ) -> Option<Definition> {
         let (mut definition, check) = self.matched(line)?;
         match (check, definition.kind) {
+            (Check::Protobuf, _) if language.id != "protobuf" => None,
+            // `rpc Watch(stream Request)` 中的 Request 是类型引用。
+            (Check::CDeclaration, Kind::Parameter) if language.id == "protobuf" => None,
             // shell 的 `type name` 是查询命令的内建命令。
             (Check::Keyword, _)
                 if language.id == "shell" && line.trim_start().starts_with("type ") =>
@@ -572,9 +590,11 @@ impl Finder {
                         | "with"
                 )
             }),
-            Check::None | Check::UntypedFunction | Check::ReturnTypeAbove | Check::Enumerator => {
-                false
-            }
+            Check::None
+            | Check::Protobuf
+            | Check::UntypedFunction
+            | Check::ReturnTypeAbove
+            | Check::Enumerator => false,
         };
         if rejected {
             return None;
