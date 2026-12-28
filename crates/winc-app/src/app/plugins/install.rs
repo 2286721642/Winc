@@ -1390,13 +1390,8 @@ impl App {
                     };
                     if self.approval_at(&folder).as_ref() == Some(&approval) {
                         self.notify_plugin_permissions(&name, approval, pending);
-                    } else if let Some(plugins) = self.plugins.as_mut()
-                        && !plugins
-                            .deferred_permission_prompts
-                            .iter()
-                            .any(|(f, _)| f == &folder)
-                    {
-                        plugins.deferred_permission_prompts.push((folder, id));
+                    } else {
+                        self.defer_permission_prompt(folder, id);
                     }
                 }
                 self.refresh_community_view();

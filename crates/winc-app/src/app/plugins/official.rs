@@ -585,11 +585,41 @@ impl App {
     pub(in crate::app) fn install_language_plugin(&mut self, id: &str, lsp: bool) {
         self.allow_tools(lsp, !lsp);
         self.reopen_official(id);
+        if self.ask_official_approval(id) {
+            return;
+        }
         self.need_official(true, |official| official.id == id);
         self.notify(
             NoticeKind::Info,
             t!("official-plugin-installing").to_owned(),
         );
+    }
+
+    /// 官方插件 `id` 已装好，只是声明的权限还没有获准时请用户允许，返回是否已处理。
+    fn ask_official_approval(&mut self, id: &str) -> bool {
+        let catalog = self.plugins.as_ref().and_then(|p| p.catalog.as_ref());
+        let found = (catalog.into_iter())
+            .flat_map(|catalog| catalog.plugins.iter().enumerate())
+            .find_map(|(index, installed)| {
+                let plugin = installed.manifest.as_ref().ok()?;
+                let served = by_id(id).is_some_and(|official| official.served_by(plugin));
+                if plugin.id != id || !served || !provides(installed, &self.state) {
+                    return None;
+                }
+                let key = installed.approval_key(id);
+                let pending =
+                    (self.state).plugin_pending(key, &plugin.version, &plugin.permissions);
+                let waiting = pending.map(|pending| !pending.is_empty());
+                Some((index, installed.folder.clone(), waiting))
+            });
+        match found {
+            Some((_, folder, Some(true))) => self.notify_pending_permissions(&folder),
+            Some((index, _, None)) if self.config.plugins_active.get(id) == Some(&true) => {
+                self.apply_plugin_switch(index, true);
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// 语言 `language` 的语言服务器由尚未安装的官方插件提供时，返回该插件的标识。
@@ -764,6 +794,7 @@ impl App {
         let PluginOperation::Installed {
             id,
             version,
+            folder,
             permissions,
             source: Some(source),
             ..
@@ -774,6 +805,9 @@ impl App {
         self.forget_plugin_update(&id);
         self.language_plugin_ready(&id);
         let carry = self.config.plugins_active.get(&id) == Some(&true);
+        if carry {
+            self.defer_permission_prompt(folder, id.clone());
+        }
         self.update_state(move |state| {
             if !carry
                 || state
