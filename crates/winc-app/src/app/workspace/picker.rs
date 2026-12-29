@@ -630,24 +630,27 @@ impl App {
         }
         self.end_goto_preview(false);
 
-        // 写的是工作区以外的文件（本机绝对路径 / `~/`，或远端项目下的 POSIX 绝对路径）：只列出这一个文件。
+        // 完整路径只列出指定文件，避免模糊匹配忽略空格后选中另一个文件。
         let (path, goto) = goto::split_typed(self.overlays.picker.input.text());
         let path = path.to_owned();
         self.overlays.picker.goto = goto;
-        // 本机的工作区文件不在文件表中（被忽略、刚创建）时也列出，`typed_path` 已确认它存在。
-        let index = &self.overlays.picker.index;
         let typed = match self.editor.root() {
-            Some(root) if winc_backend::is_remote(root) => {
-                remote_typed_path(root, &path).filter(|file| index.indexed(file).is_none())
-            }
-            _ => typed_path(&path, home_dir().as_deref())
-                .filter(|file| index.indexed(file) != Some(true)),
+            Some(root) if winc_backend::is_remote(root) => remote_typed_path(root, &path),
+            _ => typed_path(&path, home_dir().as_deref()),
         };
         if let Some(file) = typed {
-            let index = self.overlays.picker.index.outside(file);
-            self.overlays.picker.hits = vec![index];
-            self.overlays.picker.query.clear();
-            return;
+            let picker = &mut self.overlays.picker;
+            let index = &mut picker.index;
+            let hit = index
+                .position_of(&file)
+                .filter(|&i| index.absolute(i).as_ref() == Some(&file));
+            // 本机文件已确认存在。远端工作区内未收录的路径可能尚未输完，继续在文件表中查找。
+            if hit.is_some() || !winc_backend::is_remote(&file) || index.relative(&file).is_none() {
+                picker.hits = vec![hit.unwrap_or_else(|| index.outside(file))];
+                picker.query.clear();
+                index.forget_query();
+                return;
+            }
         }
         // 没有打开目录（已关闭）时，文件表仍属于旧目录，不能列出。
         if self.editor.root().is_none() {
