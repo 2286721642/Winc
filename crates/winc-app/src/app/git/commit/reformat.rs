@@ -7,7 +7,7 @@
 //! 视图提交的是暂存区，有未保存修改、或磁盘上与暂存区不同的文件不整理，暂存区只多出格式的变化。
 
 use ropey::Rope;
-use winc_core::LineEnding;
+use winc_core::{Indent, LineEnding};
 use winc_editor::format::{Cancel as FormatCancel, Job, Survey, Task};
 use winc_editor::git::Change;
 
@@ -89,6 +89,7 @@ impl App {
         // 后台核对用户对项目工具的选择时，使用开始整理时状态的副本。
         let workspace = self.editor.root().map(Path::to_path_buf);
         let links = self.editor.folder_links();
+        let tab_width = self.editor.tab_width;
         let state = self.state.clone();
         self.git.commit.busy = true;
         self.run_git_job(move |git, root| {
@@ -118,11 +119,18 @@ impl App {
                 // 某一步没有成功：这个文件照原样提交，不写下其余几步的结果。
                 let (mut touched, mut broke) = (false, false);
                 for tool in tools {
-                    let Some((plan, timeout)) =
+                    let Some((mut plan, timeout)) =
                         tool.plan(&mut survey, &formatter, &path, workspace.as_deref(), &state)
                     else {
                         continue;
                     };
+                    if let Some(indent) = winc_core::indent::detect(&rope) {
+                        let size = match indent {
+                            Indent::Spaces(size) => size,
+                            Indent::Tabs => tab_width,
+                        };
+                        plan.set_indent(indent, size);
+                    }
                     let job = Job {
                         plan,
                         text: rope.clone(),

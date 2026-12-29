@@ -49,7 +49,7 @@ use ropey::Rope;
 use winc_config::Json;
 use winc_core::diff;
 use winc_core::text::keeps_words;
-use winc_core::{Change, EditKind, LineEnding, Lines, Selection, Transaction, indent};
+use winc_core::{Change, EditKind, Indent, LineEnding, Lines, Selection, Transaction, indent};
 use winc_i18n::t;
 use winc_syntax::Language;
 
@@ -218,6 +218,8 @@ pub struct Plan {
     task: Task,
     /// 只格式化一部分时，是否只把所选内容交给命令（见 [`Fragment`]）。
     fragment: bool,
+    /// 文档的一级缩进及其宽度（显示列），见 [`Plan::set_indent`]。
+    indent: Option<(Indent, usize)>,
 }
 
 impl Plan {
@@ -334,6 +336,7 @@ impl Plan {
             language: "",
             task: Task::Format,
             fragment: false,
+            indent: None,
         })
     }
 
@@ -385,6 +388,7 @@ impl Plan {
                 .ok()?;
                 plan.language = self.language;
                 plan.task = self.task;
+                plan.indent = self.indent;
                 if let Some(range) = &self.range
                     && let Err(e) = plan.restrict(range)
                 {
@@ -450,6 +454,32 @@ impl Plan {
         }
         self.range = Some(range.clone());
         Ok(())
+    }
+
+    /// 指定文档的一级缩进 `indent` 及其宽度 `size`（显示列）。
+    ///
+    /// 项目没有 Prettier 的配置时，Prettier 的预设按此缩进，其他命令和 Markdown 不受影响。
+    /// Prettier 按缩进宽度在 Markdown 的列表符号之后补空格。
+    pub fn set_indent(&mut self, indent: Indent, size: usize) {
+        self.indent = Some((indent, size));
+    }
+
+    /// 返回按文档缩进要追加的参数，以配置文件中的设置优先。
+    fn indent_args(&self) -> Vec<String> {
+        let preset = matches!(self.args.get(1..), Some([option, file])
+            if option == "--stdin-filepath" && file == command::FILE)
+            && self.language != "Markdown";
+        match self.indent {
+            Some((indent, size)) if preset && self.tool() == "prettier" && !self.has_sign() => {
+                let tabs = matches!(indent, Indent::Tabs);
+                vec![
+                    "--config-precedence=file-override".to_owned(),
+                    format!("--tab-width={size}"),
+                    format!("--use-tabs={tabs}"),
+                ]
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// 是否只格式化一部分。
@@ -964,12 +994,13 @@ impl Formatter {
             .any(|arg| arg.contains(command::RUST_EDITION))
             .then(|| tools::rust_edition(dir))
             .flatten();
+        let indent = plan.indent_args();
         let args: Vec<_> = (plan.args.iter().enumerate().skip(1))
             .map(|(at, arg)| match snapshot {
                 Some(snapshot) if is_passed_file(&plan.args, at) => (snapshot, arg),
                 _ => (file, arg),
             })
-            .chain(range_args.iter().map(|arg| (file, arg)))
+            .chain(range_args.iter().chain(&indent).map(|arg| (file, arg)))
             .map(|(file, arg)| command::expand(arg, file, temp, edition.as_deref()))
             .collect();
         let cwd = dir

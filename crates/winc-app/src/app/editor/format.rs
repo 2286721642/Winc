@@ -769,6 +769,10 @@ impl App {
             }
         }
 
+        if let Some(doc) = self.editor.document(id) {
+            plan.set_indent(doc.indent(), doc.indent_size(self.editor.tab_width));
+        }
+
         let cancel = Cancel::default();
         let (formatter, sender) = (self.format.formatter.clone(), self.format.sender.clone());
         let proxy = self.link.proxy.clone();
