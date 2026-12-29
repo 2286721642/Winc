@@ -4,6 +4,7 @@
 
 pub(in crate::app) mod actions;
 mod association;
+mod calls;
 pub(crate) mod card;
 pub(crate) mod catalog;
 mod commands;
@@ -318,8 +319,12 @@ pub(crate) struct Manager {
     workspace_symbols: workspace_symbols::WorkspaceSymbols,
     /// 引用查询在状态栏中的等待提示。
     references: navigation::ReferenceProgress,
+    /// 等待项目配置或语言服务器查找结果的导航。
+    navigation: Option<navigation::DeferredNavigation>,
     /// 正在后台读取预览行的定义或引用列表。
     previews: Option<navigation::PlacePreviews>,
+    /// 辅助栏中当前的调用层级。
+    calls: Option<calls::Tree>,
     /// 问题面板。
     pub(in crate::app) panel: problems::ProblemsPanel,
     /// 按插件清单检查的文档。

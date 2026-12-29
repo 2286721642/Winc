@@ -84,3 +84,71 @@ fn new_terminal_uses_active_file_workspace_folder() {
     let _ = std::fs::remove_dir_all(&dir_b);
     let _ = std::fs::remove_dir_all(&outside);
 }
+
+#[test]
+fn terminal_link_context_menu_exposes_reveal_and_url_actions() {
+    use crate::app::terminal::link::Target;
+
+    let workspace = sample_folder("terminal-link-menu-ws");
+    let outside = sample_folder("terminal-link-menu-out");
+    let inside_file = workspace.join("short.rs");
+    let outside_file = outside.join("artifact.bin");
+    std::fs::write(&outside_file, b"bin").unwrap();
+
+    let mut app = app_with(&inside_file, false);
+    show_terminal(&mut app, &format!("{}\r\n", outside_file.display()));
+    app.relayout();
+    let id = app.terminal.tabs[0].id;
+    let grid = app.terminal_grid();
+    let (_, origin) = app.terminal_origin();
+
+    // 工作区外的本地文件：端到端右键命中输出路径，提供打开链接、复制路径、默认应用打开、
+    // 在文件管理器中显示，不含相对路径与文件树定位。
+    app.context_click(grid.x + 2.0, origin + 2.0);
+    let cmds = menu_commands(&app);
+    assert!(cmds.contains(&(MenuCommand::OpenLink, true)));
+    assert!(cmds.contains(&(MenuCommand::CopyPath, true)));
+    assert!(cmds.contains(&(MenuCommand::OpenWithDefaultApp, true)));
+    assert!(cmds.contains(&(MenuCommand::Reveal, true)));
+    assert!(
+        !cmds
+            .iter()
+            .any(|(c, _)| *c == MenuCommand::CopyRelativePath)
+    );
+    assert!(!cmds.iter().any(|(c, _)| *c == MenuCommand::RevealInTree));
+    app.run_menu_command(MenuCommand::CopyPath);
+    assert_eq!(
+        app.clipboard_text().as_deref(),
+        Some(outside_file.to_string_lossy().as_ref())
+    );
+
+    // 工作区内文件：同时提供相对路径和文件树定位。
+    let inside_target = Target::File {
+        path: inside_file.clone(),
+        line: Some(1),
+        col: Some(1),
+    };
+    app.open_context_menu(
+        MenuTarget::Terminal(id, None, Some(inside_target)),
+        (0.0, 0.0),
+    );
+    let cmds = menu_commands(&app);
+    assert!(cmds.contains(&(MenuCommand::CopyRelativePath, true)));
+    assert!(cmds.contains(&(MenuCommand::RevealInTree, true)));
+    assert!(cmds.contains(&(MenuCommand::Reveal, true)));
+
+    // URL 链接：提供打开链接和复制链接地址。
+    let url = "https://example.com/path".to_owned();
+    app.open_context_menu(
+        MenuTarget::Terminal(id, None, Some(Target::Url(url.clone()))),
+        (0.0, 0.0),
+    );
+    let cmds = menu_commands(&app);
+    assert!(cmds.contains(&(MenuCommand::OpenLink, true)));
+    assert!(cmds.contains(&(MenuCommand::CopyLinkUrl, true)));
+    app.run_menu_command(MenuCommand::CopyLinkUrl);
+    assert_eq!(app.clipboard_text().as_deref(), Some(url.as_str()));
+
+    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = std::fs::remove_dir_all(&outside);
+}

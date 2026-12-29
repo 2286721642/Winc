@@ -619,6 +619,14 @@ impl App {
     ///
     /// `App` 的实际焦点只在这里改写，绘制后台窗格时临时隐藏。
     pub(in crate::app) fn set_focus(&mut self, focus: Focus) {
+        // 焦点交还正文时结束查找对选区的管理。切换标签时，查找条可能仍属于上一个文档。
+        if focus == Focus::Editor {
+            self.bars.find.selected_match = None;
+        } else if self.focus == Focus::Editor {
+            // 离开正文后，迟到的引用查询不能用符号名覆盖用户正在输入的搜索词。
+            self.cancel_pending_navigation();
+            self.vim_commit_insert_prefix();
+        }
         self.focus = focus;
         self.settle_focus();
     }
@@ -695,6 +703,10 @@ impl App {
             self.reload_state();
             self.refresh_plugin_secrets();
         } else {
+            if self.editing_stepper() {
+                self.settings_leave_field();
+            }
+            self.vim_commit_insert_prefix();
             self.cancel_chord();
             self.dismiss_command_popup();
             // 离开窗口时关掉窗口内画出来的菜单：回来时它已经不对应当前看到的位置。
@@ -738,9 +750,6 @@ impl App {
             UserEvent::BrowserOpened(result, dirty) => self.browser_opened(result, dirty),
             UserEvent::TerminalLinkResolved(path, is_dir) => {
                 self.open_terminal_resolved(path, is_dir);
-            }
-            UserEvent::ProjectConfigReady(path, result) => {
-                self.project_config_ready(path, result);
             }
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
@@ -840,14 +849,7 @@ impl App {
             UserEvent::GitProgress => self.clone_progressed(),
             UserEvent::GitCommitStageAll(ok, never) => self.stage_all_confirmed(ok, never),
             UserEvent::GitCommitUnmarked(agreed) => self.unmarked_confirmed(agreed),
-            UserEvent::GitCommitAndPush(stages) => {
-                self.agree_stage_all(stages);
-                self.git_commit_and_push();
-            }
-            UserEvent::GitCommitAndSync(stages) => {
-                self.agree_stage_all(stages);
-                self.git_commit_and_sync();
-            }
+            UserEvent::GitCommitPushConfirmed(ok) => self.commit_push_confirmed(ok),
             UserEvent::GitUndoCommit => self.undo_last_commit(),
             UserEvent::ReplaceAllConfirmed(version, replacement) => {
                 self.replace_all_confirmed(version, replacement)

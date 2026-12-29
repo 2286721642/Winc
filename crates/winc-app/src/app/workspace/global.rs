@@ -17,6 +17,7 @@ use winc_i18n::t;
 
 use super::*;
 use crate::app::animation::Presence;
+use crate::app::editor::find::{MatchSource, RevealedMatch};
 use crate::app::input::context_menu::MenuCommand;
 use winc_layout::{PanelButton, PanelParts, PanelTool, RowAction, SidebarView};
 
@@ -58,6 +59,15 @@ impl ResultRow {
             ResultRow::Dir(_) => None,
         }
     }
+}
+
+/// 搜索结果的原始位置。同一文件中移除匹配后，原序号会指向下一处。
+struct ResultTarget {
+    path: PathBuf,
+    /// 打开时的文件下标，后台搜索插入新文件后可能改变。
+    file: usize,
+    line: usize,
+    cols: std::ops::Range<usize>,
 }
 
 /// 未打开文件的后台替换任务，通道送回所属搜索的起始版本和各个真实文件的替换结果。
@@ -121,6 +131,8 @@ pub struct GlobalSearch {
     ///
     /// 按路径记录，搜索过程中陆续插入的文件不会使选中的行变成别的。
     pub selected: Option<(PathBuf, Option<usize>)>,
+    /// 侧栏选中的匹配及其在打开的文档中的位置。
+    revealed: Option<(ResultTarget, RevealedMatch)>,
     /// 条件变化后开始搜索的时刻。
     pub due: Option<Instant>,
     /// 方向键浏览结果的防抖：截止时刻，以及其间是否换过选中项、到时需要打开。
@@ -199,6 +211,7 @@ impl Default for GlobalSearch {
             tree: None,
             scroll: 0.0,
             selected: None,
+            revealed: None,
             due: None,
             browse: None,
             copying: Arc::default(),
@@ -312,6 +325,11 @@ impl GlobalSearch {
         // 树只在结果或显示方式变了时重排：折叠时目录的序号不变，动画沿用旧的结果行。
         if self.rows_key != Some(key) {
             self.sync_tree();
+            if let Some((target, _)) = &self.revealed
+                && !self.is_selected(target)
+            {
+                self.revealed = None;
+            }
         }
         self.rows_key = Some(key);
         self.rows.clear();
@@ -335,10 +353,19 @@ impl GlobalSearch {
         }
     }
 
+    /// 后台搜索会在已有结果之间插入文件。原下标仍对应这条路径时直接使用。
+    fn file_index(&self, path: &Path, index: Option<usize>) -> Option<usize> {
+        let files = &self.engine.results;
+        index
+            .filter(|&i| files.get(i).is_some_and(|file| file.path == path))
+            .or_else(|| files.iter().position(|file| file.path == path))
+    }
+
     /// 返回选中的那一行在结果行中的序号；没有选中时返回 `None`。
     pub fn selected_row(&self) -> Option<usize> {
         let (path, m) = self.selected.as_ref()?;
-        let row = match self.engine.results.iter().position(|r| &r.path == path) {
+        let file = self.revealed.as_ref().map(|(target, _)| target.file);
+        let row = match self.file_index(path, file) {
             Some(f) => match m {
                 Some(m) => ResultRow::Match(f, *m),
                 None => ResultRow::File(f),
@@ -351,15 +378,39 @@ impl GlobalSearch {
         self.rows.iter().position(|&r| r == row)
     }
 
+    /// 只在结果变化或文件读完时核对位置，绘制时不扫描结果列表。
+    fn is_selected(&self, target: &ResultTarget) -> bool {
+        let Some((path, Some(m))) = &self.selected else {
+            return false;
+        };
+        *path == target.path
+            && self
+                .file_index(path, Some(target.file))
+                .and_then(|f| self.engine.results[f].matches.get(*m))
+                .is_some_and(|hit| hit.line == target.line && hit.cols == target.cols)
+    }
+
+    /// 当前结果在编辑器中的落点。打开文件、目录行时没有对应的匹配。
+    pub(in crate::app) fn revealed_match(&self) -> Option<&RevealedMatch> {
+        let (_, Some(_)) = self.selected.as_ref()? else {
+            return None;
+        };
+        self.revealed.as_ref().map(|(_, hit)| hit)
+    }
+
     /// 选中第 `index` 个结果行；`index` 超出范围时清除选中。
     pub fn select_row(&mut self, index: usize) {
-        self.selected = self.rows.get(index).and_then(|&row| {
+        let selected = self.rows.get(index).and_then(|&row| {
             let path = self.row_path(row)?.to_path_buf();
             Some(match row {
                 ResultRow::Match(_, m) => (path, Some(m)),
                 ResultRow::Dir(_) | ResultRow::File(_) => (path, None),
             })
         });
+        if selected != self.selected {
+            self.revealed = None;
+            self.selected = selected;
+        }
     }
 
     /// 能折叠的各行的路径：文件，以树形显示时还有目录。
@@ -368,9 +419,9 @@ impl GlobalSearch {
         (self.engine.results.iter().map(|f| &f.path)).chain(dirs.iter().map(|d| &d.path))
     }
 
-    /// 是否所有文件（以树形显示时还有目录）都已折叠；没有结果时为 `false`。
+    /// 全部折叠时只剩顶层行。收起的目录里仍可有展开的文件，不影响按钮的切换。
     pub fn all_collapsed(&self) -> bool {
-        !self.engine.results.is_empty() && self.foldable_paths().all(|p| self.collapsed.contains(p))
+        !self.rows.is_empty() && self.rows.iter().all(|&row| self.row_depth(row) == 0)
     }
 
     /// 返回替换预览；搜索条件或替换文字变化时才重新编译正则。
@@ -586,6 +637,66 @@ impl App {
         self.request_redraw();
     }
 
+    /// 仅在 `include` 非空且 `mask_root` 仍位于当前附加目录中时保留该根路径。
+    fn valid_mask_root(&self, include: &str, mask_root: Option<&PathBuf>) -> Option<PathBuf> {
+        if include.is_empty() {
+            return None;
+        }
+        let root = mask_root?;
+        let extra = self.extra_folders();
+        extra.iter().any(|f| f == root).then(|| root.clone())
+    }
+
+    /// 提取侧栏全局搜索需要按工作区保存的文件筛选条件与选项；全为默认值时返回 `None`。
+    pub(super) fn search_filter_session(&self) -> Option<winc_config::SearchSession> {
+        let g = &self.panels.global;
+        let include = g.include.text().to_owned();
+        let has_include = !include.is_empty();
+        let session = winc_config::SearchSession {
+            mask_root: self.valid_mask_root(&include, g.engine.mask_root.as_ref()),
+            include,
+            exclude: g.exclude.text().to_owned(),
+            mask_off: has_include && g.mask_off,
+            include_ignored: g.include_ignored,
+            open_only: g.open_only,
+            details_open: g.details_open,
+        };
+        (!session.is_empty()).then_some(session)
+    }
+
+    /// 清空侧栏全局搜索的文件筛选条件与选项，并重置展开动画初态。
+    pub(super) fn clear_search_filters(&mut self) {
+        let g = &mut self.panels.global;
+        g.include.set_text("");
+        g.exclude.set_text("");
+        g.engine.mask_root = None;
+        g.mask_off = false;
+        g.include_ignored = false;
+        g.open_only = false;
+        g.details_open = false;
+        g.details_fx = Presence::default();
+        g.fx_primed = false;
+    }
+
+    /// 从工作区会话恢复侧栏全局搜索的文件筛选条件与选项；没有记录时恢复默认空状态。
+    pub(super) fn restore_search_session(&mut self, session: Option<&winc_config::Session>) {
+        self.clear_search_filters();
+        let Some(s) = session.and_then(|s| s.search.as_ref()) else {
+            return;
+        };
+        let mask_root = self.valid_mask_root(&s.include, s.mask_root.as_ref());
+        let g = &mut self.panels.global;
+        let has_include = !s.include.is_empty();
+        g.include.set_text(&s.include);
+        g.exclude.set_text(&s.exclude);
+        g.engine.mask_root = mask_root;
+        g.mask_off = has_include && s.mask_off;
+        g.include_ignored = s.include_ignored;
+        g.open_only = s.open_only;
+        g.details_open = s.details_open;
+        g.fx_primed = false;
+    }
+
     /// 处理查找条件的变化：`now` 为 `true` 时立即搜索，否则等待 [`SEARCH_DELAY`] 之后再搜索。
     ///
     /// 查找内容删空时立即搜索：统计行随输入框清空而消失，结果列表须在同一帧清除，
@@ -594,6 +705,8 @@ impl App {
         if now || self.panels.global.query.text().is_empty() {
             self.run_global_search();
         } else {
+            // 等待新查询时仍显示旧列表，旧匹配不再参与跳转和高亮。
+            self.panels.global.revealed = None;
             self.panels.global.due = Some(Instant::now() + SEARCH_DELAY);
         }
 
@@ -633,6 +746,7 @@ impl App {
         self.panels.global.search_start = self.panels.global.engine.version();
         self.panels.global.scroll = 0.0;
         self.panels.global.selected = None;
+        self.panels.global.revealed = None;
         self.panels.global.rebuild_rows();
         self.request_redraw();
     }
@@ -844,14 +958,17 @@ impl App {
             }
             PanelButton::Ignored => {
                 g.include_ignored = !g.include_ignored;
+                self.remember_session();
                 self.global_changed(true);
             }
             PanelButton::OpenOnly => {
                 g.open_only = !g.open_only;
+                self.remember_session();
                 self.global_changed(true);
             }
             PanelButton::Mask => {
                 g.mask_off = !g.mask_off;
+                self.remember_session();
                 self.global_changed(true);
             }
             PanelButton::Details => {
@@ -862,6 +979,7 @@ impl App {
                 } else if matches!(self.focus, Focus::GlobalInclude | Focus::GlobalExclude) {
                     self.set_focus(Focus::GlobalQuery);
                 }
+                self.remember_session();
             }
             PanelButton::ReplaceAll => self.ask_replace_all(),
         }
@@ -971,40 +1089,51 @@ impl App {
         self.request_redraw();
     }
 
-    /// 打开第 `index` 个结果行所在的文件；是匹配行时选中该处（见 [`App::select_target`]）并滚动
-    /// 到中间。
+    /// 打开第 `index` 个结果行所在的文件；是匹配行时按查找条的方式定位（见 [`App::reveal_match`]）。
     ///
     /// `focus_editor` 为 `false` 时焦点留在结果列表。`keep` 为 `false` 且启用了预览标签时在预览
     /// 标签中打开：逐条查看结果时复用同一个标签；双击、回车和菜单命令在普通标签中打开。
     pub(in crate::app) fn open_result(&mut self, index: usize, focus_editor: bool, keep: bool) {
-        let Some(&row) = self.panels.global.rows().get(index) else {
+        let g = &self.panels.global;
+        let Some(&row) = g.rows().get(index) else {
             return;
         };
         // 目录行没有可以打开的文件。
         let Some(f) = row.file() else {
             return;
         };
-        let file = &self.panels.global.engine.results[f];
+        let file = &g.engine.results[f];
         let path = file.path.clone();
+        let search = g.search_start;
         let target = match row {
-            ResultRow::Match(_, m) => file.matches.get(m).map(|m| (m.line, m.cols.clone())),
+            ResultRow::Match(_, m) => file.matches.get(m).map(|hit| ResultTarget {
+                path: path.clone(),
+                file: f,
+                line: hit.line,
+                cols: hit.cols.clone(),
+            }),
             ResultRow::Dir(_) | ResultRow::File(_) => None,
         };
 
         let then = move |app: &mut App| {
-            let Some((line, cols)) = target else {
+            let Some(target) = target else {
                 return;
             };
-            app.center_line(line);
-
+            // 等待读取时用户可能已换了搜索条件、选中别处或排除了这条匹配。
+            let g = &app.panels.global;
+            if g.due.is_some() || search != g.search_start || !g.is_selected(&target) {
+                return;
+            }
             if let Some(doc) = app.editor.active() {
                 let text = doc.text();
-                let line = line.min(text.line_count().saturating_sub(1));
+                let line = target.line.min(text.line_count() - 1);
                 let start = text.line_start(line);
-                let len = text.line_len(line);
+                let from = start + target.cols.start.min(text.line_len(line));
                 // 跨行匹配的结尾超出所在行，因此结尾位置不按行长截断。
-                let end = (start + cols.end).min(text.end_pos());
-                app.select_target(start + cols.start.min(len), end);
+                let end = (start + target.cols.end).min(text.end_pos());
+                app.panels.global.revealed = app
+                    .reveal_match(from, end, MatchSource::Sidebar)
+                    .map(|hit| (target, hit));
             }
         };
         if untitled_id(&path).is_some() {
@@ -1024,9 +1153,11 @@ impl App {
         self.request_redraw();
     }
 
-    /// 第 `line` 行不在可见范围内时，滚动到使它位于中间。
-    fn center_line(&mut self, line: usize) {
-        self.scroll_to_line(line, 0.5, true);
+    /// 焦点留在搜索面板时，返回当前结果的完整匹配范围，独立于 Vim 的光标选区。
+    pub(crate) fn result_match(&self) -> Option<Selection> {
+        let hit = self.panels.global.revealed_match()?;
+        (self.focus.in_panel() && self.panel_shown() && hit.current(self.editor.active()?))
+            .then_some(hit.range)
     }
 
     /// 在结果列表中移动选中的行，`delta` 为移动的行数（正数向下，负数向上），到两端后绕回。

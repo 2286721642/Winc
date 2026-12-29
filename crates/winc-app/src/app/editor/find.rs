@@ -37,6 +37,40 @@ pub(in crate::app) fn ref_name_field() -> TextField {
     TextField::with_filter(|c| !c.is_whitespace() && !"~^:?*[\\".contains(c))
 }
 
+/// 搜索跳转的来源。侧栏跳转遵守 Vim 的光标规则，也随结果行一起失效。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum MatchSource {
+    Find,
+    Sidebar,
+}
+
+/// 一次查找跳转的命中范围和实际选区。Vim 普通模式下选区只含起点处的光标。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) struct RevealedMatch {
+    pub(super) doc: DocumentId,
+    revision: u64,
+    selection: Selection,
+    pub(super) source: MatchSource,
+    pub(in crate::app) range: Selection,
+}
+
+impl RevealedMatch {
+    fn new(doc: &winc_editor::Document, source: MatchSource, range: Selection) -> Self {
+        Self {
+            doc: doc.id,
+            revision: doc.revision,
+            selection: doc.selection,
+            source,
+            range,
+        }
+    }
+
+    /// 文档内容或选区变化后，不再为旧匹配绘制高亮或调整滚动位置。
+    pub(in crate::app) fn current(&self, doc: &winc_editor::Document) -> bool {
+        self.doc == doc.id && self.revision == doc.revision && self.selection == doc.selection
+    }
+}
+
 /// 以文档标识而非标签下标保存查找条。拆分视图绘制时临时切换文档，只移动状态，不复制匹配。
 #[derive(Default)]
 pub(in crate::app) struct FindSessions {
@@ -144,7 +178,10 @@ impl App {
         self.bars.find.open = true;
         self.bars.search.set_include_empty_matches(true);
         // 预览只读，不能替换。
-        self.bars.find.replace_open = replace && !preview;
+        let find = &mut self.bars.find;
+        find.replace_open = replace && !preview;
+        find.replace_fx = Default::default();
+        find.replace_fx.track(find.replace_open, None);
         let focus = if replace && !self.bars.search.query.is_empty() {
             Focus::Replace
         } else {
@@ -152,7 +189,7 @@ impl App {
         };
         self.set_focus(focus);
         self.relayout();
-        self.search_changed_from(start);
+        self.search_changed_from(start, true);
         self.reset_blink();
     }
 
@@ -247,15 +284,6 @@ impl App {
         }
         self.request_redraw();
         true
-    }
-
-    /// 当前查找的命中总数：表格预览中查找单元格，其余情况查找文本。
-    pub(crate) fn find_total_matches(&self) -> usize {
-        if self.table_find_active() {
-            self.preview.table_search.total()
-        } else {
-            self.bars.search.total_matches()
-        }
     }
 
     /// 执行编辑区中的「查找下一个」（`F3`、`⌘G`），`backwards` 为 `true` 时反向查找。
@@ -396,32 +424,26 @@ impl App {
         self.request_redraw();
     }
 
+    /// 是否在正文中查找。只有正文可按行筛选并在首行上方留出滚动空间。
+    pub(crate) fn find_in_text(&self) -> bool {
+        self.active_shows_text()
+            && !self.markdown_focused()
+            && !self.markdown_live()
+            && !self.table_find_active()
+            && !self.searches_page()
+    }
+
     /// 切换「只显示匹配的行」。
     ///
     /// 开启后，有匹配的行保留，其余行隐藏，便于查看日志或长文件。隐藏的行与折叠的块使用同一套
     /// 显示行，上下移动、滚动、行号都只经过保留的行。查询或选项改变时筛选结果随之更新；
     /// 关闭查找条或再次切换时恢复显示全部行。
     fn toggle_line_filter(&mut self) {
-        // 差异两侧按改动对齐，只显示匹配的行没有意义；查找 Markdown 预览或在可编辑的预览中
-        // 查找原文时，同样没有可筛选的行；表格中查找的是单元格，也没有可筛选的文本行。
-        // 插件页面同样没有可筛选的行。
-        if self.diff_active()
-            || self.combined_active()
-            || self.markdown_focused()
-            || self.markdown_live()
-            || self.table_find_active()
-            || self.searches_page()
-        {
+        if !self.find_in_text() {
             return;
         }
         if self.bars.find.filter_lines {
             self.stop_line_filter();
-            return;
-        }
-        let Some(doc) = self.editor.active() else {
-            return;
-        };
-        if !doc.shows_text() {
             return;
         }
         self.bars.find.filter_lines = true;
@@ -505,9 +527,11 @@ impl App {
                 if !self.can_replace() {
                     return;
                 }
-                self.bars.find.replace_open = !self.bars.find.replace_open;
-
-                if !self.bars.find.replace_open && self.focus == Focus::Replace {
+                let clock = self.clock(crate::app::animation::TREE_ANIMATION);
+                let find = &mut self.bars.find;
+                find.replace_open = !find.replace_open;
+                find.replace_fx.track(find.replace_open, clock);
+                if !find.replace_open && self.focus == Focus::Replace {
                     self.set_focus(Focus::Search);
                 }
 
@@ -576,10 +600,16 @@ impl App {
         }
         self.remember_search();
 
+        // 用户滚离当前选区后，第一次「替换」先定位，避免在屏外改写文本。
+        if let Some(doc) = self.editor.active()
+            && !self.find_start_visible(doc, doc.selection.from())
+        {
+            self.jump_to_match(doc.selection.from(), false);
+            return;
+        }
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
-
         let empty = doc.selection.is_empty();
         match self.bars.search.replace_current(doc) {
             Ok(true) if empty => {
@@ -635,10 +665,10 @@ impl App {
 
     /// 处理查找内容的变化：重新搜索，并选中光标处或其后的第一个结果。
     pub(in crate::app) fn search_changed(&mut self) {
-        self.search_changed_from(None);
+        self.search_changed_from(None, false);
     }
 
-    fn search_changed_from(&mut self, start: Option<usize>) {
+    fn search_changed_from(&mut self, start: Option<usize>, opening: bool) {
         // 不同的查找内容可能匹配相同数量的行，筛选不沿用之前的结果。
         self.bars.find.filter_key = None;
         if self.document_find(None) {
@@ -673,8 +703,40 @@ impl App {
             return;
         };
         self.bars.search.update(doc);
-        self.jump_to_match(start.unwrap_or(doc.selection.from()), false);
+        if opening {
+            self.select_find_seed(start);
+        } else {
+            self.jump_to_match(doc.selection.from(), false);
+        }
         self.request_redraw();
+    }
+
+    /// 预填时只选中视口内光标下的原词。历史查询和异步结果都不应把视口拉回光标处。
+    fn select_find_seed(&mut self, start: Option<usize>) {
+        self.bars.find.pending_jump = None;
+        self.bars.search.current = None;
+        let Some(from) = start else { return };
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        if !self.find_start_visible(doc, from) {
+            return;
+        }
+        let search = &mut self.bars.search;
+        let to = from + search.query.chars().count();
+        if search.select_cached_match((from, to)) && doc.selection.is_empty() {
+            let range = Selection::new(from, to);
+            self.place_selection(range);
+            self.bars.find.selected_match = self
+                .editor
+                .active()
+                .map(|doc| RevealedMatch::new(doc, MatchSource::Find, range));
+        }
+    }
+
+    fn find_start_visible(&self, doc: &winc_editor::Document, pos: usize) -> bool {
+        let row = doc.row_at(pos) as f64 - doc.scroll_line;
+        (0.0..self.visible_lines() as f64).contains(&row)
     }
 
     /// 处理等待中的跳转，切换查找文档后丢弃旧请求。
@@ -716,76 +778,80 @@ impl App {
         match found {
             Some((start, end)) if preview => self.select_in_markdown(start, end),
             Some((start, end)) if let Some(side) = side => self.reveal_diff_match(side, start, end),
-            Some((start, end)) => self.reveal_match(start, end),
+            Some((start, end)) => {
+                // 查找条只管理自己选中的匹配。正文中的「查找下一个」和预填的用户选区仍归正文。
+                let owns_selection = matches!(self.focus, Focus::Search | Focus::Replace)
+                    && self.editor.active().is_some_and(|doc| {
+                        (doc.selection.from(), doc.selection.to()) != (start, end)
+                    });
+                let hit = self.reveal_match(start, end, MatchSource::Find);
+                if owns_selection {
+                    self.bars.find.selected_match = hit;
+                }
+            }
             None if !self.bars.search.is_complete() => {
                 self.bars.find.pending_jump =
                     self.bars.search.document().map(|id| (id, pos, backwards));
+            }
+            None if !preview && side.is_none() && self.bars.search.total_matches() == 0 => {
+                // 搜索结束后只收起查找留下的选区。保留起点，改正查询时仍能找到原处。
+                if let Some(hit) = self.bars.find.selected_match.take()
+                    && let Some(doc) = self.editor.active()
+                    && hit.current(doc)
+                    && doc.extra_selections().is_empty()
+                {
+                    let start = hit.range.from();
+                    self.select(start, start);
+                }
             }
             None => {}
         }
     }
 
-    /// 选中查找到的匹配 `start..end`，并滚动编辑区使其可见。
-    ///
-    /// 横向只滚动到匹配恰好可见。纵向在匹配已可见时不滚动；不可见或被右上角的查找条遮挡时，
-    /// 把匹配滚动到编辑区正中而不是边缘：位于边缘时上下文只显示一两行，反向查找时匹配还可能
-    /// 恰好位于查找条下方。
-    pub(in crate::app) fn reveal_match(&mut self, start: usize, end: usize) {
-        // 匹配在该行未显示的部分时展开该行。
-        let hidden = self.editor.active().and_then(|doc| {
-            let (line, col) = doc.text().pos_to_line_col(start);
-            let limit = match doc.is_wrapping() {
-                true => doc.wrap_limit_of(line),
-                false => doc.line_limit(line),
-            };
-            (col >= limit).then_some(line)
-        });
-        if let Some(line) = hidden {
+    /// 展开匹配所在的截断行，按来源定位，并保留完整的命中范围。
+    pub(in crate::app) fn reveal_match(
+        &mut self,
+        start: usize,
+        end: usize,
+        source: MatchSource,
+    ) -> Option<RevealedMatch> {
+        let doc = self.editor.active()?;
+        let (line, col) = doc.text().pos_to_line_col(start);
+        let limit = if doc.is_wrapping() {
+            doc.wrap_limit_of(line)
+        } else {
+            doc.line_limit(line)
+        };
+        // 匹配可能从截断处之前开始，只有末尾超出了显示范围。
+        if col >= limit || (end - start > limit - col && doc.text().line_len(line) > limit) {
             self.show_whole_line(line);
         }
-        let Some(doc) = self.editor.active_mut() else {
-            return;
-        };
-        let before = doc.scroll_line;
-        doc.selection = Selection::new(start, end);
-        doc.goal_cell = None;
-        self.ensure_caret_visible();
-        self.reset_blink();
-        self.request_redraw();
 
-        let visible = self.visible_lines() as f64;
-        let (bar, text, lh) = (self.layout.search, self.layout.text, self.fonts.line_height);
-        let tab_width = self.editor.active_tab_width();
-        let origin = text.x + self.text_pad();
-        let Some(doc) = self.editor.active_mut() else {
-            return;
+        let range = Selection::new(start, end);
+        let selection = match source {
+            MatchSource::Find => range,
+            MatchSource::Sidebar => self.jump_selection(range),
         };
-        let line = doc.text().line_of(start);
-        let (end_line, end_col) = doc.text().pos_to_line_col(end);
-        let end_col = end_col.min(doc.line_limit(end_line));
-        let right = self
-            .metrics
-            .text_x(origin - doc.scroll_x)
-            .x(doc.x_in_row_units(end_line, end_col, tab_width));
-        let row = doc.row_at(start) as f64;
-        // 匹配横向位于查找条下方时，查找条遮挡的行同样视为不可见。
-        let covered = if bar.h > 0.0 && right > bar.x {
-            f64::from(((bar.bottom() - text.y) / lh).ceil())
+        self.place_selection(selection);
+        let doc = self.editor.active_mut()?;
+        let before = doc.scroll_line;
+        doc.reveal(start);
+        doc.reveal(end);
+        let hit = RevealedMatch::new(doc, source, range);
+        self.scroll_to_match(range);
+        self.glide_scroll(before);
+        let doc = self.editor.active()?;
+        self.caches.wrap_match = doc.wrap_pending().then_some((hit, doc.scroll_line));
+        Some(hit)
+    }
+
+    /// 跳到侧栏匹配或定义时同步预览。Vim 非插入模式只移动光标，避免进入可视模式。
+    fn jump_selection(&mut self, range: Selection) -> Selection {
+        self.reveal_in_preview(range.from());
+        if self.vim_outside_insert() {
+            Selection::point(range.from())
         } else {
-            0.0
-        };
-        set_scroll_line(doc, before);
-        let top = (self.sticky_depth(line) as f64).max(covered).max(1.0);
-        let doc = self.editor.active().unwrap();
-        let shown = row >= doc.scroll_line + top && row <= doc.scroll_line + visible - 2.0;
-        if !shown {
-            // 按匹配所在的显示行居中：自动换行时一行可占上千个显示行，按行首居中时匹配仍不可见。
-            let max = self.max_scroll_line();
-            if let Some(doc) = self.editor.active_mut() {
-                let before = doc.scroll_line;
-                set_scroll_line(doc, (row - visible * 0.5).clamp(0.0, max));
-                self.glide_scroll(before);
-            }
+            range
         }
     }
 
@@ -994,8 +1060,8 @@ impl App {
         self.reveal_in_preview(start);
     }
 
-    /// 选中第 `line` 行第 `col` 列起的 `len` 个字符（行号、列号都从 0 起；见
-    /// [`App::select_target`]），并把该行滚动到可见区域顶部起约 1/3 处。
+    /// 选中第 `line` 行第 `col` 列起的 `len` 个字符（行号、列号都从 0 起），
+    /// 并把该行滚动到可见区域顶部起约 1/3 处。
     ///
     /// 先滚动（展开所在的折叠）再选中：选中时只需横向滚动，使选区的末端可见。
     pub(in crate::app) fn go_to(&mut self, line: usize, col: usize, len: usize) {
@@ -1007,7 +1073,8 @@ impl App {
         let end = (start + len).min(doc.text().end_pos());
         self.jumps.navigation.mark_jump();
         self.scroll_to_line(line, 1.0 / 3.0, false);
-        self.select_target(start, end);
+        let selection = self.jump_selection(Selection::new(start, end));
+        self.select(selection.anchor, selection.head);
     }
 }
 
@@ -1061,12 +1128,17 @@ fn usable_seed(
 pub struct FindBar {
     pub(in crate::app) open: bool,
     pub(in crate::app) replace_open: bool,
+    pub(in crate::app) replace_fx: crate::app::animation::Presence,
+    /// 文件首行上方已滚出的留白（逻辑像素），随查找条保存，不写入文档位置。
+    pub(in crate::app) top_gap: f32,
     /// 查找条上是否开启了「只显示匹配的行」。
     pub(crate) filter_lines: bool,
     /// 上次筛选使用的缓存键，以及筛选后是否隐藏了行。
     pub(in crate::app) filter_key: Option<(FilterKey, bool)>,
     /// 大文件尚未搜索完时等待执行的跳转：（文档，起点位置，是否反向查找），找到下一处匹配后执行。
     pub(in crate::app) pending_jump: Option<(DocumentId, usize, bool)>,
+    /// 当前文档中由查找选中的匹配及其文档版本。
+    pub(in crate::app) selected_match: Option<RevealedMatch>,
     /// 查找条中的查找输入；内容变化后同步到 `search.query`。
     pub(crate) input: TextField,
     /// 查找条中的替换输入；内容变化后同步到 `search.replacement`。
@@ -1085,9 +1157,12 @@ impl Default for FindBar {
         Self {
             open: false,
             replace_open: false,
+            replace_fx: Default::default(),
+            top_gap: 0.0,
             filter_lines: false,
             filter_key: None,
             pending_jump: None,
+            selected_match: None,
             // 查找、替换文字可以含换行符和制表符：粘贴的多行代码保留换行和缩进，跨行查找和替换。
             input: TextField::multiline().keeping_tabs(),
             replace_input: TextField::multiline().keeping_tabs(),

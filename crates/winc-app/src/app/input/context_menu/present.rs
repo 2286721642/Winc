@@ -19,10 +19,12 @@ impl App {
         self.dismiss_tooltip();
         let above = self.overlays.menu_above.take();
         // 提交菜单里的操作都在日志所在的仓库里做：先换到这个仓库，菜单按它的分支列出。
-        if matches!(target, MenuTarget::LogCommit(_) | MenuTarget::LogCommits(_)) {
-            self.follow_log_root();
+        if matches!(target, MenuTarget::LogCommit(_) | MenuTarget::LogCommits(_))
+            && !self.follow_log_root()
+        {
+            return;
         }
-        if let MenuTarget::Terminal(id, _) | MenuTarget::TerminalTab(id, _) = &target
+        if let MenuTarget::Terminal(id, ..) | MenuTarget::TerminalTab(id, _) = &target
             && self.activate_terminal_menu_target(*id).is_none()
         {
             return;
@@ -40,13 +42,9 @@ impl App {
                 targets::page_grouped_options(options.len(), groups.as_deref())
             }
             MenuTarget::PluginNotes(menu) => menu.entries(),
-            &MenuTarget::AddLanguage(task) => {
-                let listed = match task {
-                    Task::Format => &self.settings.listed.format,
-                    Task::Fix => &self.settings.listed.fix,
-                };
-                language_menu(self.editor.languages(), task, listed)
-            }
+            &MenuTarget::AddLanguage(task) => self.tool_language_menu(task),
+            MenuTarget::AddDebugLanguage => self.debug_language_menu(),
+            MenuTarget::DebugLanguage(id) => self.debugger_menu(id),
             MenuTarget::InstallPlugin => install_plugin_menu_entries(),
             MenuTarget::Plugin(path) => self.plugin_menu_entries(path),
             MenuTarget::CommunityPlugin(index) => self.community_plugin_menu_entries(*index),
@@ -76,6 +74,10 @@ impl App {
                     **view != winc_config::StartupView::Terminal || self.terminal_enabled()
                 })
                 .map(|(i, _)| MenuEntry::Item(MenuCommand::StartupView(i), true))
+                .collect(),
+            MenuTarget::ToolMode(_) => [None, Some(true), Some(false)]
+                .into_iter()
+                .map(|mode| MenuEntry::Item(MenuCommand::ToolMode(mode), true))
                 .collect(),
             MenuTarget::PullMode => (0..winc_config::PullMode::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::PullMode(i), true))
@@ -120,6 +122,7 @@ impl App {
             MenuTarget::BackgroundImage => background_menu(),
             MenuTarget::CommitPrompt => commit_prompt_menu(self.settings.custom_commit_prompt),
             MenuTarget::BackgroundFit => background_fit_menu(),
+            MenuTarget::MarkdownDefaultView => markdown_default_view_menu(),
             MenuTarget::TextWidth => text_width_menu(),
             MenuTarget::SplitPreviewPosition => (winc_config::SplitPosition::ALL.into_iter())
                 .map(|position| MenuEntry::Item(MenuCommand::SplitPreviewPosition(position), true))
@@ -226,7 +229,15 @@ impl App {
                 menu_paths = self.tree_targets();
                 let remote =
                     !menu_paths.is_empty() && menu_paths.iter().all(|p| winc_backend::is_remote(p));
-                tree_selection_menu(self.tree_selected_files().len(), remote)
+                let mut menu = tree_selection_menu(self.tree_selected_files().len(), remote);
+                if let Some(root) = self.single_repo_of(&menu_paths) {
+                    let git_items = self.git_change_items_for(&root, &menu_paths);
+                    if !git_items.is_empty() {
+                        menu.push(MenuEntry::Separator);
+                        menu.push(MenuEntry::Submenu(t!("menu-git").into(), git_items));
+                    }
+                }
+                menu
             }
             MenuTarget::Tree(path) => {
                 // 目录自己的一行和空白处一样：不能改名、剪切、删除。
@@ -260,8 +271,17 @@ impl App {
                 let file_in_repo = (path.as_deref())
                     .filter(|path| kind == Some(EntryKind::File) && self.in_repo(path));
                 let containing_repo = self.tree_repository(path.as_deref()).is_some();
+                let change_items = self
+                    .tree_git_repo_and_targets(path.as_deref())
+                    .map_or_else(Vec::new, |(root, targets)| {
+                        self.git_change_items_for(&root, &targets)
+                    });
                 let ignore = (path.as_deref()).map_or_else(Vec::new, |p| self.ignore_kinds(p));
-                if containing_repo || file_in_repo.is_some() || !ignore.is_empty() {
+                if containing_repo
+                    || file_in_repo.is_some()
+                    || !change_items.is_empty()
+                    || !ignore.is_empty()
+                {
                     let mut git_items = Vec::new();
                     if containing_repo {
                         git_items.extend([
@@ -275,7 +295,7 @@ impl App {
                             git_items.push(MenuEntry::Item(MenuCommand::CompareWithBranch, true));
                         }
                     }
-                    if let Some(path) = file_in_repo {
+                    if file_in_repo.is_some() {
                         if !git_items.is_empty() {
                             git_items.push(MenuEntry::Separator);
                         }
@@ -284,7 +304,12 @@ impl App {
                             MenuEntry::Item(MenuCommand::CompareWithPrevious, true),
                             MenuEntry::Item(MenuCommand::CompareWithBranch, true),
                         ]);
-                        git_items.extend(self.git_change_items(path));
+                    }
+                    if !change_items.is_empty() {
+                        if !git_items.is_empty() && file_in_repo.is_none() {
+                            git_items.push(MenuEntry::Separator);
+                        }
+                        git_items.extend(change_items);
                     }
                     if !ignore.is_empty() {
                         if !git_items.is_empty() {
@@ -322,14 +347,6 @@ impl App {
                 let in_repo = doc.path.as_deref().is_some_and(|p| self.in_repo(p));
                 let editable = doc.readonly_reason().is_none();
                 let active = self.editor.active().is_some_and(|doc| doc.id == *id);
-                let navigation = [
-                    NavigationKind::Implementation,
-                    NavigationKind::Supertypes,
-                    NavigationKind::Declaration,
-                    NavigationKind::TypeDefinition,
-                ]
-                .into_iter()
-                .filter(|&kind| active && self.lsp_navigation_available(kind));
                 let mut menu = editor_menu(
                     (editable, editable || doc.can_format_large()),
                     !doc.selection.is_empty(),
@@ -337,7 +354,7 @@ impl App {
                     markdown,
                     doc.path.is_some(),
                     in_repo,
-                    navigation,
+                    self.editor_navigation(active),
                 );
                 let list = MenuEntry::Item(MenuCommand::ListBookmarks, true);
                 if active
@@ -526,28 +543,12 @@ impl App {
                 }
                 menu
             }
-            MenuTarget::OutlineHeader => [
-                winc_config::OutlinePosition::Bottom,
-                winc_config::OutlinePosition::Right,
-            ]
-            .into_iter()
-            .map(|position| MenuEntry::Item(MenuCommand::MoveOutline(position), true))
-            .chain([
-                MenuEntry::Separator,
-                MenuEntry::Item(MenuCommand::ToggleOutline, true),
-            ])
-            .collect(),
-            MenuTarget::OpenEditorsHeader => [
-                winc_config::OutlinePosition::Bottom,
-                winc_config::OutlinePosition::Right,
-            ]
-            .into_iter()
-            .map(|position| MenuEntry::Item(MenuCommand::MoveOpenEditors(position), true))
-            .chain([
-                MenuEntry::Separator,
-                MenuEntry::Item(MenuCommand::ToggleOpenEditors, true),
-            ])
-            .collect(),
+            MenuTarget::OutlineHeader => {
+                sidebar_header_menu(MenuCommand::MoveOutline, MenuCommand::ToggleOutline)
+            }
+            MenuTarget::OpenEditorsHeader => {
+                sidebar_header_menu(MenuCommand::MoveOpenEditors, MenuCommand::ToggleOpenEditors)
+            }
             MenuTarget::SectionHeader => vec![MenuEntry::Item(MenuCommand::ToggleOutline, true)],
             // 块把手菜单：作用在被点击把手的那个单元上。
             MenuTarget::MarkdownBlock(element, _) => block_menu(self, *element),
@@ -581,7 +582,7 @@ impl App {
                     self.terminal.tabs.len() > 1,
                 ),
             ],
-            &MenuTarget::Terminal(_, block) => {
+            MenuTarget::Terminal(_, block, link) => {
                 let Some(tab) = self.terminal.tab() else {
                     return;
                 };
@@ -629,6 +630,21 @@ impl App {
                             MenuEntry::Item(MenuCommand::MoveTerminalToDock(!group.0), true),
                         );
                     }
+                }
+                if let Some(link) = link {
+                    let mut top = vec![MenuEntry::Item(MenuCommand::OpenLink, true)];
+                    match link {
+                        crate::app::terminal::link::Target::Url(_) => {
+                            top.push(MenuEntry::Item(MenuCommand::CopyLinkUrl, true));
+                        }
+                        crate::app::terminal::link::Target::File { path, .. }
+                        | crate::app::terminal::link::Target::Problem { path, .. } => {
+                            let path = self.editor.document_path(path);
+                            top.extend(self.local_file_link_menu(&path));
+                        }
+                    }
+                    top.push(MenuEntry::Separator);
+                    menu.splice(0..0, top);
                 }
                 menu
             }
@@ -855,7 +871,11 @@ impl App {
                         items.push(MenuEntry::Item(MenuCommand::GitRollbackFile, true));
                         menu.splice(at..=at, items);
                     } else if !self.git.commit.staging() {
+                        let has_untracked = !self.untracked_in(root, paths).is_empty();
                         menu.insert(at, self.changelist_move_submenu(root));
+                        if has_untracked {
+                            menu.insert(at, MenuEntry::Item(MenuCommand::GitAddFile, true));
+                        }
                     } else if !multi {
                         let stage = self
                             .status_in(root, |s| {
@@ -923,15 +943,9 @@ impl App {
             MenuTarget::TabList => (0..self.editor.tab_count())
                 .map(|i| MenuEntry::Item(MenuCommand::ShowTab(i), true))
                 .collect(),
-            MenuTarget::TableSheets => {
-                self.active_table()
-                    .and_then(|v| v.table())
-                    .map_or_else(Vec::new, |t| {
-                        (0..t.sheets.len())
-                            .map(|i| MenuEntry::Item(MenuCommand::ShowTableSheet(i), true))
-                            .collect()
-                    })
-            }
+            MenuTarget::TableSheets => (0..self.table_sheet_count())
+                .map(|i| MenuEntry::Item(MenuCommand::ShowTableSheet(i), true))
+                .collect(),
             MenuTarget::Lsp(id) => self.lsp_menu(*id, true),
             MenuTarget::LspProblems => self.lsp_problem_menu(),
             MenuTarget::LspActions => self.lsp_action_menu(),
@@ -1294,6 +1308,8 @@ impl App {
                 | MenuTarget::VimClipboard
                 | MenuTarget::VimKey(_)
                 | MenuTarget::OpenWorktree
+                | MenuTarget::DebugLanguage(_)
+                | MenuTarget::ToolMode(_)
                 | MenuTarget::PullMode
                 | MenuTarget::StartupView
                 | MenuTarget::AiProtocol
@@ -1311,6 +1327,7 @@ impl App {
                 | MenuTarget::BackgroundImage
                 | MenuTarget::CommitPrompt
                 | MenuTarget::BackgroundFit
+                | MenuTarget::MarkdownDefaultView
                 | MenuTarget::TextWidth
                 | MenuTarget::SplitPreviewPosition
                 | MenuTarget::OutlinePosition
@@ -1328,9 +1345,10 @@ impl App {
         );
         // 设置中语言、字体等选项的菜单不窄于弹出它的控件。
         let control = match target {
+            MenuTarget::DebugLanguage(id) => Some(Setting::DebugLanguage(id)),
             MenuTarget::Locale => Some(Setting::Language),
             MenuTarget::Whitespace => Some(Setting::RenderWhitespace),
-            MenuTarget::BracketGuides(setting) => Some(setting),
+            MenuTarget::BracketGuides(setting) | MenuTarget::ToolMode(setting) => Some(setting),
             MenuTarget::VimClipboard => Some(Setting::VimClipboard),
             MenuTarget::VimKey(c) => Some(Setting::VimKey(c)),
             MenuTarget::OpenWorktree => Some(Setting::GitOpenWorktree),
@@ -1350,6 +1368,7 @@ impl App {
             MenuTarget::Zoom => Some(Setting::Zoom),
             MenuTarget::BackgroundImage => Some(Setting::BackgroundImage),
             MenuTarget::BackgroundFit => Some(Setting::BackgroundFit),
+            MenuTarget::MarkdownDefaultView => Some(Setting::MarkdownDefaultView),
             MenuTarget::TextWidth => Some(Setting::TextWidth),
             MenuTarget::SplitPreviewPosition => Some(Setting::SplitPreviewPosition),
             MenuTarget::OutlinePosition => Some(Setting::OutlinePosition),
@@ -1394,6 +1413,8 @@ impl App {
         };
         // 日期菜单和其余日志筛选面板一样在窗口内绘制。
         let in_window = matches!(target, MenuTarget::MarkdownBlock(..) | MenuTarget::LogDate);
+        // 右键不一定移动焦点，菜单关闭后不能继续等待之前组合键的第二段。
+        self.cancel_chord();
         self.overlays.context_menu = Some(ContextMenu {
             providers,
             log_root,

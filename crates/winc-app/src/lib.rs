@@ -195,7 +195,8 @@ pub fn run() {
         .map(State::load_from)
         .unwrap_or_default();
     // 记下的显示方式要在打开任何文件之前设好。
-    editor.preview_defaults = app::preview::images::preview_defaults(&state);
+    editor.preview_defaults =
+        app::preview::images::preview_defaults(&state, config.markdown_default_view);
 
     // 未保存内容的备份目录位于状态文件所在目录下；测量时不读也不写。
     let backup_root = state_path
@@ -203,8 +204,8 @@ pub fn run() {
         .and_then(Path::parent)
         .map(|dir| dir.join("backups"));
 
-    // 已经有 winc 在运行：交给它打开并切到前台，本进程不再启动。临时打开（`--wait`、`-`）要等标签关
-    // 闭或读标准输入，自己打开；只有内置终端中的 `--wait` 交出去，在该应用里打开并等它的标签关闭。
+    // 已经有 winc 在运行：交给它打开并切到前台，本进程不再启动。只给出 `--diff` 时也可转交；
+    // `--wait`、`-` 要等标签关闭或读标准输入，只有内置终端中的 `--wait` 可以转交。
     // 测量时、指定了 `--new-instance` 时也不交出去。读不了的目标现在就报告：之后可能交给其他进程，
     // 错误不再回到这个终端。
     let mut args = args;
@@ -221,9 +222,9 @@ pub fn run() {
             && !args.stdin
             && args.diffs.is_empty()
             && !args.targets.is_empty()
-            && !(args.targets.iter()).any(|t| winc_backend::fs::is_dir(&t.path))
+            && !args.targets.iter().any(cli::Target::opens_folder)
     });
-    let shares = (!args.one_off() || owner.is_some()) && !args.new_instance && !bench.silent();
+    let shares = args.can_forward(owner.is_some()) && !bench.silent();
     let handoff = shares.then(|| hand_over(&args, &tokens, owner.as_deref().map(Path::new)));
     if handoff == Some(instance::Handoff::Accepted) {
         std::process::exit(i32::from(failed));
@@ -233,9 +234,10 @@ pub fn run() {
         std::process::exit(i32::from(failed));
     }
     // 没有连上任何 winc：几乎同时启动的几个进程中只有一个成为整个应用，其余的等它开始等待后把
-    // 目标交给它（见 `instance::claim`）。
+    // 目标交给它（见 `instance::claim`）。临时窗口不接收其他进程的请求，不争用应用锁。
+    let one_off = args.one_off();
     let app_lock = match handoff {
-        Some(instance::Handoff::Unreachable) if owner.is_none() => {
+        Some(instance::Handoff::Unreachable) if !one_off => {
             match instance::claim(|| hand_over(&args, &tokens, None)) {
                 instance::Claim::Forwarded => std::process::exit(i32::from(failed)),
                 instance::Claim::Own(lock) => lock,
@@ -245,9 +247,10 @@ pub fn run() {
     };
 
     // 现场不再记着的终端输出在后台删掉；设置中关闭了保存时全部删掉。
-    if let Some(dir) = state_path
-        .as_deref()
-        .and_then(winc_config::terminal_outputs_dir)
+    if !one_off
+        && let Some(dir) = state_path
+            .as_deref()
+            .and_then(winc_config::terminal_outputs_dir)
     {
         let keep = (state.terminal_outputs())
             .filter(|_| {
@@ -280,10 +283,15 @@ pub fn run() {
             .spawn(move || cpui_render::FontPreload::new(&set))
     };
 
+    let other_folders = if !one_off && !args.add && args.targets.len() > 1 {
+        Winc::split_folders(&mut args.targets).1
+    } else {
+        Vec::new()
+    };
     let opened = open_launch_targets(
         &mut editor,
         &args,
-        config.plugins_enabled == Some(true) && !args.one_off(),
+        config.plugins_enabled == Some(true) && !one_off,
     );
     for problem in &opened.problems {
         eprintln!("winc: {problem}");
@@ -306,8 +314,7 @@ pub fn run() {
     let standalone = (home.is_none())
         .then(|| standalone_at_launch(&state, &config, &args, &editor, &opened))
         .flatten();
-    let restore =
-        (args.targets.is_empty() || home.is_some()) && !args.one_off() && standalone.is_none();
+    let restore = (args.targets.is_empty() || home.is_some()) && !one_off && standalone.is_none();
     let last = home.as_deref().or(state.last.as_deref());
     let last_project = last
         .filter(|last| restore && app::workspace::project::is_project(last))
@@ -328,7 +335,7 @@ pub fn run() {
     let restored_folder = session.is_some();
     let restored_standalone = standalone.is_some();
     // 从命令行打开的目录没有现场，只恢复其未保存的内容；临时打开时不恢复任何内容。
-    let restored = if args.one_off() {
+    let restored = if one_off {
         Default::default()
     } else {
         app::restore_launch(
@@ -340,7 +347,7 @@ pub fn run() {
     };
     let silent = bench.silent();
     // 上次退出时其他窗口开着的目录：没有命令行目标时与恢复上次的现场一样全部打开，各占一个窗口。
-    let others = if args.targets.is_empty() && !args.one_off() {
+    let others = if args.targets.is_empty() && !one_off {
         state.others.clone()
     } else {
         Vec::new()
@@ -422,8 +429,8 @@ pub fn run() {
         eprintln!("winc: {problem}");
     }
 
-    // 临时打开（`--wait`、`-`）和测量时只有这一个窗口：不记现场、不备份，新窗口没有可记录的状态。
-    let template = (!args.one_off() && !silent).then(|| winc::Template {
+    // 临时打开和测量时只有这一个窗口：不记现场、不备份，新窗口没有可记录的状态。
+    let template = (!one_off && !silent).then(|| winc::Template {
         config_path: config_path.clone(),
         state_path: state_path.clone(),
         backup_root: backup_root.clone(),
@@ -464,6 +471,9 @@ pub fn run() {
     (app.editor).set_render_controls(app.render_control_characters());
     app.editor.diff_collapse = app.config.diff_collapse_unchanged != Some(false);
     app.editor.diff_indent_heuristic = app.config.diff_indent_heuristic != Some(false);
+    if let Some(session) = standalone {
+        app.restore_standalone_panels(session);
+    }
     app.state = state;
     app.load_changelists_from_state();
     app.vim_restore_history();
@@ -476,12 +486,9 @@ pub fn run() {
     if !args.targets.is_empty() {
         app.announce_new_file();
     }
-    // 临时打开（`--wait`、`-`）时不记录现场、不加入最近列表、不备份，下次启动的状态不受影响。
-    // `--diff` 的各对在后台比较，`--wait` 等待其结果（见 `App::diff_resolved`）。
-    if args.one_off() {
+    // 临时打开时不记录现场、不加入最近列表、不备份，下次启动的状态不受影响。
+    if one_off {
         app.start_one_off(&args);
-        app.open_diffs(&args.diffs);
-        app.start_merges(&args.merges);
     } else {
         app.store.state_path = state_path;
         app.backup.root = backup_root;
@@ -511,18 +518,20 @@ pub fn run() {
             Some(open) => app.open_remote(open),
             None if args.targets.is_empty() => {
                 let reconnecting = !restored_standalone && app.restore_remote_folder();
-                if !reconnecting && args.diffs.is_empty() {
+                if !reconnecting {
                     app.show_startup_view();
                 }
             }
             None => {}
         }
-        app.open_diffs(&args.diffs);
-        app.start_merges(&args.merges);
     }
+    // `--diff` 的各对在后台比较，`--wait` 等待其结果（见 `App::diff_resolved`）。
+    app.open_diffs(&args.diffs);
+    app.start_merges(&args.merges);
 
     winc.add(key, app);
     winc.restore_windows(&others);
+    winc.open_other_folders(key, other_folders);
     // 指定了 `--new-instance` 的进程不接收之后启动的 winc 交来的目录和文件，这些仍交给原来
     // 运行着的 winc。
     winc.listen_for_launches(!args.new_instance, app_lock);
@@ -826,7 +835,7 @@ fn set_encoding_region() {
     }
 }
 
-/// 返回启动时要恢复的、上次没有打开目录的窗口中的标签（`State::standalone`）：不带参数启动或
+/// 返回启动时要恢复的无目录窗口现场（`State::standalone`）：不带参数启动或
 /// 打开本机文件时恢复；打开目录、项目、对比与合并、临时打开，或设置中关掉了恢复时返回 `None`。
 pub(crate) fn standalone_at_launch<'a>(
     state: &'a State,
@@ -872,11 +881,12 @@ pub(crate) fn launch_home(state: &State, args: &cli::Args) -> Option<PathBuf> {
         let folder = winc_editor::given_path(&target.path);
         return state.session_for(&folder).map(|_| folder);
     }
-    let file = |path: &Path| {
-        !winc_backend::is_remote(path) && !winc_backend::fs::is_dir(path) && !is_project(path)
-    };
     let first = args.targets.first()?;
-    if !args.targets.iter().all(|t| file(&t.path)) {
+    if args
+        .targets
+        .iter()
+        .any(|t| winc_backend::is_remote(&t.path) || t.opens_folder())
+    {
         return None;
     }
     let real = winc::real_path(&first.path);

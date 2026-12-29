@@ -244,6 +244,31 @@ impl App {
             } else {
                 t!("menu-git-unstage")
             }),
+            MenuCommand::GitCommitFile => {
+                let label = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
+                    Some(MenuTarget::Tree(path)) => {
+                        let ws = self.editor.workspace.as_ref();
+                        if path.is_some() && ws.is_some_and(|w| w.multi_selected()) {
+                            t!("menu-git-commit-selected")
+                        } else {
+                            let is_file = path.as_deref().is_some_and(|p| {
+                                ws.is_some_and(|w| {
+                                    !w.is_folder_row(p)
+                                        && w.row_of(p)
+                                            .is_some_and(|i| w.rows()[i].kind == EntryKind::File)
+                                })
+                            });
+                            if is_file {
+                                t!("menu-git-commit-file")
+                            } else {
+                                t!("menu-git-commit-dir")
+                            }
+                        }
+                    }
+                    _ => t!("menu-git-commit-file"),
+                };
+                MenuLabel::plain(label)
+            }
             MenuCommand::TerminalDock => {
                 let title = if self.terminal_group_right() {
                     t!("terminal-dock-bottom")
@@ -553,6 +578,10 @@ impl App {
             MenuCommand::GitBranch(BranchOp::ToggleFavorite, i) => match self.git.branches.get(i) {
                 Some(b) if self.is_favorite_branch(b) => t!("git-branch-unfavorite").to_owned(),
                 _ => t!("git-branch-favorite").to_owned(),
+            },
+            MenuCommand::GitBranch(BranchOp::ToggleLogTrunk, i) => match self.git.branches.get(i) {
+                Some(b) if self.is_log_trunk_branch(b) => t!("git-branch-unpin-trunk").to_owned(),
+                _ => t!("git-branch-pin-trunk").to_owned(),
             },
             MenuCommand::GitContinue | MenuCommand::GitAbort => {
                 use winc_editor::git::Operation;

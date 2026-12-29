@@ -14,6 +14,22 @@ use crate::app::preview::markdown::drag::{
 use crate::app::preview::markdown::{BlockTarget, CALLOUT_ALERTS};
 pub use commits::*;
 
+/// 侧栏中「大纲」与「已打开的编辑器」的标题菜单：移到底部或右侧，以及隐藏该区域。
+pub(super) fn sidebar_header_menu(
+    move_to: fn(winc_config::OutlinePosition) -> MenuCommand,
+    toggle: MenuCommand,
+) -> Vec<MenuEntry> {
+    use MenuEntry::{Item, Separator};
+    use winc_config::OutlinePosition::{Bottom, Right};
+
+    vec![
+        Item(move_to(Bottom), true),
+        Item(move_to(Right), true),
+        Separator,
+        Item(toggle, true),
+    ]
+}
+
 /// 返回块把手菜单的菜单项：
 /// 顶部横排快捷转换网格 ｜ 转换为提示块子菜单 ｜ 剪切、复制、粘贴、删除 ｜ 上移、下移 ｜
 /// 在上方 / 下方插入块。
@@ -581,6 +597,22 @@ pub fn hex_menu(selected: bool) -> Vec<MenuEntry> {
     ]
 }
 
+impl App {
+    /// 只显示当前文档的语言服务器可执行的跳转操作。
+    pub(super) fn editor_navigation(&self, active: bool) -> impl Iterator<Item = MenuCommand> {
+        [
+            NavigationKind::Implementation,
+            NavigationKind::Supertypes,
+            NavigationKind::Declaration,
+            NavigationKind::TypeDefinition,
+        ]
+        .into_iter()
+        .filter(move |&kind| active && self.lsp_navigation_available(kind))
+        .map(MenuCommand::LspNavigate)
+        .chain((active && self.call_hierarchy_available()).then_some(MenuCommand::CallHierarchy))
+    }
+}
+
 /// 返回编辑区菜单的菜单项：转到定义与引用、书签、格式化与修复、「比较」子菜单、剪切复制粘贴。
 ///
 /// `bookmarked` 决定添加、删除书签哪个可用；只读时不能格式化、剪切、粘贴；`saved` 为假时不能与
@@ -593,7 +625,7 @@ pub fn editor_menu(
     markdown: bool,
     saved: bool,
     in_repo: bool,
-    navigation: impl Iterator<Item = NavigationKind>,
+    navigation: impl Iterator<Item = MenuCommand>,
 ) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
@@ -605,7 +637,7 @@ pub fn editor_menu(
     let mut menu = Vec::with_capacity(capacity);
     menu.push(Item(GoToDefinition, true));
     menu.push(Item(GoToDefinitionBeside, true));
-    menu.extend(navigation.map(|kind| Item(LspNavigate(kind), true)));
+    menu.extend(navigation.map(|command| Item(command, true)));
     menu.push(Item(FindReferences, true));
     if selected {
         menu.push(Item(FindInFiles, true));
@@ -781,6 +813,56 @@ pub fn project_menu(
     menu
 }
 
+impl App {
+    pub(super) fn tool_language_menu(&self, task: Task) -> Vec<MenuEntry> {
+        let listed = match task {
+            Task::Format => &self.settings.listed.format,
+            Task::Fix => &self.settings.listed.fix,
+        };
+        language_menu(self.editor.languages(), task, listed)
+    }
+
+    pub(super) fn debug_language_menu(&self) -> Vec<MenuEntry> {
+        add_language_menu(
+            self.editor.languages(),
+            &self.settings.listed.debug_languages,
+            |id| crate::app::plugins::official_debugger(id).is_some(),
+        )
+    }
+
+    /// 已安装的插件和本机命令都可手动指定。没有插件默认值时，移除后不再列出该语言。
+    pub(super) fn debugger_menu(&self, id: &str) -> Vec<MenuEntry> {
+        use MenuEntry::{Item, Separator};
+
+        let mut entries = Vec::new();
+        let folder = self.plugin_folder().unwrap_or(Path::new(""));
+        let follows = self.default_debugger_name(folder, id).is_some();
+        if follows {
+            entries.push(Item(MenuCommand::Debugger(None), true));
+            entries.push(Separator);
+        }
+        let mut names = self.settings.listed.debug_adapters.clone();
+        if let Some(tool) = crate::app::plugins::official_debugger(id)
+            && !names.contains(&tool.name)
+        {
+            names.push(tool.name);
+        }
+        entries.extend(
+            names
+                .into_iter()
+                .filter(|name| winc_config::Config::valid_debug_adapter(name))
+                .map(|name| Item(MenuCommand::Debugger(Some(name)), true)),
+        );
+        entries.push(Item(MenuCommand::AddDebugAdapter, true));
+        entries.push(Separator);
+        entries.push(Item(MenuCommand::ToolDisable, true));
+        if !follows {
+            entries.push(Item(MenuCommand::ToolRemove, true));
+        }
+        entries
+    }
+}
+
 /// 返回 `task`（格式化或修复）那一组「添加语言…」菜单的菜单项：这一组尚未列出的语言，有这类
 /// 预设工具的排在前面，与其余语言之间用分隔线隔开。
 ///
@@ -905,6 +987,14 @@ pub fn zoom_menu() -> Vec<MenuEntry> {
     (0..crate::app::settings::ZOOM_STEPS.len())
         .map(|i| MenuEntry::Item(MenuCommand::Zoom(i), true))
         .collect()
+}
+
+/// 「记住上次选择」与三个固定视图分开列出。
+pub fn markdown_default_view_menu() -> Vec<MenuEntry> {
+    let item = |view| MenuEntry::Item(MenuCommand::MarkdownDefaultView(view), true);
+    let mut entries = vec![item(None), MenuEntry::Separator];
+    entries.extend(winc_config::MarkdownView::ALL.map(|view| item(Some(view))));
+    entries
 }
 
 /// 返回「正文宽度」菜单的菜单项，当前的选择打勾。

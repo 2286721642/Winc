@@ -141,6 +141,8 @@ git-op-tag-delete-remote = deleting tag “{ $name }” from the remote
 git-no-remote = No remote is configured
 git-branch-favorite = Add to Favorites
 git-branch-unfavorite = Remove from Favorites
+git-branch-pin-trunk = Pin to Left in Graph
+git-branch-unpin-trunk = Unpin from Left in Graph
 git-branch-rename = Rename Branch…
 git-branch-copy-name = Copy Branch Name
 git-branch-copied = Copied branch name “{ $name }”
@@ -428,6 +430,11 @@ git-commit-done = Committed { $oid }: { $subject }
 git-commit-failed = Couldn’t commit: { $error }
 git-commit-done-in = Committed { $oid } in “{ $name }”
 git-commit-failed-in = Couldn’t commit in “{ $name }”: { $error }
+git-commit-target-changed = Commit targets changed. Check the selected repositories and try again.
+git-commit-push-only-others = { $count ->
+    [one] Commit and push 1 file in “{ $names }” only.
+   *[other] Commit and push { $count } files in “{ $names }” only.
+}
 git-commit-push-others = { $count ->
     [one] Also pushes 1 repository: { $names }
    *[other] Also pushes { $count } repositories: { $names }
@@ -555,6 +562,7 @@ git-pull-form-rebase-hint = Put local commits after the pulled ones
 git-pull-form-pulling = Pulling…
 git-pull-form-branch-missing = This remote branch isn’t here yet; fetch first
 git-commit-stage-all-confirm = Stage all changes and commit?
+git-commit-stage-all-in = Stage and commit all changes in “{ $name }”?
 git-commit-stage-all-detail = { $count ->
     [one] Nothing is staged. 1 file will be staged and committed.
    *[other] Nothing is staged. { $count } files will be staged and committed.
@@ -760,6 +768,11 @@ git-commit-button-files = { $count ->
    *[other] Commit { $count } Files
 }
 git-commit-button-all = Commit All
+git-commit-button-all-current = Commit All in This Repository
+git-commit-button-repositories = { $count ->
+    [one] Commit to Other Repository
+   *[other] Commit to { $count } Repositories
+}
 git-commit-push-button = Commit and Push…
 git-commit-amend = Amend Last Commit
 git-commit-into-fixup = Fixup into { $commit }

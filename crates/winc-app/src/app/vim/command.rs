@@ -27,9 +27,6 @@ const MAX_PATHS: usize = 200;
 /// 列表中一行预览文字的长度上限（字符）。
 const PREVIEW_CHARS: usize = 120;
 
-/// 映射等待后续按键的默认时间（毫秒）。
-const TIMEOUT_LEN: u32 = 1000;
-
 /// 复制之后高亮的默认时间（毫秒）。
 const YANK_HIGHLIGHT: u32 = 150;
 
@@ -886,14 +883,13 @@ impl App {
     /// 设置页改动了 `setting`：该项不再保留 `:set` 之前的值。
     pub(in crate::app) fn vim_forget_option(&mut self, setting: winc_layout::Setting) {
         use winc_layout::Setting;
-        let Some(kept) = self.vim.as_mut().map(|state| &mut state.kept) else {
-            return;
-        };
-        match setting {
-            Setting::LineNumbers => kept.line_numbers = None,
-            Setting::WordWrap => kept.word_wrap = None,
-            Setting::RenderWhitespace => kept.whitespace = None,
-            Setting::VimRelativeNumber => kept.relative = None,
+        match (setting, self.vim.as_mut().map(|state| &mut state.kept)) {
+            (Setting::LineNumbers, Some(kept)) => kept.line_numbers = None,
+            (Setting::WordWrap, Some(kept)) => kept.word_wrap = None,
+            (Setting::RenderWhitespace, Some(kept)) => kept.whitespace = None,
+            (Setting::VimRelativeNumber, Some(kept)) => kept.relative = None,
+            (Setting::VimScrollOff, _) => shared().options.scrolloff = None,
+            (Setting::VimTimeoutLen, _) => shared().options.timeoutlen = None,
             _ => {}
         }
     }
@@ -907,9 +903,14 @@ impl App {
         state.kept.relative.unwrap_or(configured)
     }
 
+    /// Vim 复制后高亮的时长（毫秒），0 表示关闭。
+    pub(in crate::app) fn vim_yank_highlight(&self) -> u32 {
+        self.config.vim_yank_highlight.unwrap_or(YANK_HIGHLIGHT)
+    }
+
     /// 记下刚被复制的范围，高亮配置的时长；时长为 0 时不高亮。
     pub(super) fn vim_flash_yank(&mut self, from: usize, to: usize) {
-        let wait = self.config.vim_yank_highlight.unwrap_or(YANK_HIGHLIGHT);
+        let wait = self.vim_yank_highlight();
         let doc = self.editor.active().map(|doc| doc.id);
         if let (Some(state), Some(doc), true) = (&mut self.vim, doc, wait > 0) {
             let until = Instant::now() + Duration::from_millis(u64::from(wait));
@@ -920,7 +921,7 @@ impl App {
     /// 返回文档 `doc` 中仍在高亮的刚被复制的范围。
     pub(crate) fn vim_yanked(&self, doc: DocumentId) -> Option<Selection> {
         let (owner, range, _) = self.vim.as_ref()?.yanked?;
-        (owner == doc).then_some(range)
+        (owner == doc && self.vim_yank_highlight() > 0).then_some(range)
     }
 
     /// 用列表浮层显示寄存器、标记或已打开的文档。
@@ -1098,16 +1099,75 @@ impl App {
         }
     }
 
+    /// 配置中的映射等待时间（毫秒），不含 `:set timeoutlen` 的临时改动。
+    pub(in crate::app) fn vim_mapping_timeout(&self) -> u32 {
+        self.config
+            .vim_timeout_len
+            .unwrap_or(winc_vim::host::DEFAULT_MAPPING_TIMEOUT)
+    }
+
     /// 按键处理之后调用：状态机在等待映射的后续按键时记下超时的时刻。
     pub(super) fn vim_await_mapping(&mut self) {
-        let wait = (shared().options.timeoutlen)
-            .or(self.config.vim_timeout_len)
-            .unwrap_or(TIMEOUT_LEN);
-        if let Some(state) = &mut self.vim {
-            let waiting = state.vim.awaits_mapping();
-            state.map_deadline =
-                waiting.then(|| Instant::now() + Duration::from_millis(u64::from(wait)));
+        let configured = self.vim_mapping_timeout();
+        let Some(state) = &mut self.vim else {
+            return;
+        };
+        if !state.vim.awaits_mapping() {
+            state.map_deadline = None;
+            return;
         }
+        // 查找还在按旧文本分批定位时，继续输入即放弃之前的跳转。
+        if state.vim.mode() == Mode::Insert {
+            self.bars.find.pending_jump = None;
+        }
+        let wait = shared().options.timeoutlen.unwrap_or(configured);
+        state.map_deadline = Some(Instant::now() + Duration::from_millis(u64::from(wait)));
+    }
+
+    /// 等待插入映射后续按键的文档。
+    pub(in crate::app) fn vim_insert_prefix_doc(&self) -> Option<DocumentId> {
+        let state = self.vim.as_ref()?;
+        state
+            .doc
+            .filter(|_| state.vim.mode() == Mode::Insert && state.vim.awaits_mapping())
+    }
+
+    /// 在宿主读取或改变编辑目标之前，把等待中的字符写入原选区。返回是否处理了前缀。
+    pub(in crate::app) fn vim_commit_insert_prefix(&mut self) -> bool {
+        self.vim_insert_prefix_doc().is_some() && self.vim_resolve_mapping(false)
+    }
+
+    /// 只在保存或关闭的文档中有待写入的前缀时提交。操作后台标签不打断当前输入。
+    pub(in crate::app) fn vim_commit_insert_in(&mut self, ids: &[DocumentId]) {
+        if self
+            .vim_insert_prefix_doc()
+            .is_some_and(|id| ids.contains(&id))
+        {
+            self.vim_resolve_mapping(false);
+        }
+    }
+
+    /// 结束一次映射等待。只有计时到期时才按超时规则执行映射。
+    fn vim_resolve_mapping(&mut self, expired: bool) -> bool {
+        self.vim_sync();
+        let Some(mut state) = self.vim.take() else {
+            return false;
+        };
+        state.map_deadline = None;
+        if !state.vim.awaits_mapping() {
+            self.vim = Some(state);
+            return false;
+        }
+        let lines = self.vim_document().map_or(0, |doc| doc.text().line_count());
+        let result = self.vim_with(&mut state, |vim, shared, host| {
+            if expired {
+                vim.timeout(shared, host);
+            } else {
+                vim.commit_insert_prefix(host);
+            }
+            true
+        });
+        self.vim_finish(state, lines, result)
     }
 
     /// 映射等待后续按键超时的时刻已到时通知状态机；返回下一次需要唤醒的时刻。
@@ -1126,20 +1186,7 @@ impl App {
         if now < deadline {
             return Some(flash.map_or(deadline, |flash| flash.min(deadline)));
         }
-        // 焦点离开编辑区之后保存的按键在同步时丢弃。
-        self.vim_sync();
-        let mut state = self.vim.take()?;
-        state.map_deadline = None;
-        if state.vim.awaits_mapping() {
-            let lines = (self.editor.active()).map_or(0, |doc| doc.text().line_count());
-            let result = self.vim_with(&mut state, |vim, shared, host| {
-                vim.timeout(shared, host);
-                true
-            });
-            self.vim_finish(state, lines, result);
-        } else {
-            self.vim = Some(state);
-        }
+        self.vim_resolve_mapping(true);
         let state = self.vim.as_ref()?;
         let flash = state.yanked.map(|(_, _, until)| until);
         flash.into_iter().chain(state.map_deadline).min()

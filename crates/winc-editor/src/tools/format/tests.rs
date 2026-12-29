@@ -207,34 +207,44 @@ fn failures_leave_the_text_alone_and_say_why() {
 }
 
 #[test]
-fn only_prettier_presets_use_document_indentation() {
-    let root = scratch("prettier-indent");
+fn only_prettier_presets_use_document_language_and_indentation() {
+    let root = scratch("prettier");
     std::fs::write(
         root.join("package.json"),
         r#"{"devDependencies":{"prettier":"3"}}"#,
     )
     .unwrap();
-    let file = root.join("a.json");
     let formatter = formatter(&root);
-    let args = |command| {
-        let mut plan = Plan::new(language("json"), &file, Some(&root), command).unwrap();
+    let args = |file: &Path, command| {
+        let mut plan = Plan::new(language("json"), file, Some(&root), command).unwrap();
         plan.set_indent(Indent::Spaces(4), 2);
-        let (_, args) =
-            formatter.build_command(&plan, Path::new("prettier"), &file, None, None, &[]);
+        let (_, args) = formatter.build_command(&plan, Path::new("prettier"), None, None, &[]);
         args
     };
+    let file = root.join("jsontext");
     let mut expected = vec![
         OsString::from("--stdin-filepath"),
         file.as_os_str().to_owned(),
     ];
-    assert_eq!(args(Some("./prettier --stdin-filepath {file}")), expected);
+    assert_eq!(
+        args(&file, Some("./prettier --stdin-filepath {file}")),
+        expected
+    );
     expected.extend([
         OsString::from("--config-precedence=file-override"),
+        OsString::from("--parser=json"),
         OsString::from("--tab-width=4"),
         OsString::from("--use-tabs=false"),
     ]);
-    assert_eq!(args(None), expected);
-    assert_eq!(args(Some("prettier --stdin-filepath {file}")), expected);
+    assert_eq!(args(&file, None), expected);
+    assert_eq!(
+        args(&file, Some("prettier --stdin-filepath {file}")),
+        expected
+    );
+
+    // Winc 将 JSON5 归在 JSON 下，保留扩展名交由 Prettier 选择对应的解析器。
+    let named = args(&root.join("a.json5"), None);
+    assert!(!named.contains(&OsString::from("--parser=json")));
 }
 
 #[cfg(unix)] // 用不带扩展名的脚本冒充工具；Windows 上程序要带 PATHEXT 中的扩展名
@@ -465,7 +475,7 @@ fn eslint_fixes_come_from_its_json_results() {
     let dir = scratch("fix-eslint");
     let bin = dir.join("bin");
     let formatter = formatter(&bin);
-    let file = dir.join("a.js");
+    let file = dir.join("a");
     let fix = |text: &str| {
         let command = "eslint --stdin --stdin-filename {file} --fix-dry-run --format json";
         let job = Job {
@@ -484,11 +494,15 @@ fn eslint_fixes_come_from_its_json_results() {
         formatter.run(job, &Cancel::default())
     };
 
+    // ESLint 按原文件名匹配项目规则，不能给无后缀文件补上 .js。
     // 已修复，但仍有无法自动修复的问题（退出码 1）：使用 `output`。
     fake_tool(
         &bin,
         "eslint",
-        r#"cat >/dev/null; printf '[{"filePath":"a.js","messages":[{"ruleId":"no-undef","severity":2}],"output":"let a = 1;\\n"}]'; exit 1"#,
+        r#"[ "$3" = "$WINC_FILE" ] && [ "${3##*/}" = a ] || exit 2
+cat >/dev/null
+printf '[{"filePath":"a","messages":[{"ruleId":"no-undef","severity":2}],"output":"let a = 1;\\n"}]'
+exit 1"#,
     );
     let fixed = fix("var a = 1;\n").unwrap();
     assert_eq!((fixed.lines, fixed.tool.as_str()), (1, "eslint"));
@@ -498,7 +512,7 @@ fn eslint_fixes_come_from_its_json_results() {
     fake_tool(
         &bin,
         "eslint",
-        r#"cat >/dev/null; printf '[{"filePath":"a.js","messages":[]}]'"#,
+        r#"cat >/dev/null; printf '[{"filePath":"a","messages":[]}]'"#,
     );
     assert!(fix("let a = 1;\n").unwrap().changes.is_empty());
 
