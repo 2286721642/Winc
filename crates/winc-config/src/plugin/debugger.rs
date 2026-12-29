@@ -32,6 +32,8 @@ pub struct Debugger {
     pub arguments: BTreeMap<String, Json>,
     /// 启动和附加请求都有的参数。
     pub common: BTreeMap<String, Json>,
+    /// 使程序读写终端的启动参数，其中的 `${terminal}` 是终端的设备路径。
+    pub terminal: BTreeMap<String, Json>,
     /// 环境变量写成 `名=值` 的数组，否则写成对象。
     pub env_list: bool,
     /// 没有调试配置时调试当前文件的 `program` 参数，没有时不能直接调试文件。
@@ -234,6 +236,7 @@ pub(super) fn parse(
         port: optional_bool(item, "port")?.unwrap_or(false),
         arguments: object(item, "arguments")?,
         common: object(item, "commonArguments")?,
+        terminal: object(item, "terminalArguments")?,
         env_list: optional_choice(item, "envFormat", ENV_FORMATS)? == Some("list"),
         program: (!program.is_empty()).then_some(program),
         interpreter: interpreter.transpose()?,

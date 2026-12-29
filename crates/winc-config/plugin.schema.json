@@ -2857,6 +2857,10 @@
           "description": "Arguments of every request, both launch and attach. The default launch arguments and the debug configuration override them by name. Texts may contain ${file}, ${fileDirname} and ${workspaceFolder}.",
           "type": "object"
         },
+        "terminalArguments": {
+          "description": "Launch arguments that connect the debugged program to a terminal. When they are given, Winc first opens a terminal tab on the host of the project, and ${terminal} in the texts is the path of its device. A list is added in front of the list of the same name from the plugin or the debug configuration, other values only fill in missing arguments. Not used for attach requests and on Windows hosts.",
+          "type": "object"
+        },
         "envFormat": {
           "description": "Form of the env argument the adapter expects: object keeps names and values as written in the debug configuration, list sends an array of NAME=value texts. The default is object.",
           "enum": [

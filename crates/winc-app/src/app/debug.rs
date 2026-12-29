@@ -562,12 +562,44 @@ impl App {
                 self.debug.building = Some((entry, name.clone()));
                 self.run_debug_build(&folder, name, command);
             }
-            None => self.open_debug_session(entry, false),
+            None => self.open_debug_session(entry, false, None),
         }
     }
 
-    /// 终端标签 `id` 中的程序以 `code` 退出：是开始调试之前的构建且成功时开始调试。
+    /// 返回被调试的程序读写的、由 Winc 打开的终端标签的目录和名字，会话正在结束时没有。
+    fn held_terminal(&self) -> Option<(PathBuf, String)> {
+        let session = self.debug.sessions.first()?;
+        (session.held && session.state != State::Ending)
+            .then(|| (session.entry.folder.clone(), debuggee_tab(&session.entry)))
+    }
+
+    /// 终端标签 `id` 的标题是 `title`：是为被调试的程序打开的终端给出的设备路径时开始调试。
+    pub(in crate::app) fn debug_terminal_ready(&mut self, id: u16, title: &str) {
+        let Some((entry, name)) = &self.debug.building else {
+            return;
+        };
+        let (folder, name) = (entry.folder.clone(), name.clone());
+        if title.starts_with("/dev/")
+            && name == debuggee_tab(entry)
+            && self.is_run_tab(id, &folder, &name)
+            && let Some((entry, _)) = self.debug.building.take()
+        {
+            self.open_debug_session(entry, false, Some(title));
+            // 会话没有开始时关闭终端。
+            if !self.debugging() {
+                self.stop_run_tab(&folder, &name);
+            }
+        }
+    }
+
+    /// 终端标签 `id` 中的程序以 `code` 退出：是开始调试之前的构建且成功时开始调试，是被调试的程序
+    /// 读写的终端时结束调试。
     pub(in crate::app) fn debug_build_exited(&mut self, id: u16, code: i32) {
+        if let Some((folder, name)) = self.held_terminal()
+            && self.is_run_tab(id, &folder, &name)
+        {
+            return self.stop_debugging();
+        }
         let Some((entry, name)) = &self.debug.building else {
             return;
         };
@@ -577,14 +609,21 @@ impl App {
         }
         if let Some((entry, _)) = self.debug.building.take()
             && code == 0
+            && name != debuggee_tab(&entry)
             && self.debug_enabled()
         {
-            self.open_debug_session(entry, false);
+            self.open_debug_session(entry, false, None);
         }
     }
 
-    /// 开始调试之前的构建所在的终端已关闭或断开时，不再等待它退出。
+    /// 开始调试之前的构建所在的终端已关闭或断开时，不再等待它退出。被调试的程序读写的终端已关闭时
+    /// 结束调试。
     pub(in crate::app) fn drop_lost_debug_build(&mut self) {
+        if let Some((folder, name)) = self.held_terminal()
+            && !self.run_tab_pending(&folder, &name)
+        {
+            self.stop_debugging();
+        }
         if let Some((entry, name)) = &self.debug.building
             && !self.run_tab_pending(&entry.folder, name)
         {
@@ -594,8 +633,8 @@ impl App {
     }
 
     /// 启动适配器，打开调试面板。没有适配器时等待或提示安装提供它的官方插件，`waited` 表示已经等过
-    /// 安装。
-    fn open_debug_session(&mut self, entry: DebugEntry, waited: bool) {
+    /// 安装。适配器声明了终端参数时先为程序打开终端，`terminal` 是打开后得到的设备路径。
+    fn open_debug_session(&mut self, entry: DebugEntry, waited: bool, terminal: Option<&str>) {
         if self.debugging() || self.debug_building() || !self.debug_enabled() {
             return;
         }
@@ -608,9 +647,9 @@ impl App {
             .cloned();
         let Some(mut adapter) = found else {
             if !self.adapters_settled() {
-                self.wait_for_adapters(move |app| app.open_debug_session(entry, waited));
+                self.wait_for_adapters(move |app| app.open_debug_session(entry, waited, None));
             } else if self.await_official_debugger(|debugger| debugger.name == name, waited) {
-                self.wait_for_adapters(|app| app.open_debug_session(entry, true));
+                self.wait_for_adapters(|app| app.open_debug_session(entry, true, None));
             } else {
                 let active = self
                     .editor
@@ -621,15 +660,26 @@ impl App {
             return;
         };
         adapter.interpreter = Arc::default();
-        let Some(arguments) = launch_arguments(&adapter, &entry) else {
+        let Some(arguments) = launch_arguments(&adapter, &entry, terminal) else {
             self.notify(NoticeKind::Info, t!("debug-no-file"));
             return;
         };
+        if terminal.is_none()
+            && !entry.config.attach
+            && !adapter.declared.terminal.is_empty()
+            && self.hold_debug_terminal(&entry.folder, debuggee_tab(&entry))
+        {
+            let name = debuggee_tab(&entry);
+            self.debug.building = Some((entry, name));
+            return;
+        }
         match self.connect_debugger(&adapter, &entry) {
             Ok(client) => {
                 self.debug.console.clear();
                 self.set_debug_scroll(winc_layout::DebugPane::Console, 0.0);
-                let session = Session::new(client, entry, adapter, arguments);
+                let mut session = Session::new(client, entry, adapter, arguments);
+                session.held = terminal.is_some();
+                session.terminal = session.held;
                 self.debug.sessions = vec![session];
                 self.show_debug_tab();
             }

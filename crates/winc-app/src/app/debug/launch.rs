@@ -150,8 +150,13 @@ fn uses_file_variable(value: &Json) -> bool {
 /// 返回 `None`。
 ///
 /// 默认参数由 `adapter` 给出，配置中的同名参数优先。相对的 `program` 和 `cwd` 相对于配置所属的
-/// 目录，没有 `cwd` 时为该目录。
-pub(super) fn launch_arguments(adapter: &Adapter, entry: &DebugEntry) -> Option<String> {
+/// 目录，没有 `cwd` 时为该目录。`terminal` 是程序所用的终端的设备路径，给出时并入终端参数：列表接
+/// 在同名列表之前，其余的只补充缺少的参数。
+pub(super) fn launch_arguments(
+    adapter: &Adapter,
+    entry: &DebugEntry,
+    terminal: Option<&str>,
+) -> Option<String> {
     let folder = &entry.folder;
     let declared = &adapter.declared;
     let mut arguments = declared.common.clone();
@@ -159,6 +164,17 @@ pub(super) fn launch_arguments(adapter: &Adapter, entry: &DebugEntry) -> Option<
         arguments.extend(declared.arguments.clone());
     }
     arguments.extend(entry.config.arguments.clone());
+    for (name, value) in declared.terminal.iter().filter(|_| terminal.is_some()) {
+        match (arguments.get_mut(name), value) {
+            (Some(Json::Array(own)), Json::Array(items)) => {
+                own.splice(..0, items.iter().cloned());
+            }
+            (Some(_), _) => {}
+            (None, _) => {
+                arguments.insert(name.clone(), value.clone());
+            }
+        }
+    }
     if entry.target.is_none() && arguments.values().any(uses_file_variable) {
         return None;
     }
@@ -168,6 +184,7 @@ pub(super) fn launch_arguments(adapter: &Adapter, entry: &DebugEntry) -> Option<
         let dir = file.parent().unwrap_or(folder);
         variables.push(("${fileDirname}", host_text(dir)));
     }
+    variables.extend(terminal.map(|path| ("${terminal}", path.to_owned())));
     arguments
         .values_mut()
         .for_each(|value| expand(value, &variables));

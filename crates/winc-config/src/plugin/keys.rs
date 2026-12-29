@@ -140,6 +140,7 @@ pub const DEBUGGER_FIELDS: &[&str] = &[
     "port",
     "arguments",
     "commonArguments",
+    "terminalArguments",
     "envFormat",
     "program",
     "interpreter",

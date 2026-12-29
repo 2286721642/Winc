@@ -101,6 +101,8 @@ pub(super) struct Session {
     rejected: HashMap<PathBuf, Vec<usize>>,
     /// 适配器请求过在终端中启动程序。
     pub terminal: bool,
+    /// 程序读写的终端由 Winc 打开，会话结束时关闭。
+    pub held: bool,
     pub threads: Vec<Thread>,
     /// 选中的线程。
     thread: Option<i64>,
@@ -164,6 +166,7 @@ impl Session {
             placed: HashMap::new(),
             rejected: HashMap::new(),
             terminal: false,
+            held: false,
             threads: Vec::new(),
             thread: None,
             frames: Vec::new(),
@@ -1074,6 +1077,9 @@ impl App {
 
     /// 丢弃全部会话，输出留在面板中。
     pub(super) fn drop_debug_session(&mut self) {
+        if self.debug.sessions.first().is_some_and(|s| s.held) {
+            self.stop_debuggee();
+        }
         self.debug.sessions.clear();
         self.debug.focus = 0;
         self.debug.visit += 1;
