@@ -530,6 +530,28 @@ impl App {
         }
         self.request_redraw();
     }
+
+    /// 文档 `id` 的代码框声明的 Python 解释器，没有声明时为 `None`。
+    pub(super) fn code_box_python(&self, id: DocumentId) -> Option<&str> {
+        let mut joined = self.lsp.boxes.joined.iter();
+        joined.find(|joined| joined.doc == id)?.python()
+    }
+
+    /// 让查找到的各服务器改用代码框声明的 Python 解释器，与项目的解释器相同时仍共用一个进程。
+    pub(super) fn use_code_box_python(&self, probe: &mut Probe) {
+        let Some(python) = probe.python.as_deref() else {
+            return;
+        };
+        let python = winc_editor::shell::lsp_native_path(Path::new(python));
+        let known = self.lsp_servers();
+        for key in (probe.servers.iter_mut()).filter_map(|found| found.server.as_mut().ok()) {
+            if configured::reads_python(&known, key)
+                && self.lsp_python_for(key).as_ref() != Some(&python)
+            {
+                key.python = Some(python.clone());
+            }
+        }
+    }
 }
 
 impl Boxes {
@@ -634,11 +656,16 @@ impl Boxes {
                     self.joined.last_mut().expect("刚加入的文档")
                 }
             };
+            let python = joined.python().map(str::to_owned);
             joined.arrange(editor, page, parts);
+            let mut changed = joined.python() != python.as_deref();
             if let Some(doc) = editor.document_mut(joined.doc)
                 && doc.highlighter.language().id != language.id
             {
                 doc.choose_language(language);
+                changed = true;
+            }
+            if changed {
                 opened.push(joined.doc);
             }
         }
@@ -647,6 +674,11 @@ impl Boxes {
 }
 
 impl Joined {
+    /// 代码框声明的 Python 解释器，各代码框不同时取第一个。
+    fn python(&self) -> Option<&str> {
+        (self.parts.iter()).find_map(|part| part.spec.python.as_deref())
+    }
+
     /// 改为按 `parts` 拼接。代码框和声明都没有变化时只更新下标。
     fn arrange(&mut self, editor: &mut winc_editor::Editor, page: &PluginPage, parts: Vec<Part>) {
         let same = self.parts.len() == parts.len()

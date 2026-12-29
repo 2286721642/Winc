@@ -58,6 +58,8 @@ pub(crate) struct CodeDocument {
     pub skip: Vec<String>,
     /// 不显示的诊断的代码。
     pub ignore: Vec<String>,
+    /// 运行这些代码的 Python 解释器。
+    pub python: Option<String>,
 }
 
 /// 文字的提示色调：圆角的底色和进度条的颜色。
@@ -633,6 +635,7 @@ impl NodeKind {
                     let lists = [&document.skip, &document.ignore];
                     size_of::<CodeDocument>()
                         + document.path.len()
+                        + document.python.as_ref().map_or(0, String::len)
                         + (lists.into_iter().flatten())
                             .map(|text| size_of::<String>() + text.len())
                             .sum::<usize>()

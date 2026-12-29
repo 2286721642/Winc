@@ -36,7 +36,7 @@ pub(super) const MAX_SPANS: usize = 10_000;
 pub(super) const MAX_TOOLTIP: usize = 500;
 /// 代码块的语言标识最多保留的字符数。
 pub(super) const MAX_LANGUAGE: usize = 32;
-/// 代码框所属文档的路径最多的字节数，更长的被忽略。
+/// 代码框所属文档的路径和解释器路径最多的字节数，更长的被忽略。
 const MAX_DOCUMENT_PATH: usize = 4096;
 /// 代码框所属文档的行首文字与诊断代码每项最多的字节数，更长的被忽略。
 const MAX_DOCUMENT_RULE: usize = 64;
@@ -442,6 +442,7 @@ fn code_document(item: &Json) -> Option<Arc<CodeDocument>> {
         path: path.to_owned(),
         skip: list("skipLines"),
         ignore: list("ignoreCodes"),
+        python: text("python").map(str::to_owned),
     }))
 }
 

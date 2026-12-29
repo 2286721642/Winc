@@ -106,6 +106,8 @@ pub struct ServerKey {
     pub(crate) overrides: Vec<(String, String)>,
     /// 插件提供的环境变量仅补充用户未设置的值。
     pub(crate) plugin_env: bool,
+    /// 代码框声明的 Python 解释器，使用项目的解释器时为 `None`。
+    pub(crate) python: Option<String>,
     /// 该服务器使用的项目选项。
     pub(crate) project: Option<std::sync::Arc<configured::ProjectOptions>>,
 }
@@ -136,6 +138,8 @@ pub struct Probe {
     configured: Option<Vec<winc_config::LspCommand>>,
     plugin: bool,
     platform: Option<winc_config::plugin::Platform>,
+    /// 查找时代码框声明的 Python 解释器。
+    python: Option<String>,
     /// 查找发出时的项目操作序号。晚到的结果不得覆盖其后作出的停用决定。
     epoch: u64,
     /// 是否为用户明确要求启动而查找。
@@ -500,6 +504,9 @@ impl App {
     /// 优先使用用户在当前工作区选择的解释器（`chosen_python`），其次自动探测服务器根目录及
     /// 所属工作区根目录中的 `.venv` / `venv`。
     fn lsp_python_for(&self, key: &ServerKey) -> Option<String> {
+        if key.python.is_some() {
+            return key.python.clone();
+        }
         let folder = self.project_for_lsp(&key.root);
         if let Some(chosen) = self.chosen_python()
             && let Some(root) = self.editor.root()

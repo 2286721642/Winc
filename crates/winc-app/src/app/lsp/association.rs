@@ -705,6 +705,7 @@ mod tests {
             env: Vec::new(),
             overrides: Vec::new(),
             plugin_env: false,
+            python: None,
             project: None,
         }
     }
@@ -723,6 +724,7 @@ mod tests {
             configured: None,
             plugin: false,
             platform: None,
+            python: None,
             epoch: 0,
             start: false,
             navigated: false,
