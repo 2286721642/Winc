@@ -739,6 +739,7 @@ impl App {
         self.run.compound = None;
         self.run.list.clear();
         self.debug.entries.clear();
+        self.debug.selected = None;
         self.run.after.clear();
         self.reload_run_configs();
     }
