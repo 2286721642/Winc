@@ -153,8 +153,10 @@ fn auto_save_waits_while_the_close_prompt_is_open() {
     app.run(Command::Insert("x".into()));
     let now = Instant::now();
     app.auto_save_tick(now);
+    app.config.auto_save = Some(AutoSave::Off);
     app.close_tab(0);
     assert!(app.closing_pending());
+    app.config.auto_save = Some(AutoSave::OnFocusChange);
     app.focus = Focus::Terminal;
     app.auto_save_tick(now);
     assert_eq!(std::fs::read_to_string(&a).unwrap(), before);

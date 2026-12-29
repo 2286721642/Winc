@@ -722,6 +722,21 @@ impl App {
             ),
             _ => None,
         };
+        let discards = matches!(request, CloseRequest::Tabs(..))
+            && self.config.close_without_saving == Some(true);
+        // 自动保存尚未写入的修改在关闭前写入，已选择不保存的文档除外。
+        if !discards {
+            let unsaved: Vec<_> = (self.editor.documents.iter())
+                .filter(|doc| doc.is_dirty())
+                .map(|doc| doc.id)
+                .filter(|id| {
+                    closing_tabs.as_ref().is_none_or(|ids| ids.contains(id))
+                        && !discarded.iter().any(|(doc, _)| doc == id)
+                        && !self.closing.keep.contains(id)
+                })
+                .collect();
+            self.auto_save(&unsaved);
+        }
         match &closing_tabs {
             Some(ids) => ids.iter().copied().for_each(|id| self.wait_for_save(id)),
             None => self.wait_for_saves(),
@@ -747,8 +762,6 @@ impl App {
                 Default::default()
             }
         };
-        let discards = matches!(request, CloseRequest::Tabs(..))
-            && self.config.close_without_saving == Some(true);
         let (confirmed, dirty): (Vec<_>, Vec<_>) = self
             .editor
             .documents
