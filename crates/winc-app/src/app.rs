@@ -640,12 +640,9 @@ enum Drag {
     SettingsCard {
         grab: (f32, f32),
     },
-    /// 拖动在文件中查找的对话框的标题行；`grab` 是按下处相对对话框左上角的位置。
-    SearchDialog {
-        grab: (f32, f32),
-    },
-    /// 拖动在文件中查找的对话框的边缘：拖动的边、按下的位置和按下时对话框的位置。
-    SearchDialogEdge {
+    /// 拖动浮窗。(0, 0) 移动标题栏，其他值指定边或角。位置和尺寸均以按下时为准。
+    Floating {
+        panel: workspace::floating::Panel,
         edge: (i8, i8),
         from: (f32, f32),
         rect: Rect,

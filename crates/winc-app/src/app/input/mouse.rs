@@ -217,7 +217,7 @@ impl App {
             || self.popup().is_some()
             || self.overlays.form_dialog.is_some()
             || self.settings.open
-            || (self.overlays.picker.open && self.layout.picker.contains(x, y))
+            || self.over_picker(x, y)
     }
 
     /// 处理窗口的滚轮事件：按住主修饰键时调整字号（见 [`Self::wheel_zoom`]），否则滚动。

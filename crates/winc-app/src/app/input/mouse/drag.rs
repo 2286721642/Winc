@@ -214,9 +214,14 @@ impl App {
         }
         match self.pointer.drag {
             Drag::PageCanvas => self.canvas_drag(),
-            Drag::SearchDialog { grab } => self.move_search_dialog(x, y, grab),
-            Drag::SearchDialogEdge { edge, from, rect } => {
-                self.resize_search_dialog((x, y), edge, (from, rect));
+            Drag::Floating {
+                panel,
+                edge,
+                from,
+                rect,
+            } => {
+                self.set_hover(Hover::None);
+                self.drag_floating(panel, edge, from, rect);
             }
             Drag::Picture { at } => self.drag_picture(x, y, at),
             Drag::TerminalSelect | Drag::TerminalMouse(_) => self.terminal_mouse_drag(x, y),

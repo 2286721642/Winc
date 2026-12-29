@@ -208,16 +208,16 @@ fn draw_places(
         .hits
         .get(view.selected)
         .and_then(|&i| view.places.items.get(i));
-    let area = parts.preview();
     let mut shown = None;
-    if area.h >= 1.0 {
+    if let Some((preview, height)) = view.preview
+        && *height > 0.0
+    {
+        let area = parts.preview();
         frame.rect_clipped(line(area.y), 0.0, p.separator, rect);
-        let lines = view.preview.and_then(|(preview, _)| preview.lines());
-        if let (Some(place), Some(lines)) = (selected, lines) {
+        if let (Some(place), Some(lines)) = (selected, preview.lines()) {
             let len = place.marks.first().map(|mark| mark.len());
-            let x = view.preview.and_then(|(preview, _)| preview.x);
             shown = Some(frame.within(area, |frame| {
-                draw_context(app, frame, area, lines, (place, len), x)
+                draw_context(app, frame, area, lines, (place, len), preview.x)
             }));
         }
     }
