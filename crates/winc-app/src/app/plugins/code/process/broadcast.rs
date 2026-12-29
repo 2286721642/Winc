@@ -132,13 +132,15 @@ pub(super) enum Operation {
         id: String,
         value: Arc<String>,
         single: Arc<String>,
+        /// 是否只替换选区，没有选区时在光标处插入。
+        insert: bool,
         found: bool,
     },
 }
 
 impl Operation {
     /// 单行和多行输入框分别共享处理后的取值。
-    pub(super) fn input(id: String, value: String) -> Self {
+    pub(super) fn input(id: String, (value, insert): (String, bool)) -> Self {
         let value = Arc::new(value);
         let single = if value.contains('\n') {
             Arc::new(value.replace('\n', " "))
@@ -149,6 +151,7 @@ impl Operation {
             id,
             value,
             single,
+            insert,
             found: false,
         }
     }
@@ -460,6 +463,7 @@ impl App {
                         id,
                         value,
                         single,
+                        insert,
                         found,
                     } => {
                         if !work.deliver(value.len(), 0) {
@@ -475,16 +479,21 @@ impl App {
                         {
                             *found = true;
                         } else if let Some(accepted) =
-                            open.set_input(id, value, single, &mut window, room)
+                            open.set_input(id, (value, single), *insert, &mut window, room)
                         {
                             *found = true;
-                            if accepted && let Some(process) = plugins.code.running.get_mut(plugin)
+                            if accepted
+                                && !*insert
+                                && let Some(process) = plugins.code.running.get_mut(plugin)
                             {
                                 process.files.replaced(doc, id);
                             }
                             pages.field_chars = window;
                             broadcast.refused |= !accepted;
                             redraw |= accepted;
+                            if accepted && *insert {
+                                self.record_field_edit(doc, Some(id));
+                            }
                         }
                     }
                     Operation::Title(title) => {

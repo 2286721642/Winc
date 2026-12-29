@@ -472,7 +472,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/focused", "page tab id"),
                 ("winc/scrolled", "page tab nearEnd"),
                 ("winc/setTitle", "tab"),
-                ("winc/setInput", "tab"),
+                ("winc/setInput", "tab insert"),
                 ("winc/notify", "level"),
                 ("winc/setStatus", "text tooltip align"),
                 (

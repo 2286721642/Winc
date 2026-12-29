@@ -541,7 +541,11 @@ impl App {
     }
 
     /// 后台粘贴更新原输入框，无需临时移动键盘焦点。
-    pub(super) fn record_field_edit(&mut self, doc: DocumentId, target: Option<&str>) {
+    pub(in crate::app::plugins) fn record_field_edit(
+        &mut self,
+        doc: DocumentId,
+        target: Option<&str>,
+    ) {
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };

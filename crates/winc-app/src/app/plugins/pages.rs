@@ -508,11 +508,14 @@ impl PluginPage {
 
     /// 把普通输入框 `id` 的文字换成 `value`，尚未发出的改动作废。单行输入框中的换行变为
     /// 空格。找不到普通输入框时返回空，超出文字限额时返回假。
+    ///
+    /// `insert` 为真时只替换选区，没有选区时在光标处插入，可以撤销。此时不改动禁用的输入框，
+    /// 改动由调用方记录。
     pub(crate) fn set_input(
         &mut self,
         id: &str,
-        value: &Arc<String>,
-        single: &Arc<String>,
+        (value, single): (&Arc<String>, &Arc<String>),
+        insert: bool,
         window: &mut usize,
         room: usize,
     ) -> Option<bool> {
@@ -520,15 +523,33 @@ impl PluginPage {
         let input = self
             .inputs
             .iter_mut()
-            .find(|input| input.id == id && input.language.is_none())?;
+            .find(|input| input.id == id && input.language.is_none())
+            .filter(|input| !insert || !input.disabled)?;
         let input = &mut **input;
-        let chars = value.chars().count();
+        let kept = if insert {
+            input.chars - input.field.selected_text().chars().count()
+        } else {
+            0
+        };
+        let chars = kept + value.chars().count();
+        if chars > MAX_FIELD_TEXT {
+            return Some(false);
+        }
         if chars > input.chars
             && (page - input.chars + chars > MAX_PAGE_TEXT
                 || *window - input.chars + chars > WINDOW_FIELD_CHARS
                 || chars - input.chars > room)
         {
             return Some(false);
+        }
+        if insert {
+            let text = if input.field.is_multiline() {
+                value
+            } else {
+                single
+            };
+            input.field.edit(&|field| field.insert(text));
+            return Some(true);
         }
         *window = *window - input.chars + chars;
         self.live = self.live - input.chars + chars;
