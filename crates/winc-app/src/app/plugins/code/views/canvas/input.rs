@@ -489,7 +489,7 @@ impl App {
                     return true;
                 }
                 Edit::Copy {
-                    ticket: self.clipboard.image_ticket().at(),
+                    ticket: self.clipboard.write_ticket().at(),
                     cut: action == Action::Cut,
                 }
             }
