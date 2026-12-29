@@ -2,9 +2,11 @@
 
 use std::ops::ControlFlow;
 
-use winc_core::text::line_slice;
+use winc_core::text::{Line, line_slice};
+use winc_editor::Content;
 
 use super::*;
+use crate::field::single_line;
 
 impl App {
     /// 把当前全局搜索结果的全部匹配行（同一行多处匹配仅输出一次）复制到剪贴板。
@@ -15,11 +17,9 @@ impl App {
 
     /// 把非空的搜索结果文本写入剪贴板并给出轻提示。
     pub(in crate::app::workspace) fn copy_search_text(&mut self, text: String) {
-        if text.is_empty() {
-            return;
+        if !text.is_empty() && self.set_clipboard_code(text, None, false) {
+            self.flash(t!("workspace-search-line-copied"));
         }
-        self.set_clipboard(text, false);
-        self.flash(t!("workspace-search-line-copied"));
     }
 
     /// 把第 `index` 个结果行（匹配行）所在那一行的文字复制到剪贴板，不带行尾。
@@ -55,72 +55,95 @@ impl App {
             .collect()
     }
 
-    /// 返回一个文件的匹配行（同一行多处匹配只记一次）：文件打开着时取文档里的（可能还没保存），
-    /// 否则先取预览，本机的文件之后由 [`ExportFile::read`] 换成原文。
+    /// 每个匹配行只保留一份预览。已打开的文档取当前版本，后台读取时也能看到未保存的修改。
     fn export_file(&self, path: &Path, relative: &str, matches: &[LineMatch]) -> ExportFile {
-        let text = self.result_document(path).map(|doc| doc.text());
-        let mut lines: Vec<ExportLine> = Vec::new();
-        for m in matches {
-            if lines.last().is_some_and(|last| last.line == m.line) {
-                continue;
-            }
-            let shown = text.filter(|text| m.line < text.line_count()).map(|text| {
-                (text.line_prefix(m.line, winc_core::text::MAX_LINE_BYTES))
-                    .slice()
-                    .to_string()
-            });
-            lines.push(ExportLine {
-                line: m.line,
-                full: shown.is_some(),
-                text: shown.unwrap_or_else(|| m.preview.clone()),
-            });
-        }
+        let source = match self.result_document(path) {
+            Some(doc) => doc
+                .text()
+                .snapshot()
+                .map_or(Source::Preview, Source::Document),
+            None if untitled_id(path).is_some() || winc_backend::is_remote(path) => Source::Preview,
+            None => Source::Disk,
+        };
+        let lines = matches
+            .chunk_by(|a, b| a.line == b.line)
+            .map(|group| ExportLine {
+                line: group[0].line,
+                text: group[0].preview.clone(),
+                full: false,
+            })
+            .collect();
         ExportFile {
             path: path.to_owned(),
             relative: relative.to_owned(),
-            on_disk: text.is_none()
-                && untitled_id(path).is_none()
-                && !winc_backend::is_remote(path),
+            source,
             lines,
         }
     }
 
-    /// 在后台读出 `files` 中各行的原文，之后复制到剪贴板。`document`（查询和首行的摘要）不为
-    /// `None` 时打开到新的结果标签页。
+    /// 在后台读出各行原文，整理成结果文档或剪贴板文本。任务只弱引用接收端，窗口关闭或
+    /// 同类任务取代它后停止读取。
     pub(in crate::app::workspace) fn export_results(
         &mut self,
-        mut files: Vec<ExportFile>,
+        files: Vec<ExportFile>,
         document: Option<(String, String)>,
     ) {
-        let (sender, receiver) = mpsc::channel();
-        self.panels.global.exporting = Some(receiver);
-        self.spawn_blocking_then(UserEvent::SearchExported, move || {
-            let mut budget = EXPORT_MAX_TOTAL_BYTES as usize;
-            for file in files.iter_mut().filter(|file| file.on_disk) {
-                file.read(&mut budget);
-            }
-            let _ = sender.send(SearchExport { files, document });
-        });
-    }
-
-    /// 复制或打开后台读完原文的搜索结果。
-    pub(in crate::app) fn poll_search_export(&mut self) {
-        let receiver = self.panels.global.exporting.as_ref();
-        let Some(SearchExport { files, document }) = receiver.and_then(|r| r.try_recv().ok())
-        else {
+        if files.is_empty() {
             return;
-        };
-        self.panels.global.exporting = None;
-        match document {
-            Some((query, summary)) => {
+        }
+        let global = &mut self.panels.global;
+        if let Some((query, summary)) = document {
+            global.exporting = Arc::default();
+            let slot = Arc::downgrade(&global.exporting);
+            self.spawn_blocking_then(UserEvent::SearchExported, move || {
+                let Some(files) = read_files(files, || slot.strong_count() == 0) else {
+                    return;
+                };
                 let (text, targets) = format_files(files, summary);
-                self.open_formatted_search_results(&query, &text, targets);
-            }
-            None => {
+                if let Some(slot) = slot.upgrade() {
+                    let _ = slot.set(SearchDocument {
+                        query,
+                        text,
+                        targets,
+                    });
+                }
+            });
+        } else {
+            let ticket = self.clipboard.write_ticket();
+            global.copying = Arc::default();
+            let slot = Arc::downgrade(&global.copying);
+            self.spawn_blocking_then(UserEvent::SearchExported, move || {
+                let Some(files) =
+                    read_files(files, || slot.strong_count() == 0 || !ticket.is_current())
+                else {
+                    return;
+                };
                 let lines = files.iter().flat_map(|file| &file.lines);
                 let lines: Vec<&str> = lines.map(|line| line.text.as_str()).collect();
-                self.copy_search_text(lines.join("\n"));
-            }
+                if let Some(slot) = slot.upgrade() {
+                    let _ = slot.set((ticket.at(), lines.join("\n")));
+                }
+            });
+        }
+    }
+
+    /// 接收后台导出的结果。读取结束与窗口收到通知之间也可能发生新的复制或剪切。
+    pub(in crate::app) fn poll_search_export(&mut self) {
+        let global = &mut self.panels.global;
+        let copy = Arc::get_mut(&mut global.copying).and_then(OnceLock::take);
+        let document = Arc::get_mut(&mut global.exporting).and_then(OnceLock::take);
+        if let Some((at, text)) = copy
+            && self.clipboard.is_current(at)
+        {
+            self.copy_search_text(text);
+        }
+        if let Some(SearchDocument {
+            query,
+            text,
+            targets,
+        }) = document
+        {
+            self.open_formatted_search_results(&query, &text, targets);
         }
     }
 
@@ -214,10 +237,17 @@ impl App {
     }
 }
 
-/// 后台读完原文的搜索结果，以及要打开的结果文档的查询和首行的摘要。`document` 为 `None` 时复制。
-pub(super) struct SearchExport {
-    files: Vec<ExportFile>,
-    document: Option<(String, String)>,
+/// 后台整理好的结果文档和逐行跳转表。
+pub(super) struct SearchDocument {
+    query: String,
+    text: String,
+    targets: Vec<Option<SearchEditorTarget>>,
+}
+
+enum Source {
+    Document(Content),
+    Disk,
+    Preview,
 }
 
 /// 要导出的一个文件中的匹配行。
@@ -225,8 +255,7 @@ pub(in crate::app::workspace) struct ExportFile {
     /// 结果的键，见 [`winc_editor::FileResult::path`]。
     path: PathBuf,
     relative: String,
-    /// 是否从本机磁盘读取原文。
-    on_disk: bool,
+    source: Source,
     /// 按行号升序，每行一项。
     lines: Vec<ExportLine>,
 }
@@ -240,20 +269,76 @@ struct ExportLine {
     full: bool,
 }
 
+/// 已打开的文档和磁盘文件共用一次导出的原文预算。超出预算的行以及后续各行保留预览。
+fn read_files(mut files: Vec<ExportFile>, cancelled: impl Fn() -> bool) -> Option<Vec<ExportFile>> {
+    let mut budget = EXPORT_MAX_TOTAL_BYTES as usize;
+    for file in &mut files {
+        if cancelled() {
+            return None;
+        }
+        if budget == 0 {
+            break;
+        }
+        file.read(&mut budget, &cancelled);
+    }
+    (!cancelled()).then_some(files)
+}
+
 impl ExportFile {
-    /// 把各行换成磁盘上的原文。`budget` 是还能读入的字节数，用完或读取失败时其余各行仍为预览。
-    fn read(&mut self, budget: &mut usize) {
-        let wanted: Vec<usize> = self.lines.iter().map(|line| line.line).collect();
-        let mut lines = self.lines.iter_mut();
-        let _ = winc_editor::read_lines(&self.path, &wanted, |text| {
-            let (Some(line), Some(left)) = (lines.next(), budget.checked_sub(text.len())) else {
-                return ControlFlow::Break(());
-            };
-            *budget = left;
-            text.clone_into(&mut line.text);
-            line.full = true;
+    fn read(&mut self, budget: &mut usize, cancelled: &dyn Fn() -> bool) {
+        match &self.source {
+            // 原文件被截短或覆盖后，大文件快照中的行索引不再可靠。
+            Source::Document(Content::Large(log)) if log.original_changed() => {}
+            Source::Document(text) => {
+                for line in &mut self.lines {
+                    if cancelled() || line.line >= text.line_count() {
+                        break;
+                    }
+                    // 比剩余预算多取一个 UTF-8 字符，区分刚好放得下和被截断的行。
+                    let filled = match text.line_prefix(line.line, *budget + 4) {
+                        Line::Slice(s) => line.fill(budget, s.len_bytes(), || s.to_string()),
+                        Line::Owned(s) => line.fill(budget, s.len(), || s),
+                    };
+                    if filled.is_break() {
+                        break;
+                    }
+                }
+            }
+            Source::Disk => {
+                let wanted: Vec<usize> = self.lines.iter().map(|line| line.line).collect();
+                let mut lines = self.lines.iter_mut();
+                let _ = winc_editor::read_lines(&self.path, &wanted, cancelled, |text| {
+                    let Some(line) = lines.next() else {
+                        return ControlFlow::Break(());
+                    };
+                    line.fill(budget, text.len(), || text.to_owned())
+                });
+            }
+            Source::Preview => {}
+        }
+    }
+}
+
+impl ExportLine {
+    /// 原文必须整行放得下，才能据此换算从结果文档跳回源文件的列号。
+    fn fill(
+        &mut self,
+        budget: &mut usize,
+        len: usize,
+        text: impl FnOnce() -> String,
+    ) -> ControlFlow<()> {
+        let Some(left) = budget.checked_sub(len) else {
+            *budget = 0;
+            return ControlFlow::Break(());
+        };
+        self.text = text();
+        self.full = true;
+        *budget = left;
+        if left == 0 {
+            ControlFlow::Break(())
+        } else {
             ControlFlow::Continue(())
-        });
+        }
     }
 }
 
@@ -274,7 +359,7 @@ pub(in crate::app::workspace) fn export_summary(engine: &ProjectSearch, query: &
         total = total,
         more = more
     );
-    match crate::field::single_line(query) {
+    match single_line(query) {
         single if single.is_empty() => format!("# {summary}"),
         single => format!("# {summary} — {single}"),
     }
@@ -292,7 +377,7 @@ fn format_files(
     out.push('\n');
     let mut targets = vec![None];
     for file in files {
-        let _ = writeln!(out, "\n{}:", file.relative);
+        let _ = writeln!(out, "\n{}:", single_line(&file.relative));
         targets.push(None);
         targets.push(Some(SearchEditorTarget {
             path: file.path.clone(),
@@ -303,7 +388,8 @@ fn format_files(
         let width = max_line.to_string().len().max(2);
         for ExportLine { line, text, full } in file.lines {
             let prefix = format!("  {:>width$}: ", line + 1);
-            let _ = writeln!(out, "{prefix}{text}");
+            // 大文件只按 LF 分行。单独的 CR 在结果文档中也只能占一列，以免后续跳转错行。
+            let _ = writeln!(out, "{prefix}{}", single_line(&text));
             targets.push(Some(SearchEditorTarget {
                 path: file.path.clone(),
                 line: Some(line),
@@ -334,4 +420,32 @@ fn search_editor_title(query: &str) -> String {
         short
     };
     t!("workspace-search-editor-title", query = shown)
+}
+
+#[cfg(test)]
+#[test]
+fn export_keeps_the_end_of_a_long_line_in_an_open_log() {
+    use std::io::Write;
+
+    // 直接用大文件存储打开一行，避免构造超过大文件阈值的日志。
+    let text = format!("{}\rERROR", "x".repeat(winc_core::text::MAX_LINE_BYTES));
+    let mut file = tempfile::tempfile().unwrap();
+    writeln!(file, "{text}").unwrap();
+    let log = winc_editor::LargeText::open(file).unwrap();
+    let mut result = ExportFile {
+        path: "app.log".into(),
+        relative: "app.log".into(),
+        source: Source::Document(Content::Large(Box::new(log))),
+        lines: vec![ExportLine {
+            line: 0,
+            text: "… ERROR".into(),
+            full: false,
+        }],
+    };
+    let mut budget = text.len();
+    result.read(&mut budget, &|| false);
+    assert_eq!(result.lines[0].text, text);
+    let (shown, targets) = format_files(vec![result], String::new());
+    assert!(shown.ends_with("↵ERROR\n"));
+    assert_eq!(ropey::Rope::from_str(&shown).len_lines(), targets.len() + 1);
 }
