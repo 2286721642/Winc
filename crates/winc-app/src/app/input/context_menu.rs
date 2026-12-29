@@ -865,6 +865,8 @@ pub enum MenuCommand {
     CommitRefresh,
     /// 文件树工具栏的「⋯」：折叠所有目录。
     TreeCollapseAll,
+    /// 展开所有目录。
+    TreeExpandAll,
     /// 文件树工具栏的「⋯」：定位当前文件。
     TreeLocate,
     /// 文件树工具栏的「⋯」：显示或隐藏「已打开的编辑器」面板。
@@ -1196,6 +1198,7 @@ fn tree_tool_of(command: MenuCommand) -> Option<TreeTool> {
         MenuCommand::NewFolder => TreeTool::NewFolder,
         MenuCommand::TreeRefresh => TreeTool::Refresh,
         MenuCommand::TreeCollapseAll => TreeTool::CollapseAll,
+        MenuCommand::TreeExpandAll => TreeTool::ExpandAll,
         MenuCommand::TreeLocate => TreeTool::Locate,
         _ => return None,
     })
@@ -1210,11 +1213,12 @@ impl App {
         let mut entries: Vec<MenuEntry> = winc_layout::folded_tools(self.hits.tree_tools.len())
             .iter()
             .map(|&tool| {
-                let command = match tool {
+                let command = match self.tree_tool(tool) {
                     TreeTool::NewFile => MenuCommand::NewFile,
                     TreeTool::NewFolder => MenuCommand::NewFolder,
                     TreeTool::Refresh => MenuCommand::TreeRefresh,
                     TreeTool::CollapseAll => MenuCommand::TreeCollapseAll,
+                    TreeTool::ExpandAll => MenuCommand::TreeExpandAll,
                     TreeTool::Locate => MenuCommand::TreeLocate,
                 };
                 MenuEntry::Item(command, true)
