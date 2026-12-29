@@ -170,6 +170,47 @@ impl App {
         self.plugin_page_mut(doc)?.focused_input()
     }
 
+    /// 页面焦点停在输入框上而键盘输入不在其中时，返回页面与该输入框。
+    fn parked_page_field(&self) -> Option<(DocumentId, String)> {
+        let doc = self.keyboard_page()?;
+        let page = self.plugin_page(doc)?;
+        let id = page.focus.clone()?;
+        (self.focus != Focus::PageField && page.action_of(&id) == Some(PageAction::Field))
+            .then_some((doc, id))
+    }
+
+    /// 键盘输入进入页面焦点所停的输入框，返回是否有这样的输入框。
+    pub(in crate::app) fn enter_page_field(&mut self) -> bool {
+        let Some((doc, id)) = self.parked_page_field() else {
+            return false;
+        };
+        self.page_interaction(Some(doc));
+        self.set_page_keyboard(true);
+        self.request_page_field_focus(doc, id, None);
+        true
+    }
+
+    /// 把页面焦点从所停的输入框移到下一个（`back` 为真时上一个）输入框并滚动到可见，键盘输入不
+    /// 进入输入框。返回是否移动。
+    pub(in crate::app) fn step_page_field(&mut self, back: bool) -> bool {
+        let Some((doc, id)) = self.parked_page_field() else {
+            return false;
+        };
+        let Some(next) = (self.plugin_page(doc)).and_then(|page| page.field_beside(&id, back))
+        else {
+            return false;
+        };
+        self.page_interaction(Some(doc));
+        self.set_page_keyboard(true);
+        if let Some(page) = self.plugin_page_mut(doc) {
+            page.focus = Some(next.clone());
+        }
+        self.reveal_page_focus(doc, &next);
+        self.report_page_focus();
+        self.request_redraw();
+        true
+    }
+
     /// 返回键盘焦点所在的代码框及其所在的页面，焦点不在代码框上时返回 `None`。
     pub(in crate::app) fn focused_code_box(&self) -> Option<(DocumentId, &PageField)> {
         if self.focus != Focus::PageField {
