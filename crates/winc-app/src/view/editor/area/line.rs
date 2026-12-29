@@ -330,7 +330,7 @@ impl Screen<'_> {
         );
         self.draw_whitespace(frame, &row);
         faded.clear();
-        if self.doc.lsp_attached() {
+        if self.doc.lsp_attached() || self.doc.has_diagnostics() {
             self.faded_columns(&row, faded);
         }
         bracket_colors.clear();
@@ -1234,7 +1234,7 @@ impl Screen<'_> {
             .inactive_regions(row.line_start..row.line_start + len)
             .peekable();
         let line = row.line;
-        for (range, diagnostic) in self.doc.lsp_diagnostics(line..line + 1) {
+        for (range, diagnostic) in self.doc.diagnostics(line..line + 1) {
             if !diagnostic.tags.unnecessary {
                 continue;
             }
