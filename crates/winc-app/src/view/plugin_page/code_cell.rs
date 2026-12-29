@@ -208,7 +208,7 @@ impl FieldPaint {
                 field,
                 &layout.wrap,
                 focused,
-                (layout.font, placeholder, None),
+                (layout.font, placeholder, None, None),
             );
         };
         if self
@@ -269,7 +269,8 @@ impl FieldPaint {
         } else {
             None
         };
-        let style: AreaStyle<'_> = (layout.font, "", token_colour);
+        let modal = app.vim_field_carets(input.instance);
+        let style: AreaStyle<'_> = (layout.font, "", token_colour, modal.as_ref());
         if !composing {
             return draw_area_field(app, frame, area, field, &layout.wrap, focused, style);
         }

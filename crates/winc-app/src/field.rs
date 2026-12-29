@@ -387,6 +387,16 @@ impl FieldView {
         }
     }
 
+    /// 多行输入框纵向滚动 `dy`（逻辑像素），停在首尾，返回是否移动。
+    pub(crate) fn scroll_by(&mut self, dy: f32) -> bool {
+        let rows = self.last_row() + 1;
+        let max = (rows as f32 * self.line_height - self.area.h).max(0.0);
+        let next = (self.scroll + dy).clamp(0.0, max);
+        let moved = next != self.scroll;
+        self.scroll = next;
+        moved
+    }
+
     /// 最后一行的序号，未排版时为零。
     pub(crate) fn last_row(&self) -> u32 {
         let cached = self.cached.upgrade();

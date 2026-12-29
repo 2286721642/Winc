@@ -3,7 +3,7 @@
 use winc_config::Json;
 use winit::event::KeyEvent;
 
-use super::super::pages::{MAX_CODE_TEXT, PageField, controls::InputKind};
+use super::super::pages::{MAX_CODE_TEXT, PageField, Slot, controls::InputKind};
 use super::*;
 use crate::app::input::keyboard::EditorKey;
 
@@ -117,6 +117,11 @@ fn pasted_code_length(text: &str) -> Option<usize> {
     Some(count)
 }
 
+/// 返回按先后排列的两个位置。
+fn order(a: usize, b: usize) -> (usize, usize) {
+    (a.min(b), a.max(b))
+}
+
 impl App {
     /// 指针下的代码框优先滚动，到达边界后由页面接收滚轮。
     pub(in crate::app) fn scroll_code_cell(
@@ -145,11 +150,7 @@ impl App {
             return false;
         };
         let view = &mut input.field.view;
-        let rows = view.last_row() + 1;
-        let max = (rows as f32 * view.line_height - view.area.h).max(0.0);
-        let next = (view.scroll - dy).clamp(0.0, max);
-        let moved = next != view.scroll;
-        view.scroll = next;
+        let moved = view.scroll_by(-dy);
         if moved {
             page.view.scrolled = Some(Instant::now());
         }
@@ -168,6 +169,63 @@ impl App {
         }
         self.plugin_page_mut(doc)?.focused_input()
     }
+
+    /// 返回键盘焦点所在的代码框及其所在的页面，焦点不在代码框上时返回 `None`。
+    pub(in crate::app) fn focused_code_box(&self) -> Option<(DocumentId, &PageField)> {
+        if self.focus != Focus::PageField {
+            return None;
+        }
+        let doc = self.keyboard_page()?;
+        let page = self.plugin_page(doc)?;
+        let focus = page.focus.as_deref()?;
+        let slot = page.inputs.iter().find(|slot| slot.id == focus)?;
+        let input: &PageField = slot;
+        (input.language.is_some() && !input.disabled).then_some((doc, input))
+    }
+
+    /// 返回页面 `doc` 中标识为 `instance` 的代码框。
+    pub(in crate::app) fn code_box(&self, doc: DocumentId, instance: u64) -> Option<&PageField> {
+        let inputs = self.plugin_page(doc)?.inputs.iter();
+        (inputs.filter_map(Slot::active))
+            .find(|input| input.instance == instance && input.language.is_some())
+    }
+
+    /// 把代码框 `instance` 的文字改为 `text`（没有时不改动文字），锚点与光标设在给出的字节偏移，
+    /// 再滚动 `lines` 行，返回代码框的版本号。文字过长或含不支持的控制字符时提示并返回 `None`。
+    pub(in crate::app) fn write_code_box(
+        &mut self,
+        doc: DocumentId,
+        instance: u64,
+        text: Option<&str>,
+        (anchor, caret): (usize, usize),
+        lines: f32,
+    ) -> Option<u64> {
+        let old = self.code_box(doc, instance)?;
+        let id = old.id.clone();
+        let text = text.filter(|text| *text != old.field.text());
+        if text.is_some_and(|text| text.contains('\r') || pasted_code_length(text).is_none()) {
+            self.notify(NoticeKind::Error, t!("plugin-page-code-rejected"));
+            return None;
+        }
+        let page = self.plugin_page_mut(doc)?;
+        let input = page.inputs.iter_mut().find(|input| input.id == id)?;
+        let field = &mut input.field;
+        if let Some(text) = text {
+            field.edit(&|field| field.rewrite(text));
+        }
+        if text.is_some() || field.caret() != caret || field.selection() != order(anchor, caret) {
+            field.set_caret(anchor, false);
+            field.set_caret(caret, true);
+        }
+        if lines != 0.0 {
+            field.view.scroll_by(lines * field.view.line_height);
+        }
+        if text.is_some() {
+            self.record_field_edit(doc, Some(&id));
+        }
+        self.code_box(doc, instance).map(|input| input.revision)
+    }
+
     /// 返回当前键盘目标的页面输入框及其稳定标识，供组字提交核对同一字段。
     pub(in crate::app) fn current_page_field_identity(&self) -> Option<(DocumentId, u64)> {
         if self.focus != Focus::PageField {
@@ -263,7 +321,9 @@ impl App {
             }
             return;
         }
-        if !self.page_field_key(&event.logical_key, cmd) {
+        if !self.page_field_key(&event.logical_key, cmd)
+            && !self.vim_field_command(&event.logical_key, base, cmd)
+        {
             self.on_key_field(event, base, cmd);
         }
     }
@@ -304,6 +364,7 @@ impl App {
             return true;
         }
         let shift = self.pointer.modifiers.shift_key();
+        let typing = (self.vim_mode()).is_none_or(|mode| mode == winc_vim::Mode::Insert);
         let enter_submits = self
             .plugin_page(doc)
             .is_some_and(|page| page.enter_submits());
@@ -319,7 +380,7 @@ impl App {
                 let kind = input.kind;
                 self.edit_field(|field| step_number(field, kind, *dir == NamedKey::ArrowUp));
             }
-            Key::Named(NamedKey::Tab) if code && !cmd => {
+            Key::Named(NamedKey::Tab) if code && typing && !cmd => {
                 self.edit_field(|field| indent_lines(field, shift));
             }
             Key::Named(NamedKey::Tab) if !cmd => self.move_page_focus(doc, shift),
@@ -331,7 +392,11 @@ impl App {
                 }
                 self.report_page_focus();
             }
-            Key::Named(NamedKey::Enter) if code && !shift && !cmd => self.edit_field(newline),
+            Key::Named(NamedKey::Enter) if code && !shift && !cmd => {
+                if typing {
+                    self.edit_field(newline);
+                }
+            }
             Key::Named(NamedKey::Enter) if code => self.submit_page_field(doc),
             Key::Named(NamedKey::Enter) if multiline && enter_submits && !cmd && !shift => {
                 self.submit_page_field(doc);
@@ -393,6 +458,9 @@ impl App {
             });
             if !fits {
                 self.notify(NoticeKind::Error, t!("plugin-page-code-rejected"));
+                return;
+            }
+            if self.vim_overtype(&winc_editor::Command::Insert(text.to_owned())) {
                 return;
             }
         }

@@ -614,3 +614,56 @@ fn page_clicks_follow_the_pressed_control_across_updates() {
     }
     delete_for_test(&dir).unwrap();
 }
+
+/// Vim 模式下代码框中的修改、键入、撤销与点重复都写回代码框并发给插件，离开后回到同一代码框仍
+/// 可撤销，超过长度上限的修改不改动文字。普通输入框照常键入，关闭 Vim 模式后代码框也照常键入。
+#[test]
+fn vim_edits_in_a_code_box_reach_the_plugin() {
+    use winc_vim::Mode;
+    let (mut app, dir) = page_app("plugin-page-vim");
+    app.config.vim_enabled = Some(true);
+    app.vim_apply_config();
+    let doc = app.editor.active().unwrap().id;
+    let code = |id: &str, body: &str| {
+        let editable = ("editable", Json::Bool(true));
+        node("code", &[("id", text(id)), editable, ("text", text(body))])
+    };
+    let name = node("input", &[("id", text("name"))]);
+    render_nodes(
+        &mut app,
+        vec![code("a", "你 one\ntwo"), code("b", "x"), name],
+    );
+    let enter = |app: &mut App, id: &str| {
+        app.focus_page_field(doc, id.into());
+        paint(app);
+    };
+    let keys = |app: &mut App, keys: &str| {
+        for key in winc_vim::notation::parse(keys) {
+            app.vim_sync();
+            if !app.vim_press(key) && app.vim_mode() != Some(Mode::Normal) {
+                app.insert_field_text(&key.as_char().unwrap().to_string());
+            }
+        }
+        app.vim_sync();
+        app.focused_page_field().unwrap().field.text().to_owned()
+    };
+    enter(&mut app, "a");
+    app.focused_page_field().unwrap().field.set_caret(0, false);
+    assert_eq!(keys(&mut app, "wcwab<Esc>j0."), "你 ab\nab");
+    app.flush_page_inputs();
+    let sent = app.code_fake_sent("acme.a");
+    assert!(sent.last().unwrap().contains("你 ab\\nab"));
+    enter(&mut app, "b");
+    assert_eq!(keys(&mut app, "x"), "");
+    enter(&mut app, "a");
+    assert_eq!(keys(&mut app, "u"), "你 ab\ntwo");
+    assert_eq!(keys(&mut app, "yy99999p"), "你 ab\ntwo");
+    assert_eq!(keys(&mut app, "u"), "你 one\ntwo");
+    enter(&mut app, "name");
+    assert_eq!(keys(&mut app, "dd"), "dd");
+    app.config.vim_enabled = Some(false);
+    app.vim_apply_config();
+    enter(&mut app, "b");
+    assert_eq!(keys(&mut app, "dd"), "dd");
+    delete_for_test(&dir).unwrap();
+}

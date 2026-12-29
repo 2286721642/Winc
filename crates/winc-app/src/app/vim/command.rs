@@ -226,6 +226,7 @@ impl App {
         if let Prompt::Search { forward } = prompt
             && self.config.vim_find_bar == Some(true)
             && self.config.vim_helix != Some(true)
+            && self.vim_prompt_home() == Focus::Editor
             && self.vim_open_find(forward)
         {
             return;
@@ -530,6 +531,9 @@ impl App {
     pub(super) fn vim_run_app(&mut self, command: AppCommand) {
         if self.code_refuses_vim(&command) {
             return;
+        }
+        if self.vim_field_refuses(&command) {
+            return self.flash(t!("editor-vim-unsupported"));
         }
         let active = self.editor.active().map(|doc| doc.id);
         match command {
@@ -1124,11 +1128,11 @@ impl App {
         state.map_deadline = Some(Instant::now() + Duration::from_millis(u64::from(wait)));
     }
 
-    /// 等待插入映射后续按键的文档。
+    /// 等待插入映射后续按键的文档，或代码框所在的页面。
     pub(in crate::app) fn vim_insert_prefix_doc(&self) -> Option<DocumentId> {
         let state = self.vim.as_ref()?;
-        state
-            .doc
+        let side = state.side.as_deref().map(|held| held.tab);
+        (side.or(state.doc))
             .filter(|_| state.vim.mode() == Mode::Insert && state.vim.awaits_mapping())
     }
 

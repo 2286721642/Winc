@@ -242,7 +242,7 @@ impl App {
             && !self.lsp_renaming()
             && self.input.pending_chord.is_none()
             && (self.helix_takes_alt(event) || !self.reserved_alt(&event.logical_key, stroke))
-            && (!preview && !log && self.vim_key_event(event)
+            && ((!preview && !log || self.vim_in_field()) && self.vim_key_event(event)
                 || (!preview || log || self.page_tree_focused())
                     && self.vim_list_key(&event.logical_key, &base))
         {
@@ -992,7 +992,7 @@ impl App {
                 _ => return self.on_key_field(event, base, cmd),
             }
             self.close_prompt();
-            self.set_focus(Focus::Editor);
+            self.set_focus(self.vim_prompt_home());
             self.vim_prompt_cancel();
             return;
         }

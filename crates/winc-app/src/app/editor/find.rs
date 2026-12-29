@@ -1014,7 +1014,10 @@ impl App {
             return;
         };
         let input = field.text().to_owned();
-        self.set_focus(Focus::Editor);
+        self.set_focus(match self.bars.prompt_kind.is_vim() {
+            true => self.vim_prompt_home(),
+            false => Focus::Editor,
+        });
         match std::mem::replace(&mut self.bars.prompt_kind, PromptKind::GoTo) {
             PromptKind::GoTo => self.goto_line(&input),
             PromptKind::GoToOffset => self.go_to_offset(&input),
