@@ -12,6 +12,7 @@ mod completion;
 mod config_fix;
 mod configured;
 pub(in crate::app) mod edits;
+mod expand;
 mod failure;
 pub(in crate::app) mod features;
 mod folding;
@@ -301,6 +302,8 @@ pub(crate) struct Manager {
     card: card::CardState,
     /// 正在就地重命名的符号。
     rename: Option<rename::Renaming>,
+    /// 等待应答的扩大选区操作。
+    expanding: Option<expand::Expanding>,
     /// 语义标记的查询和文档缓存。
     semantic: semantic::Semantic,
     /// 内联提示的请求状态。
