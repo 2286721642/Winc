@@ -159,6 +159,7 @@ impl Setting {
             | Setting::ConfirmDelete
             | Setting::PreviewOnClick
             | Setting::StickyScroll
+            | Setting::ScrollBeyondLastLine
             | Setting::VimMode
             | Setting::VimFindBar
             | Setting::VimRelativeNumber

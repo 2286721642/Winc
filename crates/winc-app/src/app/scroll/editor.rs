@@ -73,14 +73,26 @@ impl TopRow {
 }
 
 impl App {
-    /// 返回 `scroll_line` 的最大值（显示行）。普通文档使用 [`winc_layout::editor_max_scroll`]，
+    /// 返回 `scroll_line` 的最大值（显示行）。普通文档见 [`Self::text_max_scroll`]，
     /// 差异标签还需容纳展开折叠段后的阅读位置。
     pub(in crate::app) fn max_scroll_line(&self) -> f64 {
         let height = self.scroll_track().h;
         if let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) {
             return crate::app::diff::diff_max_scroll(view, height, self.fonts.line_height);
         }
-        winc_layout::editor_max_scroll(self.row_count(), height, self.fonts.line_height)
+        self.text_max_scroll(self.row_count(), height)
+    }
+
+    /// 返回有 `rows` 行、可见高度为 `height` 的普通文档的最大滚动位置（显示行）。
+    ///
+    /// 打开 `editor.scrollBeyondLastLine` 时滚到底最后一行位于顶部，否则见
+    /// [`winc_layout::editor_max_scroll`]。内容放得下时都不滚动。
+    pub(crate) fn text_max_scroll(&self, rows: usize, height: f32) -> f64 {
+        let max = winc_layout::editor_max_scroll(rows, height, self.fonts.line_height);
+        if max > 0.0 && self.config.scroll_beyond_last_line == Some(true) {
+            return (rows - 1) as f64;
+        }
+        max
     }
 
     /// 返回当前文档纵向滚动位置的上限（显示行）。

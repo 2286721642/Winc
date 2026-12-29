@@ -289,7 +289,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     app.preview.markdown.height = laid.height + pad * 2.0;
     // 可编辑的预览与编辑区相同：内容高于一屏时，最后一行下方可以滚出一段空白。
     if app.markdown_live() && app.preview.markdown.height > area.h {
-        app.preview.markdown.height += area.h * winc_layout::OVERSCROLL;
+        app.preview.markdown.height += match app.config.scroll_beyond_last_line {
+            Some(true) => (area.h - app.fonts.line_height).max(0.0),
+            _ => area.h * winc_layout::OVERSCROLL,
+        };
     }
     keep_caret_still(app, still, &laid);
     app.preview.markdown.layout = Some(laid);

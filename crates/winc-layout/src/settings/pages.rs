@@ -287,6 +287,7 @@ impl SettingsPage {
                         S::EditorRulers,
                         S::Minimap,
                         S::StickyScroll,
+                        S::ScrollBeyondLastLine,
                         S::UnsavedChanges,
                         S::RenderWhitespace,
                         S::RenderLineEndings,
@@ -749,6 +750,7 @@ impl Setting {
             S::AlignColumns => SettingsPage::Editor,
             S::Minimap
             | S::StickyScroll
+            | S::ScrollBeyondLastLine
             | S::RenderWhitespace
             | S::RenderLineEndings
             | S::RenderControlCharacters => SettingsPage::Editor,
