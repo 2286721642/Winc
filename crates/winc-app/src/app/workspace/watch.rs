@@ -24,6 +24,11 @@ use crate::app::tickets::Tickets;
 /// 取 100 ms：该值越大，合并的连续通知越多，界面反映变化的时间越晚。
 const SETTLE: Duration = Duration::from_millis(100);
 
+/// 检查正在显示的文件是否被改写的间隔。
+///
+/// 取 1 秒：每次只在后台读一次元数据，日志等持续写入的文件看起来仍然连续更新。
+const VISIBLE_POLL: Duration = Duration::from_secs(1);
+
 /// 后台返回的一次结果：文档、读取代号、结果。
 type ReadBack = (DocumentId, u64, DiskBack);
 
@@ -59,6 +64,8 @@ pub(crate) struct Rereads {
     pub(in crate::app) reencodes: Tickets<DocumentId>,
     /// 后台检查、重读结果的通道：发送端交给工作线程，接收端由界面线程轮询。
     pub(in crate::app) results: (mpsc::Sender<ReadBack>, mpsc::Receiver<ReadBack>),
+    /// 下一次检查正在显示的文件的时刻，为 `None` 时立即检查。
+    pub(in crate::app) poll_due: Option<Instant>,
 }
 
 impl Default for Rereads {
@@ -67,6 +74,7 @@ impl Default for Rereads {
             tickets: Tickets::default(),
             reencodes: Tickets::default(),
             results: mpsc::channel(),
+            poll_due: None,
         }
     }
 }
@@ -679,6 +687,35 @@ impl App {
                 let _ = sender.send((*id, *ticket, DiskBack::Checked(checked)));
             }
         });
+    }
+
+    /// 每隔 [`VISIBLE_POLL`] 检查一次各窗格当前标签的文件，返回下一次检查的时刻。
+    ///
+    /// macOS 和 Windows 在写入的程序关闭文件之后才通知变化，日志这类一直打开着写的文件只能主动
+    /// 检查。上一次检查或重读还没有结束的文件跳过。窗口看不见或没有显示本机文件时不检查。
+    pub(in crate::app) fn visible_files_tick(&mut self, now: Instant) -> Option<Instant> {
+        if cfg!(target_os = "linux") || self.window.handle.is_none() || self.unseen() {
+            return None;
+        }
+        if let Some(due) = self.disk.rereads.poll_due.filter(|due| now < *due) {
+            return Some(due);
+        }
+        let shown = (self.editor.panes.others.iter())
+            .filter_map(|pane| self.editor.document(pane.active?))
+            .chain(self.editor.active());
+        let mut files: Vec<(DocumentId, PathBuf)> = shown
+            .filter(|doc| !doc.is_pending())
+            .filter_map(|doc| Some((doc.id, doc.path.clone()?)))
+            .filter(|(_, path)| !winc_backend::is_remote(path))
+            .collect();
+        if files.is_empty() {
+            return None;
+        }
+        files.retain(|(id, _)| !self.disk.rereads.tickets.is_waiting(id));
+        let next = now + VISIBLE_POLL;
+        self.disk.rereads.poll_due = Some(next);
+        self.sync_documents(|path| files.iter().any(|(_, shown)| shown == path));
+        Some(next)
     }
 
     /// 按 `paths` 在后台重读文件树中受影响的已缓存目录；没有受影响的目录时不做任何事。
