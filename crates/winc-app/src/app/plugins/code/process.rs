@@ -90,6 +90,10 @@ fn launch_command(
         LaunchFailure::Missing(t!("settings-plugin-code-program-missing", program = ""))
     })?;
     let prog = expand(program, &launch.folder);
+    // Windows 上启动之后安装的程序只出现在系统记录的 `PATH` 中，它也决定插件能找到哪些程序。
+    if cfg!(windows) {
+        shell.refresh_path();
+    }
     let path = program_path(shell, Some(&launch.folder), &prog).map_err(LaunchFailure::Missing)?;
     let mut command = shell.command(&path);
     command
