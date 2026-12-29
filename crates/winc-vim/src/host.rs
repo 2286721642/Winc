@@ -334,6 +334,10 @@ pub trait Host {
     /// 之后的修改另起一个撤销单元，在分组期间也是如此。
     fn break_undo(&mut self);
 
+    /// 记下分组期间此刻的各选区：当前撤销单元已有修改时重做之后回到这些选区，否则撤销下一个
+    /// 撤销单元之后回到这些选区。
+    fn note_selections(&mut self);
+
     /// 是否不能修改文本。
     fn read_only(&self) -> bool {
         false

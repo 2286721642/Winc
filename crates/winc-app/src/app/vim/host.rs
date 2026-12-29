@@ -238,6 +238,11 @@ impl Host for DocHost<'_> {
         self.doc.history.seal();
     }
 
+    fn note_selections(&mut self) {
+        let extra = self.doc.extra_selections().to_vec();
+        (self.doc.history).note_selections(self.doc.selection, extra);
+    }
+
     fn read_only(&self) -> bool {
         self.doc.readonly_reason().is_some()
     }

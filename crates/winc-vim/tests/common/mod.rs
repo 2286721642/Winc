@@ -381,10 +381,10 @@ impl Host for TestHost {
 
     fn undo(&mut self) -> bool {
         self.undone += 1;
-        self.others.clear();
         match self.history.undo(&mut self.rope) {
             Some(restored) => {
                 self.selection = restored.selection.clamped(self.rope.len_chars());
+                self.others = restored.extra;
                 true
             }
             None => false,
@@ -393,10 +393,10 @@ impl Host for TestHost {
 
     fn redo(&mut self) -> bool {
         self.undone += 1;
-        self.others.clear();
         match self.history.redo(&mut self.rope) {
             Some(restored) => {
                 self.selection = restored.selection.clamped(self.rope.len_chars());
+                self.others = restored.extra;
                 true
             }
             None => false,
@@ -419,6 +419,10 @@ impl Host for TestHost {
 
     fn break_undo(&mut self) {
         self.history.seal();
+    }
+
+    fn note_selections(&mut self) {
+        (self.history).note_selections(self.selection, self.others.clone());
     }
 
     fn read_only(&self) -> bool {

@@ -68,6 +68,10 @@ fn commands_act_on_every_selection() {
         ("a «=» 1\nbcd ‹=› 2", "&", "a   «=» 1\nbcd ‹=› 2"),
         ("«a» foo Foo", "/foo<CR>nd", "a foo «»"),
         ("«a»b\nab\nab", "QxdQq", "«a»b"),
+        ("«ab» ‹cd› e", "du", "«ab» ‹cd› e"),
+        ("«ab» ‹cd› e", "cx<Esc>u", "«ab» ‹cd› e"),
+        ("«ab» ‹cd› e", "ax<C-g>uy<Esc>uu", "«ab» ‹cd› e"),
+        ("«ab» ‹cd› e", "~uwU", "«AB» ‹CD› e"),
     ] {
         let (text, all, primary) = parse(before);
         let mut host = TestHost::new(&text);

@@ -652,11 +652,13 @@ impl Vim {
             return;
         }
         host.begin_group();
+        host.note_selections();
         self.helix_run(shared, host, cmd, &args, count, register);
         self.check_context(host);
         if self.mode == Mode::Insert {
             self.insert_group = true;
         } else {
+            host.note_selections();
             host.end_group();
         }
     }
