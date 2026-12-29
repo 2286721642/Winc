@@ -1,5 +1,6 @@
 //! 按解析表和光标所在的对象生成补全。
 
+use super::MarkdownView;
 use super::fields::{self, PROJECT_SECTIONS, SECTIONS, TOP_LEVEL, hosts, servers};
 use crate::plugin::authoring::{
     Completion, CompletionItem,
@@ -222,6 +223,12 @@ impl ConfigFile {
             [s] if section(s).is_some() => Hint::Object.choices(),
             [name] => fields::find(top, name)?.hint.choices(),
             ["editor", "defaultLanguage"] => return strings(range, languages()),
+            ["markdown", "defaultView"] => {
+                return strings(
+                    range,
+                    MarkdownView::ALL.into_iter().map(MarkdownView::as_str),
+                );
+            }
             [s, key] => fields::find(section(s)?, key)?.hint.choices(),
             ["lsp", "servers", _] | ["remote", "hosts", _] => Hint::Object.choices(),
             ["remote", "hosts", _, field] if hosts::FIELDS.contains(field) => match *field {

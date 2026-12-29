@@ -30,8 +30,8 @@ use winc_i18n::{LocaleChoice, t};
 
 pub use auto_pairs::{AutoPair, AutoPairs};
 pub use display::{
-    BackgroundFit, BracketGuides, CursorStyle, RenderWhitespace, SmoothCaret, SplitPosition,
-    TextWidth,
+    BackgroundFit, BracketGuides, CursorStyle, MarkdownView, RenderWhitespace, SmoothCaret,
+    SplitPosition, TextWidth,
 };
 pub use fields::add_settings_sections;
 pub use plugins::plugins_dir;
@@ -282,6 +282,8 @@ pub struct Config {
     pub dark_theme: Option<String>,
     /// 界面语言：`auto` 跟随系统的首选语言，或语言标签（如 `en-US`）指定一种语言。
     pub language: Option<LocaleChoice>,
+    /// 打开或新建 Markdown 文档时使用的视图。未设置时沿用上次手动选择的视图。
+    pub markdown_default_view: Option<MarkdownView>,
     /// Markdown 预览是否联网加载网址的图片（README 里的徽章、截图），默认为是。
     pub markdown_remote_images: Option<bool>,
     /// Markdown 预览正文的最大宽度，默认为 [`TextWidth::Standard`]。

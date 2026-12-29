@@ -11,6 +11,9 @@ impl App {
         let (lsp, debug) = (self.lsp_enabled(), self.debug_enabled());
         let watch = self.workspace_watch_enabled();
         let old = std::mem::replace(&mut self.config, config);
+        if old.markdown_default_view != self.config.markdown_default_view {
+            self.apply_preview_state();
+        }
         let lsp_module = self.lsp_enabled() != lsp;
         let debug_module = self.debug_enabled() != debug;
         let new = &self.config;
