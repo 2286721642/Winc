@@ -194,7 +194,8 @@ impl App {
             self.release_text_drag(at, dropped);
         }
         // 拖动分隔条期间不重新断行（`sync_wrap`）；松开后重绘，重绘前的布局按最终宽度断行。
-        if was_divider {
+        // 拖选单元格时隐藏的完整文字卡片也在松开后恢复。
+        if was_divider || matches!(text_drag, Drag::Table { card: false, .. }) {
             self.request_redraw();
         }
         // 松开连接带后重绘，去掉拖动时的强调色竖线。
