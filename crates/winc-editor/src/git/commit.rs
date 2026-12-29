@@ -18,7 +18,6 @@ impl Git {
     /// 某个文件占用了 `paths` 中路径的上级目录位置、且自身不在 `paths` 中时，以及 `git` 报错时返回
     /// 原因。
     pub fn discard_unstaged(&self, root: &Path, paths: &[PathBuf]) -> Result<(), String> {
-        keep_files_in_the_way(root, paths)?;
         self.restore_worktree(root, None, paths)
     }
 
@@ -27,7 +26,7 @@ impl Git {
     ///
     /// # Errors
     ///
-    /// `git` 报错时返回它的说明。
+    /// 未选中的文件或符号链接占用上级目录位置时，恢复前返回错误。`git` 报错时返回它的说明。
     pub fn restore_from(&self, root: &Path, rev: &str, paths: &[PathBuf]) -> Result<(), String> {
         self.restore_worktree(root, Some(rev), paths)
     }
@@ -42,6 +41,7 @@ impl Git {
         if paths.is_empty() {
             return Ok(());
         }
+        keep_files_in_the_way(root, paths)?;
         let source = source.map(|rev| format!("--source={rev}"));
         for batch in path_batches(root, paths) {
             let mut command = self.command(root);
