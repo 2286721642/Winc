@@ -339,7 +339,7 @@ pub(super) fn draw_wrapped_selection(
         });
     }
 
-    let color = selection_color(app);
+    let color = selection_color(app, selection);
     let covers = |other: Option<(f32, f32)>, x: f32| {
         other.is_some_and(|(a, b)| a <= x + 0.5 && b >= x - 0.5)
     };
@@ -367,10 +367,12 @@ pub(in crate::view) fn underline_rect(x0: f32, x1: f32, y: f32, line_height: f32
     Rect::new(x0, y + line_height - 2.0, x1 - x0, 1.0)
 }
 
-/// 返回选区的底色；编辑区没有键盘焦点时使用较淡的 `Palette::selection_inactive`。
-fn selection_color(app: &App) -> Color {
+/// 侧栏当前匹配使用查找条的高亮色，其他失焦选区使用较淡的底色。
+fn selection_color(app: &App, selection: Selection) -> Color {
     if app.editor_focused() {
         app.palette.selection
+    } else if app.is_result_selection(selection) {
+        app.palette.search_current
     } else {
         app.palette.selection_inactive
     }
@@ -484,7 +486,7 @@ pub(super) fn draw_selection(
     }
 
     // 某个角被相邻行的选区覆盖时不绘制圆角。
-    let color = selection_color(app);
+    let color = selection_color(app, selection);
     let covers = |other: Option<(f32, f32)>, x: f32| {
         other.is_some_and(|(a, b)| a <= x + 0.5 && b >= x - 0.5)
     };

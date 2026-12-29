@@ -121,6 +121,8 @@ pub struct GlobalSearch {
     ///
     /// 按路径记录，搜索过程中陆续插入的文件不会使选中的行变成别的。
     pub selected: Option<(PathBuf, Option<usize>)>,
+    /// 从结果列表跳转后实际选中的文字。文档版本或选区变化后不再作为当前匹配绘制。
+    revealed: Option<(DocumentId, u64, Selection)>,
     /// 条件变化后开始搜索的时刻。
     pub due: Option<Instant>,
     /// 方向键浏览结果的防抖：截止时刻，以及其间是否换过选中项、到时需要打开。
@@ -196,6 +198,7 @@ impl Default for GlobalSearch {
             tree: None,
             scroll: 0.0,
             selected: None,
+            revealed: None,
             due: None,
             browse: None,
             replacing: None,
@@ -348,6 +351,7 @@ impl GlobalSearch {
 
     /// 选中第 `index` 个结果行；`index` 超出范围时清除选中。
     pub fn select_row(&mut self, index: usize) {
+        self.revealed = None;
         self.selected = self.rows.get(index).and_then(|&row| {
             let path = self.row_path(row)?.to_path_buf();
             Some(match row {
@@ -628,6 +632,7 @@ impl App {
         self.panels.global.search_start = self.panels.global.engine.version();
         self.panels.global.scroll = 0.0;
         self.panels.global.selected = None;
+        self.panels.global.revealed = None;
         self.panels.global.rebuild_rows();
         self.request_redraw();
     }
@@ -966,8 +971,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 打开第 `index` 个结果行所在的文件；是匹配行时选中该处（见 [`App::select_target`]）并滚动
-    /// 到中间。
+    /// 打开第 `index` 个结果行所在的文件；是匹配行时按查找条的方式定位（见 [`App::reveal_match`]）。
     ///
     /// `focus_editor` 为 `false` 时焦点留在结果列表。`keep` 为 `false` 且启用了预览标签时在预览
     /// 标签中打开：逐条查看结果时复用同一个标签；双击、回车和菜单命令在普通标签中打开。
@@ -990,16 +994,18 @@ impl App {
             let Some((line, cols)) = target else {
                 return;
             };
-            app.center_line(line);
-
             if let Some(doc) = app.editor.active() {
                 let text = doc.text();
                 let line = line.min(text.line_count().saturating_sub(1));
                 let start = text.line_start(line);
-                let len = text.line_len(line);
+                let from = start + cols.start.min(text.line_len(line));
                 // 跨行匹配的结尾超出所在行，因此结尾位置不按行长截断。
                 let end = (start + cols.end).min(text.end_pos());
-                app.select_target(start + cols.start.min(len), end);
+                // 与 `select_target` 一致，Vim 非插入模式只移动光标。
+                let to = if app.vim_outside_insert() { from } else { end };
+                app.panels.global.revealed = Some((doc.id, doc.revision, Selection::new(from, to)));
+                app.reveal_match(from, to);
+                app.reveal_in_preview(from);
             }
         };
         if untitled_id(&path).is_some() {
@@ -1019,9 +1025,15 @@ impl App {
         self.request_redraw();
     }
 
-    /// 第 `line` 行不在可见范围内时，滚动到使它位于中间。
-    fn center_line(&mut self, line: usize) {
-        self.scroll_to_line(line, 0.5, true);
+    /// 焦点留在搜索面板时，区分此次跳转的匹配和其他未聚焦的选区。
+    pub(crate) fn is_result_selection(&self, selection: Selection) -> bool {
+        self.focus.in_panel()
+            && self.panel_shown()
+            && matches!(self.panels.global.selected, Some((_, Some(_))))
+            && self.editor.active().is_some_and(|doc| {
+                doc.selection == selection
+                    && self.panels.global.revealed == Some((doc.id, doc.revision, selection))
+            })
     }
 
     /// 在结果列表中移动选中的行，`delta` 为移动的行数（正数向下，负数向上），到两端后绕回。

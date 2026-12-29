@@ -760,7 +760,9 @@ impl App {
                 true => doc.wrap_limit_of(line),
                 false => doc.line_limit(line),
             };
-            (col >= limit).then_some(line)
+            // 匹配可能从截断处之前开始，只有末尾超出了显示范围。
+            (col >= limit || (end - start > limit - col && doc.text().line_len(line) > limit))
+                .then_some(line)
         });
         if let Some(line) = hidden {
             self.show_whole_line(line);
