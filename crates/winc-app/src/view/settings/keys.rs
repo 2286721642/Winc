@@ -425,26 +425,44 @@ fn draw_edit_controls(
         right = button.x - 8.0;
     }
 
-    // 第三行：操作说明，或者新键与其他命令冲突时的说明。
+    // 第三行：操作说明、冲突提示或更窄范围内优先执行的命令。
     let third = line(KEYS_ROW + 38.0, KEYS_EDIT_H - KEYS_ROW - 38.0 - 4.0);
     let conflicts = app.key_edit_conflict_names();
+    let priorities: Vec<_> = app
+        .key_edit_priorities()
+        .into_iter()
+        .filter_map(|(action, when)| {
+            let scope = when.note()?;
+            Some(t!(
+                "settings-keys-scoped-command",
+                name = action.title(),
+                scope = scope
+            ))
+        })
+        .collect();
     let (message, color) = match edit.recorded {
+        Some(keys) if app.key_edit_takes_typing() => {
+            let key = keys_label(keys);
+            (t!("settings-keys-takes-typing", key = key), p.warning)
+        }
         Some(keys) if !conflicts.is_empty() => {
             let names: Vec<String> = (conflicts.iter())
                 .map(|name| t!("workspace-quoted-name", name = name.as_str()))
                 .collect();
             let names = names.join(t!("workspace-list-separator"));
             let key = keys_label(keys);
-            let message = if app.key_edit_takes_typing() {
-                t!("settings-keys-conflict-typing", key = key, names = names)
-            } else {
-                t!("settings-keys-conflict", key = key, names = names)
-            };
-            (message, p.warning)
+            (
+                t!("settings-keys-conflict", key = key, names = names),
+                p.warning,
+            )
         }
-        Some(keys) if app.key_edit_takes_typing() => {
+        Some(keys) if !priorities.is_empty() => {
             let key = keys_label(keys);
-            (t!("settings-keys-takes-typing", key = key), p.warning)
+            let names = priorities.join(t!("workspace-list-separator"));
+            (
+                t!("settings-keys-priority", key = key, names = names),
+                p.warning,
+            )
         }
         _ => (t!("settings-keys-edit-hint").to_owned(), p.text_muted),
     };

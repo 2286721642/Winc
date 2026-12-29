@@ -202,3 +202,25 @@ fn settings_remembers_page_and_scroll_without_overriding_explicit_targets() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 同一查找键对全局命令是范围优先提示，对同范围的命令则是会移除旧绑定的冲突。
+#[test]
+fn shortcut_editor_distinguishes_scope_priority_from_reassignment() {
+    use winc_keymap::{Action, RowId, When};
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Keys);
+    let (key, _) = app.current_keys(Action::FindNext)[0];
+    app.start_key_edit(RowId::Action(Action::GitShowLog), true);
+    app.key_edit_stroke(key);
+    assert_eq!(
+        app.key_edit_priorities(),
+        vec![(Action::FindNext, When::EditorOrFind)]
+    );
+    assert!(app.key_edit_conflicts().is_empty());
+
+    app.start_key_edit(RowId::Action(Action::FindPrevious), true);
+    app.key_edit_stroke(key);
+    assert!(app.key_edit_priorities().is_empty());
+    assert!(app.key_edit_conflicts().contains(&Action::FindNext));
+}

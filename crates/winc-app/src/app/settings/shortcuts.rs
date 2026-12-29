@@ -328,6 +328,26 @@ impl App {
         found
     }
 
+    /// 同一快捷键在更窄的范围内优先执行的内置命令。保存时保留这些绑定。
+    pub(crate) fn key_edit_priorities(&self) -> Vec<(Action, winc_keymap::When)> {
+        let Some(KeyEdit {
+            row: RowId::Action(action),
+            recorded: Some(keys),
+            ..
+        }) = &self.settings.key_edit
+        else {
+            return Vec::new();
+        };
+        let table = winc_keymap::current();
+        let scopes = action_scopes(&table, *action);
+        table
+            .iter()
+            .filter(|b| b.action != *action && (b.first, b.second) == *keys)
+            .filter(|b| scopes.iter().any(|&when| b.when.strictly_narrows(when)))
+            .map(|b| (b.action, b.when))
+            .collect()
+    }
+
     /// 新按下的快捷键是否会取代文字输入：单段、不带 Ctrl、Alt、⌘ 的按键（功能键等除外），且该
     /// 命令在编辑区或输入框中生效。
     pub(crate) fn key_edit_takes_typing(&self) -> bool {
