@@ -286,6 +286,7 @@ impl SettingsPage {
                         S::LineNumbers,
                         S::EditorRulers,
                         S::Minimap,
+                        S::ScrollbarWidth,
                         S::StickyScroll,
                         S::ScrollBeyondLastLine,
                         S::UnsavedChanges,
@@ -325,6 +326,7 @@ impl SettingsPage {
                     t!("settings-group-vim"),
                     vec![
                         S::VimMode,
+                        S::VimHelix,
                         S::VimClipboard,
                         S::VimFindBar,
                         S::VimRelativeNumber,
@@ -749,6 +751,7 @@ impl Setting {
             }
             S::AlignColumns => SettingsPage::Editor,
             S::Minimap
+            | S::ScrollbarWidth
             | S::StickyScroll
             | S::ScrollBeyondLastLine
             | S::RenderWhitespace
@@ -775,7 +778,7 @@ impl Setting {
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
                 SettingsPage::Editor
             }
-            S::VimFindBar | S::VimRelativeNumber => SettingsPage::Editor,
+            S::VimHelix | S::VimFindBar | S::VimRelativeNumber => SettingsPage::Editor,
             S::VimYankHighlight | S::VimKey(_) => SettingsPage::Editor,
             S::PreviewOnClick
             | S::DropFolder

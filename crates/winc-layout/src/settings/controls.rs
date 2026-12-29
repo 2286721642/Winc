@@ -120,6 +120,7 @@ impl Setting {
             Setting::EditorSize
             | Setting::EditorLineHeight
             | Setting::MouseWheelSpeed
+            | Setting::ScrollbarWidth
             | Setting::EditorFontWeight
             | Setting::UiSize
             | Setting::FontWeight
@@ -161,6 +162,7 @@ impl Setting {
             | Setting::StickyScroll
             | Setting::ScrollBeyondLastLine
             | Setting::VimMode
+            | Setting::VimHelix
             | Setting::VimFindBar
             | Setting::VimRelativeNumber
             | Setting::VimYankHighlight
