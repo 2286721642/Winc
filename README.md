@@ -74,6 +74,8 @@ Open **Settings › Plugins › Browse** to get the official Winc plugin list. W
 
 For manual installation, choose **Add Plugin** and select a Git URL, a folder or a ZIP archive. A repository keeps its plugins in `plugins/<directory>/plugin.json`. You can select the repository, its `plugins/` folder or an individual plugin folder. GitHub source ZIPs are also supported. When a source contains several plugins, choose which ones to install. Plugins installed from a Git URL check for updates on the repository’s default branch. Folder and ZIP installations are updated by installing a new copy.
 
+In `.winc/run.json`, set `"envFile": "../.env"` on a command with `"cwd": "backend"` to load one UTF-8 file from the project root. Paths are relative to the command’s working directory and must stay inside the project. Use one `KEY=VALUE` per line. Quotes, `export` and `#` comments are supported. Winc does not expand variables or execute the file. Explicit `env` values override the file, which overrides inherited variables. Changes to the file require confirmation again. SSH projects do not support `envFile`.
+
 ## Platforms
 
 | Platform | Requirements | Package |
