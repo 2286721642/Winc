@@ -107,6 +107,22 @@ pub(super) struct Symbols {
     cache: HashMap<DocumentId, Entry>,
 }
 
+impl Symbols {
+    /// 重新查询 `docs` 中没有符号的文档。服务器加载项目期间可能以空列表应答。
+    pub(super) fn retry_empty(&mut self, docs: &[DocumentId]) {
+        for id in docs {
+            if self
+                .cache
+                .get(id)
+                .is_some_and(|entry| entry.symbols.is_empty())
+            {
+                self.cache.remove(id);
+                self.source = None;
+            }
+        }
+    }
+}
+
 impl App {
     /// 粘滞滚动或大纲可见时，停稳后查询当前文档的符号。
     pub(super) fn lsp_symbols_tick(&mut self, now: Instant) -> Option<Instant> {
