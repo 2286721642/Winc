@@ -21,7 +21,8 @@ pub(in crate::app::plugins) struct Paste {
 
 pub(in crate::app::plugins) enum Content {
     Paste(Paste),
-    Drop(Vec<PathBuf>),
+    /// 放下的文件和文件夹。
+    Drop(Vec<PathBuf>, Vec<PathBuf>),
 }
 
 impl App {
@@ -51,13 +52,14 @@ impl App {
         mut deliver: impl FnMut(&mut Self, PageEvent),
     ) -> Option<FieldValue> {
         match content {
-            Content::Drop(paths) => {
-                if !paths.is_empty() {
+            Content::Drop(paths, folders) => {
+                if !paths.is_empty() || !folders.is_empty() {
                     deliver(
                         self,
                         PageEvent::Drop {
                             id: id.to_owned(),
                             paths,
+                            folders,
                         },
                     );
                 }
@@ -273,7 +275,7 @@ impl App {
         }
     }
 
-    /// 把放到页面 `doc` 的节点 `id` 上的 `paths` 发给插件，其中不是本机普通文件的项略去。
+    /// 把放到页面 `doc` 的节点 `id` 上的 `paths` 发给插件，其中不是本机普通文件或文件夹的项略去。
     pub(in crate::app) fn send_page_drop(
         &mut self,
         doc: DocumentId,
@@ -292,7 +294,7 @@ impl App {
         }
         paths.truncate(user_files::MAX_CANDIDATES);
         self.prepare_page_files(plugin, doc, id, false, None, move || {
-            Content::Drop(user_files::usable(&paths))
+            Content::Drop(user_files::usable(&paths), user_files::folders(&paths))
         });
     }
 }

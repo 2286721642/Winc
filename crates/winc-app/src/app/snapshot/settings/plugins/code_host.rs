@@ -341,7 +341,8 @@ fn host_requests_require_their_own_grants() {
     delete_for_test(&dir).unwrap();
 }
 
-/// 放到页面上的文件只能由该插件按确切路径读取，不能写入，同一目录的其他文件仍受权限限制。
+/// 放到页面上的文件只能由该插件按确切路径读取，不能写入。放下的文件夹只给出路径，其中的其他文件仍受
+/// 权限限制。
 #[test]
 fn a_dropped_file_is_readable_by_its_exact_path_only() {
     use winc_config::plugin::Permission;
@@ -387,6 +388,8 @@ fn a_dropped_file_is_readable_by_its_exact_path_only() {
         .unwrap();
     let paths = Json::Array(vec![text(dropped.to_str().unwrap())]);
     assert_eq!(drop.get("params").unwrap().get("paths"), Some(&paths));
+    let folders = Json::Array(vec![text(dir.to_str().unwrap())]);
+    assert_eq!(drop.get("params").unwrap().get("folders"), Some(&folders));
     assert!(
         ask(&mut app, "winc/readFile", &dropped)
             .get("result")

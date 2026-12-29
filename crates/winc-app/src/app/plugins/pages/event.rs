@@ -48,12 +48,14 @@ pub(crate) enum PageEvent {
         /// 输入框的文字。
         value: crate::field::FieldValue,
     },
-    /// 用户把文件 `paths` 放到了输入框或容器 `id` 上。
+    /// 用户把文件 `paths` 和文件夹 `folders` 放到了输入框或容器 `id` 上。
     Drop {
         /// 节点标识。
         id: String,
         /// 本机的普通文件。
         paths: Vec<PathBuf>,
+        /// 本机的文件夹。
+        folders: Vec<PathBuf>,
     },
     /// 用户向输入框 `id` 粘贴了图片。
     Paste {

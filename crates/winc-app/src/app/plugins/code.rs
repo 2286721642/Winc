@@ -784,16 +784,21 @@ impl App {
                 let params = with_tab(&[("page", page), ("url", &url)]);
                 self.code_send(plugin, "winc/click", params);
             }
-            PageEvent::Drop { id, paths } => {
+            PageEvent::Drop { id, paths, folders } => {
                 self.code_interacted(plugin);
                 let paths = self.code_grant_files(plugin, &paths);
-                if paths.is_empty() {
+                if paths.is_empty() && folders.is_empty() {
                     return;
                 }
                 let mut params = with_tab(&[("page", page), ("id", &id)]);
                 if let Json::Object(fields) = &mut params {
                     let list = paths.into_iter().map(Json::String).collect();
                     fields.insert("paths".into(), Json::Array(list));
+                    if !folders.is_empty() {
+                        let folders = folders.iter().map(|f| f.to_string_lossy().into_owned());
+                        let list = folders.map(Json::String).collect();
+                        fields.insert("folders".into(), Json::Array(list));
+                    }
                 }
                 self.code_send(plugin, "winc/drop", params);
             }

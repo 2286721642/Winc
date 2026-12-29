@@ -421,7 +421,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/submit", "tab version"),
                 ("winc/key", "page tab id key"),
                 ("winc/paste", "page tab id mime data"),
-                ("winc/drop", "page tab id paths"),
+                ("winc/drop", "page tab id paths folders"),
                 ("winc/chooseFile", "title extensions multiple paths"),
                 (
                     "winc/applyEdit",
