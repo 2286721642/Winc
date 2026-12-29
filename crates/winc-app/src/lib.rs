@@ -222,7 +222,7 @@ pub fn run() {
             && !args.stdin
             && args.diffs.is_empty()
             && !args.targets.is_empty()
-            && !(args.targets.iter()).any(|t| winc_backend::fs::is_dir(&t.path))
+            && !args.targets.iter().any(cli::Target::opens_folder)
     });
     let shares = args.can_forward(owner.is_some()) && !bench.silent();
     let handoff = shares.then(|| hand_over(&args, &tokens, owner.as_deref().map(Path::new)));
@@ -283,6 +283,11 @@ pub fn run() {
             .spawn(move || cpui_render::FontPreload::new(&set))
     };
 
+    let other_folders = if !one_off && !args.add && args.targets.len() > 1 {
+        Winc::split_folders(&mut args.targets).1
+    } else {
+        Vec::new()
+    };
     let opened = open_launch_targets(
         &mut editor,
         &args,
@@ -523,6 +528,7 @@ pub fn run() {
 
     winc.add(key, app);
     winc.restore_windows(&others);
+    winc.open_other_folders(key, other_folders);
     // 指定了 `--new-instance` 的进程不接收之后启动的 winc 交来的目录和文件，这些仍交给原来
     // 运行着的 winc。
     winc.listen_for_launches(!args.new_instance, app_lock);
@@ -872,11 +878,12 @@ pub(crate) fn launch_home(state: &State, args: &cli::Args) -> Option<PathBuf> {
         let folder = winc_editor::given_path(&target.path);
         return state.session_for(&folder).map(|_| folder);
     }
-    let file = |path: &Path| {
-        !winc_backend::is_remote(path) && !winc_backend::fs::is_dir(path) && !is_project(path)
-    };
     let first = args.targets.first()?;
-    if !args.targets.iter().all(|t| file(&t.path)) {
+    if args
+        .targets
+        .iter()
+        .any(|t| winc_backend::is_remote(&t.path) || t.opens_folder())
+    {
         return None;
     }
     let real = winc::real_path(&first.path);

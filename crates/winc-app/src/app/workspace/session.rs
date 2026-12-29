@@ -93,7 +93,10 @@ impl App {
             return;
         }
         let target = project.map_or(root.clone(), |project| project.file);
-        let other = self.editor.root().is_some_and(|open| open != root);
+        let other = self
+            .editor
+            .root()
+            .is_some_and(|open| !winc_editor::same_folder(open, &root));
         // 开在另一个窗口里时由 `switch_folder` 切到该窗口。
         let elsewhere = self.link.shared.window_with(&root, self.link.key).is_some();
         if !other || elsewhere {
@@ -195,10 +198,10 @@ impl App {
         match self.editor.root().map(Path::to_path_buf) {
             Some(root) if winc_editor::same_folder(&root, &folder) => {
                 if let Some(project) = &project {
-                    self.apply_project(project);
-                    self.folders_changed();
+                    self.open_project_here(project);
+                } else {
+                    self.show_files();
                 }
-                self.show_files();
             }
             // 终端随原目录一起关掉（标签记入原目录的现场），有程序在运行时先确认。
             Some(_) => {
