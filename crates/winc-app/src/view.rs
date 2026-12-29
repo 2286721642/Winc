@@ -926,14 +926,21 @@ fn draw_action_button(
     ui_text(frame, app, at, rect, text, color, rect);
 }
 
+/// 危险操作的填充色：主题的错误色过浅时加深，使其上的文字对比度不低于 4.5。
+fn danger_fill(p: &Palette) -> Color {
+    readable(p.error, p.text_on_accent, 4.5)
+}
+
 fn action_colours(p: &Palette, role: ButtonRole, enabled: bool, hovered: bool) -> (Color, Color) {
     let hovered = enabled && hovered;
     match (role, enabled, hovered) {
         (_, false, _) => (p.hover, p.text_dim),
         (ButtonRole::Primary, true, false) => (p.accent_fill, p.text_on_accent),
         (ButtonRole::Primary, true, true) => (p.accent_fill.alpha(0.85), p.text_on_accent),
-        (ButtonRole::PrimaryDestructive, true, false) => (p.error, p.text_on_accent),
-        (ButtonRole::PrimaryDestructive, true, true) => (p.error.alpha(0.85), p.text_on_accent),
+        (ButtonRole::PrimaryDestructive, true, false) => (danger_fill(p), p.text_on_accent),
+        (ButtonRole::PrimaryDestructive, true, true) => {
+            (danger_fill(p).alpha(0.85), p.text_on_accent)
+        }
         (ButtonRole::Normal, true, false) => (p.hover, p.text),
         (ButtonRole::Normal, true, true) => (p.selected_inactive, p.text),
         (ButtonRole::Destructive, true, false) => (p.hover, p.error),
