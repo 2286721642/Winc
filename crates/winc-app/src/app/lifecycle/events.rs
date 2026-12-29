@@ -807,6 +807,7 @@ impl App {
             | UserEvent::Counted
             | UserEvent::BackedUp
             | UserEvent::Replaced
+            | UserEvent::SearchExported
             | UserEvent::Wrapped
             | UserEvent::Compared
             | UserEvent::FilesCompared
