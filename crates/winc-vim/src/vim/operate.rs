@@ -111,7 +111,7 @@ impl Vim {
                 done
             }
             Operator::Reindent => {
-                let done = host.format_lines(range.first, range.last);
+                let done = host.format_lines(vec![(range.first, range.last)]);
                 if !done {
                     self.error(host, Message::Unsupported);
                 }

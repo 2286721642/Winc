@@ -778,9 +778,8 @@ impl Vim {
             }
             Cmd::Indent(right) => self.indent_ranges(host, right, times(count)),
             Cmd::Format => {
-                let (ranges, primary) = self.ranges(host);
-                let (first, last) = lines_of(host.text(), ranges[primary]);
-                self.failed |= !host.format_lines(first, last);
+                let (ranges, _) = self.ranges(host);
+                self.failed |= !host.format_lines(self.line_groups(host, &ranges));
             }
             Cmd::Join(select) => self.join_ranges(host, select),
             Cmd::Add(up) => self.add_numbers(host, up, times(count)),

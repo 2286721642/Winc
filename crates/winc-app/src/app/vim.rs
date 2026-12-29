@@ -1137,7 +1137,7 @@ impl App {
                 // 只读一侧不高亮匹配与复制的范围，大写标记只在该侧的副本中有效。
                 Deferred::Highlight(_) | Deferred::Yanked(..) | Deferred::GlobalMark(..)
                     if in_side => {}
-                Deferred::Format(first, last) => self.vim_format(first, last),
+                Deferred::Format(groups) => self.format_lines(groups),
                 Deferred::Jump(back, count) => {
                     for _ in 0..count.min(MAX_JUMP_STEPS) {
                         self.navigate(!back);
@@ -1272,22 +1272,6 @@ impl App {
         self.bars.find.vim_highlighted = true;
         self.bars.find.input.set_text(&query.regex);
         self.bars.find.filter_key = None;
-    }
-
-    /// 格式化第 `first` 至 `last` 行：复用格式化选区，之后选区收回为光标。
-    fn vim_format(&mut self, first: usize, last: usize) {
-        let Some(doc) = self.editor.active_mut() else {
-            return;
-        };
-        let original = doc.selection;
-        let text = doc.text();
-        let last = last.min(text.line_count().saturating_sub(1));
-        let (from, to) = (text.line_start(first.min(last)), text.line_end(last));
-        doc.selection = Selection::new(from, to);
-        self.format_selection();
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = original;
-        }
     }
 
     /// 纵向滚动到第 `line` 行位于窗口的 `place`；窗口顶部被固定显示的行占用的部分不算。

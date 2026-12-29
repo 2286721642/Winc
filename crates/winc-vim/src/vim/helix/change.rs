@@ -361,7 +361,11 @@ impl Vim {
     }
 
     /// 返回各选区覆盖的行，相接与重叠的合成一段。
-    fn line_groups(&self, host: &impl Host, ranges: &[Selection]) -> Vec<(usize, usize)> {
+    pub(super) fn line_groups(
+        &self,
+        host: &impl Host,
+        ranges: &[Selection],
+    ) -> Vec<(usize, usize)> {
         let mut groups: Vec<(usize, usize)> = Vec::new();
         for range in ranges {
             let (first, last) = lines_of(host.text(), *range);

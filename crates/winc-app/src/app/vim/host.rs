@@ -41,8 +41,8 @@ pub(super) struct View {
 /// Vim 层请求、在按键处理结束之后由应用执行的动作。
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Deferred {
-    /// 格式化第 `first` 至 `last` 行。
-    Format(usize, usize),
+    /// 格式化选区覆盖的各组行。
+    Format(Vec<(usize, usize)>),
     /// 在位置历史中后退（真）或前进若干步。
     Jump(bool, usize),
     /// 下一次记录位置时无论远近都算作跳转。
@@ -455,8 +455,8 @@ impl Host for DocHost<'_> {
         self.doc.fold_edge(line, forward, self.view.tab_width)
     }
 
-    fn format_lines(&mut self, first: usize, last: usize) -> bool {
-        self.deferred.push(Deferred::Format(first, last));
+    fn format_lines(&mut self, groups: Vec<(usize, usize)>) -> bool {
+        self.deferred.push(Deferred::Format(groups));
         true
     }
 

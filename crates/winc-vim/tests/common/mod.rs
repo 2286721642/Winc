@@ -627,8 +627,8 @@ impl Host for TestHost {
         }
     }
 
-    fn format_lines(&mut self, first: usize, last: usize) -> bool {
-        self.formatted.push((first, last));
+    fn format_lines(&mut self, groups: Vec<(usize, usize)>) -> bool {
+        self.formatted.extend(groups);
         true
     }
 

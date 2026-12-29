@@ -442,9 +442,9 @@ pub trait Host {
         false
     }
 
-    /// 格式化第 `first` 至 `last` 行；返回是否已执行。
-    fn format_lines(&mut self, first: usize, last: usize) -> bool {
-        let _ = (first, last);
+    /// 格式化按位置排列、互不相邻的各组行（含首尾行）；返回是否已执行。
+    fn format_lines(&mut self, groups: Vec<(usize, usize)>) -> bool {
+        let _ = groups;
         false
     }
 
