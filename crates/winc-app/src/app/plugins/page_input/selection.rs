@@ -359,6 +359,7 @@ impl App {
         };
         if let Some(text) = selection.copy(node) {
             let node = node.id.as_deref().map(str::to_owned);
+            self.page_interaction(Some(doc));
             self.send_page_event(doc, PageEvent::SelectionMenu { id, text, node });
         }
     }
