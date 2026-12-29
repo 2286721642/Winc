@@ -206,11 +206,13 @@ impl App {
                 self.drop_paths_on_terminal(group, x, y, &[path.to_path_buf()]);
                 return;
             }
-            zone @ DropZone::Open(Some(PaneDrop { edge: Some(_), .. }))
-                if winc_backend::fs::is_file(path) =>
+            DropZone::Open(Some(drop))
+                if drop.edge.is_some() && winc_backend::fs::is_file(path) =>
             {
                 let mapped = (self.link.shared).wsl_project_file(path, self.link.key);
-                self.open_dropped(mapped.as_deref().unwrap_or(path), &zone);
+                let path = mapped.as_deref().unwrap_or(path);
+                self.open_dropped(path, drop);
+                self.note_opened_file(path);
                 return;
             }
             DropZone::Open(drop) => {
@@ -223,21 +225,15 @@ impl App {
         self.drop_folder(path, into);
     }
 
-    /// 在编辑区的落点 `zone` 打开文件 `path`：贴近窗格的一边时在那一侧拆出的新窗格里打开，否则在
+    /// 在编辑区的落点 `drop` 打开文件 `path`：贴近窗格的一边时在那一侧拆出的新窗格里打开，否则在
     /// 落点所在的窗格里打开。
-    pub(super) fn open_dropped(&mut self, path: &Path, zone: &DropZone) {
-        match *zone {
-            DropZone::Open(Some(PaneDrop {
-                pane,
-                edge: Some(edge),
-            })) => self.open_dropped_in_split(path, pane, edge),
-            DropZone::Open(Some(PaneDrop { pane, edge: None })) => {
-                self.focus_pane(pane);
-                self.open_path(path);
-            }
-            _ => self.open_path(path),
+    pub(super) fn open_dropped(&mut self, path: &Path, drop: PaneDrop) {
+        if let Some(edge) = drop.edge {
+            self.open_dropped_in_split(path, drop.pane, edge);
+        } else {
+            self.focus_pane(drop.pane);
+            self.open_path(path);
         }
-        self.note_opened_file(path);
     }
 
     /// 按落点处理放下的 `path`：`into` 是文件树上的目标目录，为 `None` 时落在编辑区。

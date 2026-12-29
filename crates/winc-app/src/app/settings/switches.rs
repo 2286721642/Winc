@@ -226,7 +226,7 @@ impl App {
             Setting::StickyScroll => self.config.sticky_scroll = Some(on),
             Setting::ScrollBeyondLastLine => {
                 self.config.scroll_beyond_last_line = Some(on);
-                self.clamp_scroll();
+                self.clamp_text_scroll();
             }
             Setting::VimMode => {
                 self.config.vim_enabled = Some(on);

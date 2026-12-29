@@ -154,7 +154,7 @@ impl App {
             self.caches.sticky_cache.clear();
         }
         if beyond {
-            self.clamp_scroll();
+            self.clamp_text_scroll();
         }
         if extension_languages {
             self.extension_languages_changed();
