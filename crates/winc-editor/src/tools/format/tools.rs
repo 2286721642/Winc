@@ -4,7 +4,7 @@
 //! `PATH` 和 macOS 开发者工具链中查找工具对应的可执行文件。
 
 use std::collections::HashMap;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -363,17 +363,16 @@ impl super::Plan {
     }
 
     /// 依赖声明只能说明项目在用 Prettier，由 Prettier 自己用配置文件中的设置覆盖文档缩进。
-    pub(super) fn indent_args(&self) -> Vec<String> {
-        match self.indent {
-            Some((indent, size)) if self.uses_indent() => {
-                let tabs = matches!(indent, Indent::Tabs);
-                vec![
-                    "--config-precedence=file-override".to_owned(),
-                    format!("--tab-width={size}"),
-                    format!("--use-tabs={tabs}"),
-                ]
-            }
-            _ => Vec::new(),
+    pub(super) fn append_indent_args(&self, args: &mut Vec<OsString>) {
+        if let Some((indent, size)) = self.indent
+            && self.uses_indent()
+        {
+            let tabs = matches!(indent, Indent::Tabs);
+            args.extend([
+                OsString::from("--config-precedence=file-override"),
+                format!("--tab-width={size}").into(),
+                format!("--use-tabs={tabs}").into(),
+            ]);
         }
     }
 }

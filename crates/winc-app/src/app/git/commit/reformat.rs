@@ -56,19 +56,12 @@ impl App {
         let mut targets: Vec<(PathBuf, PathBuf)> =
             paths.into_iter().map(|p| (p, root.clone())).collect();
         targets.extend(self.other_reformat_paths());
-        let dirty: HashSet<PathBuf> = if staging {
-            // 不保存也不整理有未保存修改的文件：保存后重新暂存会把没有暂存的修改带进提交。
-            (self.editor.documents.iter())
-                .filter(|d| d.is_dirty())
-                .filter_map(|d| d.path.clone())
-                .collect()
-        } else {
+        if !staging {
             let paths: Vec<PathBuf> = targets.iter().map(|(p, _)| p.clone()).collect();
             if !self.save_dirty_documents(&paths) {
                 return false;
             }
-            HashSet::new()
-        };
+        }
         let project = self.project_format();
         // 每个文件依次修复、格式化，与保存时的先后相同。
         let tools: Vec<(PathBuf, PathBuf, Vec<CommitTool>)> = (targets.into_iter())
@@ -89,13 +82,16 @@ impl App {
         // 后台核对用户对项目工具的选择时，使用开始整理时状态的副本。
         let workspace = self.editor.root().map(Path::to_path_buf);
         let links = self.editor.folder_links();
-        // 已打开的文件沿用文档缩进（含状态栏选择），其余文件在后台从磁盘内容识别。
+        let mut dirty = HashSet::new();
         let mut indents = HashMap::new();
-        if self.state.commit_reformat {
+        if staging || self.state.commit_reformat {
             for doc in &self.editor.documents {
-                if doc.holds_file_text()
-                    && let Some(path) = &doc.path
-                {
+                let Some(path) = &doc.path else { continue };
+                if staging && doc.is_dirty() {
+                    // 暂存区视图不整理有未保存修改的文件，以免重新暂存时把它们带进提交。
+                    dirty.insert(path.clone());
+                } else if self.state.commit_reformat && doc.holds_file_text() {
+                    // 已打开的文件沿用文档缩进（含状态栏选择），其余文件在后台从磁盘内容识别。
                     indents.insert(
                         path.clone(),
                         (doc.indent(), doc.tab_width(self.editor.tab_width)),
