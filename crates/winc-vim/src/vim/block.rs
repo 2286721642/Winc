@@ -205,10 +205,7 @@ fn content_of<H: Host>(host: &H, block: Block, rows: &[Row]) -> (Content, usize)
             }
         })
         .collect();
-    let content = Content {
-        kind: Kind::Blockwise(width),
-        text: padded.join("\n"),
-    };
+    let content = Content::new(Kind::Blockwise(width), padded.join("\n"));
     (content, width)
 }
 
@@ -337,8 +334,7 @@ impl Vim {
                     .iter()
                     .filter(|row| !row.short && host.text().line_len(row.line) > 0)
                     .count();
-                let by = host.indentation().width.max(1).saturating_mul(amount);
-                if !left && lines.saturating_mul(by) > super::MAX_OUTPUT {
+                if !left && !operator::indent_fits(host, lines, amount) {
                     self.error(host, Message::TooLarge);
                     self.settle(host, top.from);
                 } else {

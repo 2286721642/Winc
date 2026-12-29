@@ -123,9 +123,6 @@ pub struct Shared {
     by_line: Option<(usize, usize)>,
     /// 多个光标逐个粘贴期间，当前光标读到的寄存器内容。
     piece: Option<Content>,
-    /// 最近一次由多个光标写入寄存器的各段文本；寄存器的内容仍是这些文本时，同样个数的光标
-    /// 粘贴时逐个对应。
-    pieces: Option<Vec<String>>,
     /// `:set` 可以修改的选项。
     pub options: Options,
     /// 命令行的历史，从旧到新排列。
@@ -893,10 +890,9 @@ impl Vim {
         match name {
             Some('_') => None,
             Some('+' | '*') => read_clipboard(shared, &mut || host.clipboard()),
-            Some('%') => host.file_name().map(|text| Content {
-                kind: Kind::Charwise,
-                text,
-            }),
+            Some('%') => host
+                .file_name()
+                .map(|text| Content::new(Kind::Charwise, text)),
             None | Some('"') if shared.clipboard == Clipboard::Always => {
                 read_clipboard(shared, &mut || host.clipboard())
                     .or_else(|| shared.registers.get(None).cloned())

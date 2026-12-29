@@ -75,10 +75,8 @@ impl Vim {
             Operator::Delete => self.delete(shared, host, command, range),
             Operator::Change => self.change(shared, host, command, range),
             Operator::Indent | Operator::Outdent => {
-                // 增加的缩进按每行、每级一个字节估算，超过上限时不执行。
                 let lines = range.last - range.first + 1;
-                let by = host.indentation().width.max(1).saturating_mul(amount);
-                if operator == Operator::Indent && lines.saturating_mul(by) > super::MAX_OUTPUT {
+                if operator == Operator::Indent && !operator::indent_fits(host, lines, amount) {
                     self.error(host, Message::TooLarge);
                     false
                 } else {
@@ -465,14 +463,13 @@ fn bounds<H: Host>(host: &H, region: Region) -> (usize, usize) {
 pub(super) fn content_of<H: Host>(host: &H, region: Region) -> Content {
     let text = host.text();
     match region {
-        Region::Chars { from, to } => Content {
-            kind: Kind::Charwise,
-            text: operator::normalized(text.substring(from, to)),
-        },
-        Region::Lines { first, last } => Content {
-            kind: Kind::Linewise,
-            text: operator::lines_text(text, first, last),
-        },
+        Region::Chars { from, to } => Content::new(
+            Kind::Charwise,
+            operator::normalized(text.substring(from, to)),
+        ),
+        Region::Lines { first, last } => {
+            Content::new(Kind::Linewise, operator::lines_text(text, first, last))
+        }
     }
 }
 

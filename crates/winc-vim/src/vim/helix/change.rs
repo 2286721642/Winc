@@ -67,27 +67,6 @@ impl Mapped {
     }
 }
 
-/// 把写入寄存器的各段文本合成寄存器的内容。只有一段且以换行结尾时按行。
-fn content(texts: &[String]) -> Content {
-    if let [only] = texts
-        && let Some(lines) = only.strip_suffix('\n')
-    {
-        return Content {
-            kind: Kind::Linewise,
-            text: lines.to_owned(),
-        };
-    }
-    Content {
-        kind: Kind::Charwise,
-        text: texts.join("\n"),
-    }
-}
-
-/// 把 `text` 重复 `count` 次。超过上限时返回 `None`。
-fn repeated(text: &str, count: usize) -> Option<String> {
-    (text.len().saturating_mul(count) <= MAX_OUTPUT).then(|| text.repeat(count))
-}
-
 impl Vim {
     /// 应用一组按位置排列、互不重叠的修改。宿主不接受时提示并返回 `None`。
     ///
@@ -199,12 +178,13 @@ impl Vim {
         let Some(texts) = self.texts(host, ranges) else {
             return false;
         };
-        let texts: Vec<String> = texts.into_iter().map(normalized).collect();
-        let written = Self::write_register(shared, host, register, content(&texts), source);
-        if written && register != Some('_') {
-            shared.pieces = Some(texts);
+        let mut content = Content::join(Kind::Charwise, texts.into_iter().map(normalized));
+        // 只有一段且以换行结尾时按行。
+        if content.piece_count() == 1 && content.text.ends_with('\n') {
+            content.text.pop();
+            content.kind = Kind::Linewise;
         }
-        written
+        Self::write_register(shared, host, register, content, source)
     }
 
     /// 复制各选区（`only` 为真时只复制主选区），回到普通模式。
@@ -277,31 +257,41 @@ impl Vim {
             self.error(host, Message::EmptyRegister(register.unwrap_or('"')));
             return None;
         };
-        let pieces = match &shared.pieces {
-            Some(pieces)
-                if pieces.len() > 1
-                    && content.kind == Kind::Charwise
-                    && pieces.join("\n") == content.text =>
-            {
-                pieces.clone()
+        let content = if content.kind == Kind::Charwise && content.piece_count() > 1 {
+            content
+        } else {
+            let mut text = normalized(content.text);
+            if content.kind == Kind::Linewise {
+                text.push('\n');
             }
-            _ => {
-                let mut text = normalized(content.text);
-                if content.kind == Kind::Linewise {
-                    text.push('\n');
-                }
-                vec![text]
-            }
+            Content::new(Kind::Charwise, text)
         };
         let ending = host.line_ending();
-        let texts: Option<Vec<String>> = (0..ranges)
-            .map(|index| repeated(&pieces[index.min(pieces.len() - 1)], count))
-            .map(|text| Some(text?.replace('\n', ending)))
-            .collect();
-        if texts.is_none() {
-            self.error(host, Message::TooLarge);
+        let last = content.piece_count() - 1;
+        let linewise = (0..=last).any(|i| content.piece(i).ends_with('\n'));
+        // 选区多于段数时复用末段。先按文档换行符和重复次数核算全部选区的字节数。
+        let pieces = (0..ranges).map(|i| content.piece(i.min(last)));
+        let mut size = 0usize;
+        for piece in pieces.clone() {
+            size += piece.len();
+            if ending == "\r\n" {
+                size += piece.matches('\n').count();
+            }
+            if size.saturating_mul(count) > MAX_OUTPUT {
+                self.error(host, Message::TooLarge);
+                return None;
+            }
         }
-        Some((texts?, pieces.iter().any(|piece| piece.ends_with('\n'))))
+        let texts = pieces
+            .map(|piece| {
+                if ending == "\n" {
+                    piece.repeat(count)
+                } else {
+                    piece.replace('\n', ending).repeat(count)
+                }
+            })
+            .collect();
+        Some((texts, linewise))
     }
 
     /// 把寄存器的内容粘贴到各选区之后（`after` 为真）或之前，并选中粘贴的文本。内容按行时
@@ -386,7 +376,12 @@ impl Vim {
     /// 增加（`right` 为真）或减少各选区所在行的缩进。
     pub(super) fn indent_ranges(&mut self, host: &mut impl Host, right: bool, count: usize) {
         let (ranges, primary) = self.ranges(host);
-        let edits = (self.line_groups(host, &ranges).into_iter())
+        let groups = self.line_groups(host, &ranges);
+        let lines = groups.iter().map(|(first, last)| last - first + 1).sum();
+        if right && !operator::indent_fits(host, lines, count) {
+            return self.error(host, Message::TooLarge);
+        }
+        let edits = (groups.into_iter())
             .flat_map(|(first, last)| {
                 let mut changes = operator::shift(host, first, last, count, !right);
                 changes.reverse();
@@ -527,9 +522,6 @@ impl Vim {
 
     /// 在各选区的下方（`below` 为真）或上方新增 `count` 个空行，选区留在原来的文本上。
     pub(super) fn blank_lines(&mut self, host: &mut impl Host, below: bool, count: usize) {
-        let Some(lines) = repeated(host.line_ending(), count) else {
-            return self.error(host, Message::TooLarge);
-        };
         let (ranges, primary) = self.ranges(host);
         let text = host.text();
         let mut places: Vec<usize> = (ranges.iter())
@@ -543,8 +535,17 @@ impl Vim {
             })
             .collect();
         places.dedup();
+        let ending = host.line_ending();
+        if ending
+            .len()
+            .saturating_mul(count)
+            .saturating_mul(places.len())
+            > MAX_OUTPUT
+        {
+            return self.error(host, Message::TooLarge);
+        }
         let edits = (places.into_iter())
-            .map(|pos| (pos, pos, lines.clone()))
+            .map(|pos| (pos, pos, ending.repeat(count)))
             .collect();
         self.apply_mapped(host, edits, ranges, primary);
     }

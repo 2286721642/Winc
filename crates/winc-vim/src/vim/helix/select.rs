@@ -8,8 +8,8 @@ use crate::host::{Host, Message, Symbols};
 use crate::motion::MAX_STEPS;
 use crate::object::{self, At};
 use crate::text;
-use crate::vim::Vim;
 use crate::vim::surround::Pair;
+use crate::vim::{MAX_OUTPUT, Vim};
 
 /// 选中整行。已是整行时向下延伸 `count` 行。
 fn extend_line(text: &impl Lines, s: Selection, count: usize) -> Selection {
@@ -422,11 +422,18 @@ impl Vim {
                 let by = widest - at(line, cell, &shifted);
                 if by > 0 {
                     *shifted.entry(line).or_insert(0) += by;
-                    edits.push((pos, pos, " ".repeat(by)));
+                    edits.push((pos, by));
                 }
             }
         }
+        if edits.iter().map(|(_, by)| by).sum::<usize>() > MAX_OUTPUT {
+            return self.error(host, Message::TooLarge);
+        }
         edits.sort_by_key(|edit| edit.0);
+        let edits = edits
+            .into_iter()
+            .map(|(pos, by)| (pos, pos, " ".repeat(by)))
+            .collect();
         self.apply_mapped(host, edits, ranges, primary);
     }
 
