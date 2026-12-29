@@ -347,7 +347,10 @@ pub trait Host {
 
     /// 记下分组期间此刻的各选区：当前撤销单元已有修改时重做之后回到这些选区，否则撤销下一个
     /// 撤销单元之后回到这些选区。
-    fn note_selections(&mut self);
+    fn note_selections(&mut self, keep_empty: bool);
+
+    /// 下一次撤销是否要保留空选区。
+    fn undo_keeps_empty(&self) -> bool;
 
     /// 返回文本中各个 `kind` 的起止位置，次序不限。没有可用的结果时返回 `None`。
     fn symbols(&self, kind: Symbols) -> Option<Vec<(usize, usize)>> {

@@ -124,7 +124,9 @@ impl Vim {
             removed += to - from;
         }
         let text = host.text();
+        // 空文本对象保留插入点，不为它记录空的删除事务。
         let changes = (merged.into_iter().rev())
+            .filter(|(from, to, inserted)| from != to || !inserted.is_empty())
             .map(|(from, to, inserted)| Change {
                 start: from,
                 removed: text.substring(from, to),
@@ -240,7 +242,10 @@ impl Vim {
         }
         let (ranges, primary) = self.ranges(host);
         let source = Source::Delete { numbered: true };
-        (!yank || self.store(shared, host, register, &ranges, source)).then_some((ranges, primary))
+        (!yank
+            || ranges.iter().all(Selection::is_empty)
+            || self.store(shared, host, register, &ranges, source))
+        .then_some((ranges, primary))
     }
 
     /// 删除各选区。`yank` 为真时写入寄存器。
@@ -583,12 +588,20 @@ impl Vim {
         if self.blocked(host) {
             return;
         }
+        let mut keep_empty = self.helix.empty_object;
         for _ in 0..count {
+            let before = undo && host.undo_keeps_empty();
             if !(if undo { host.undo() } else { host.redo() }) {
                 break;
             }
+            keep_empty = before;
         }
-        self.helix_sync(host);
+        if keep_empty {
+            let (ranges, primary) = crate::vim::selections(host);
+            self.show_ranges(host, ranges, primary);
+        } else {
+            self.helix_sync(host);
+        }
     }
 
     /// 进入插入模式，各光标位于 `points`。`ranges` 是离开之后恢复的选区。
@@ -614,6 +627,10 @@ impl Vim {
             After::Left,
             None,
         );
+        // 修改和新开行在进入插入模式前已经写入事务。即使直接按 Esc，重做也应恢复各插入点。
+        if matches!(how, How::Change(..) | How::At(Entry::Above | Entry::Below)) {
+            host.note_selections(self.helix.empty_object);
+        }
     }
 
     /// 在 `entry` 给出的位置进入插入模式。

@@ -20,11 +20,16 @@ fn mac() -> bool {
 
 /// Vim 层是否有以 `Ctrl` 与字符 `c` 开头的命令（任一模式），`helix` 为真时按 Helix 键位。
 fn vim_defines(c: char, helix: bool) -> bool {
-    if helix {
-        return winc_vim::helix_defines(winc_vim::Key::ctrl(c));
+    let key = winc_vim::Key::ctrl(c);
+    if helix && winc_vim::helix_defines(key) {
+        return true;
     }
-    let notation = winc_vim::notation::write(&[winc_vim::Key::ctrl(c)]);
-    (winc_vim::command::ENTRIES.iter()).any(|entry| entry.keys.starts_with(&notation))
+    // Helix 的插入模式仍由 Vim 的命令表解析。
+    let notation = winc_vim::notation::write(&[key]);
+    winc_vim::command::ENTRIES.iter().any(|entry| {
+        (!helix || entry.modes.contains(winc_vim::Mode::Insert))
+            && entry.keys.starts_with(&notation)
+    })
 }
 
 /// 返回 `Ctrl` 与字符 `c` 在编辑区对应的第一条绑定；没有时返回 `None`。

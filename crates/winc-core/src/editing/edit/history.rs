@@ -35,7 +35,7 @@ pub struct History {
     /// 最外层分组开始时为假，分组内的第一个事务另起一个撤销单元。
     grouped: bool,
     /// 分组期间下一个撤销单元撤销之后的选区：主选区与其余选区（见 [`History::note_selections`]）。
-    noted: Option<(Selection, Vec<Selection>)>,
+    noted: Option<(Selection, Vec<Selection>, bool)>,
     /// 临时编辑开始时保存的状态；不在临时编辑中时为 `None`（见 [`History::begin_provisional`]）。
     provisional: Option<Box<Provisional>>,
 }
@@ -258,7 +258,8 @@ impl History {
             if transaction.kind != EditKind::Replaced {
                 transaction.bytes = changes_size(&transaction.changes);
             }
-            if let Some((selection, extra)) = noted {
+            if let Some((selection, extra, keep_empty)) = noted {
+                transaction.keep_empty_before = keep_empty;
                 transaction.before = selection;
                 transaction.extra_before = extra;
             }
@@ -331,11 +332,17 @@ impl History {
 
     /// 记下分组期间此刻的主选区 `selection` 与其余选区 `extra`：当前分组的撤销单元已有修改时，
     /// 重做之后回到该选区，否则下一个撤销单元撤销之后回到该选区。不在分组期间时不做任何事。
-    pub fn note_selections(&mut self, selection: Selection, extra: Vec<Selection>) {
+    /// `keep_empty` 为真时，撤销要区分空选区与普通光标。
+    pub fn note_selections(
+        &mut self,
+        selection: Selection,
+        extra: Vec<Selection>,
+        keep_empty: bool,
+    ) {
         if self.is_grouped() && !self.sealed {
             self.reselect_last_after(selection, extra);
         } else if self.groups > 0 {
-            self.noted = Some((selection, extra));
+            self.noted = Some((selection, extra, keep_empty));
         }
     }
 
@@ -462,6 +469,11 @@ impl History {
             || self.is_dirty(),
             |p| Some(p.current) != self.saved_version,
         )
+    }
+
+    /// 下一个撤销单元是否需要按原始端点恢复空选区。
+    pub fn undo_keeps_empty(&self) -> bool {
+        self.undo.last().is_some_and(|t| t.keep_empty_before)
     }
 
     /// 返回下一次重做的撤销单元执行之前的主选区；重做栈为空时返回 `None`。

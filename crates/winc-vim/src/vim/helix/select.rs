@@ -146,7 +146,11 @@ impl Vim {
             }
         };
         let primary = primary.min(changed.len() - 1);
-        self.set_ranges(host, changed, primary);
+        if matches!(cmd, Cmd::Collapse | Cmd::Trim | Cmd::SplitLines) {
+            self.set_ranges(host, changed, primary);
+        } else {
+            self.show_ranges(host, changed, primary);
+        }
     }
 
     /// 把各选区复制到下方（`down` 为真）或上方相邻的行，列不变，跳过不够长的行。
@@ -163,7 +167,7 @@ impl Vim {
         };
         for (at, range) in ranges.iter().enumerate() {
             // 两端所在的字符。
-            let anchor = if range.head > range.anchor {
+            let anchor = if range.head >= range.anchor {
                 range.anchor
             } else {
                 grapheme::prev_grapheme(text, range.anchor)
@@ -196,12 +200,16 @@ impl Vim {
                     if at == primary {
                         index = all.len();
                     }
-                    all.push(put(text, Selection::point(from), to, true));
+                    all.push(if range.is_empty() {
+                        Selection::point(from)
+                    } else {
+                        put(text, Selection::point(from), to, true)
+                    });
                     left -= 1;
                 }
             }
         }
-        self.set_ranges(host, all, index);
+        self.show_ranges(host, all, index);
     }
 
     /// 选中光标处的文本对象 `name`。没有该对象的选区不变。
@@ -284,7 +292,7 @@ impl Vim {
             }
         }
         self.failed |= !found;
-        self.set_ranges(host, ranges, primary);
+        self.show_ranges(host, ranges, primary);
     }
 
     /// 移到之后（`forward` 为真）或之前的第 `count` 个 `kind` 并选中，选择模式下扩大选区。

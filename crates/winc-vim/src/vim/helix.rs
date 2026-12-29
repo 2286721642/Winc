@@ -1,10 +1,10 @@
-//! Helix 键位：普通与选择模式先选择、后操作，每个光标始终是至少一个字符的选区。
+//! Helix 键位：普通与选择模式先选择、后操作，普通光标选中所在的字符。
 //!
 //! 与 Vim 键位共用插入模式、寄存器、宏、命令行、滚动、跳转与文本的求值。这里只有按键表、按键的
 //! 解析与命令的分发。选择模式记作 [`Mode::Visual`]，此时可视选区（[`Vim::visual_kind`]）仍为空。
 //!
-//! 选区在本模块中都不短于一个字符。各选区都恰好是一个字符时，交给宿主的是位于该字符的光标，
-//! 宿主的其他命令因此按没有选区处理。
+//! 各选区都恰好是一个字符时，交给宿主的是位于该字符的光标，宿主的其他命令因此按没有选区处理。
+//! 文本对象的内部可以为空，此时保留原始端点，以免把右侧的分隔符算入选区。
 
 mod change;
 mod movement;
@@ -373,6 +373,8 @@ pub(super) struct Helix {
     sticky: bool,
     /// 上下移动时各选区的期望列。为空时按光标所在的列。
     wants: Vec<Want>,
+    /// 选区中有空文本对象，宿主保存的是对象本身的范围。
+    empty_object: bool,
     /// 上一次的字符查找。
     last_find: Option<Find>,
     /// 等待模式的输入。
@@ -421,6 +423,7 @@ impl Helix {
     pub(super) fn detach(&mut self) {
         self.cancel();
         self.wants.clear();
+        self.empty_object = false;
         self.asking = None;
         self.held = None;
     }
@@ -523,9 +526,12 @@ impl Vim {
         self.helix.on
     }
 
-    /// 返回各选区（按位置排序，互不重叠，都不短于一个字符）与主选区的下标。
+    /// 返回按位置排序、互不重叠的各选区与主选区的下标。
     fn ranges(&self, host: &impl Host) -> (Vec<Selection>, usize) {
         let (all, primary) = super::selections(host);
+        if self.helix.empty_object {
+            return (all, primary);
+        }
         let text = host.text();
         merge(all.iter().map(|s| widened(text, *s)).collect(), primary)
     }
@@ -534,10 +540,21 @@ impl Vim {
     fn set_ranges(&mut self, host: &mut impl Host, ranges: Vec<Selection>, primary: usize) {
         let text = host.text();
         let ranges = ranges.into_iter().map(|s| widened(text, s)).collect();
+        self.show_ranges(host, ranges, primary);
+    }
+
+    /// 提交端点已经确定的选区。空文本对象与单字符选区并存时，保留后者的两个端点以示区别。
+    fn show_ranges(&mut self, host: &mut impl Host, ranges: Vec<Selection>, primary: usize) {
+        let text = host.text();
         let (mut ranges, primary) = merge(ranges, primary);
-        let single =
-            |s: &Selection| s.is_empty() || grapheme::next_grapheme(text, s.from()) == s.to();
-        if ranges.iter().all(single) {
+        self.helix.empty_object = ranges
+            .iter()
+            .any(|s| s.is_empty() && s.head < text.end_pos());
+        if !self.helix.empty_object
+            && ranges
+                .iter()
+                .all(|s| s.is_empty() || grapheme::next_grapheme(text, s.from()) == s.to())
+        {
             for range in &mut ranges {
                 *range = Selection::point(range.from());
             }
@@ -567,7 +584,7 @@ impl Vim {
         if self.confirm.take().is_some() {
             host.end_group();
         }
-        let (ranges, primary) = self.ranges(host);
+        let (ranges, primary) = super::selections(host);
         self.set_ranges(host, ranges, primary);
     }
 
@@ -656,13 +673,13 @@ impl Vim {
             return;
         }
         host.begin_group();
-        host.note_selections();
+        host.note_selections(self.helix.empty_object);
         self.helix_run(shared, host, cmd, &args, count, register);
         self.check_context(host);
         if self.mode == Mode::Insert {
             self.insert_group = true;
         } else {
-            host.note_selections();
+            host.note_selections(self.helix.empty_object);
             host.end_group();
         }
     }

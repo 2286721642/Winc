@@ -240,9 +240,13 @@ impl Host for DocHost<'_> {
         self.doc.history.seal();
     }
 
-    fn note_selections(&mut self) {
+    fn undo_keeps_empty(&self) -> bool {
+        self.doc.history.undo_keeps_empty()
+    }
+
+    fn note_selections(&mut self, keep_empty: bool) {
         let extra = self.doc.extra_selections().to_vec();
-        (self.doc.history).note_selections(self.doc.selection, extra);
+        (self.doc.history).note_selections(self.doc.selection, extra, keep_empty);
     }
 
     fn symbols(&self, kind: Symbols) -> Option<Vec<(usize, usize)>> {

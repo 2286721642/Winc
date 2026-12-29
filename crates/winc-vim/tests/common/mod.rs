@@ -421,8 +421,12 @@ impl Host for TestHost {
         self.history.seal();
     }
 
-    fn note_selections(&mut self) {
-        (self.history).note_selections(self.selection, self.others.clone());
+    fn undo_keeps_empty(&self) -> bool {
+        self.history.undo_keeps_empty()
+    }
+
+    fn note_selections(&mut self, keep_empty: bool) {
+        (self.history).note_selections(self.selection, self.others.clone(), keep_empty);
     }
 
     fn read_only(&self) -> bool {
