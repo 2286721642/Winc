@@ -218,6 +218,8 @@ pub struct Plan {
     task: Task,
     /// 只格式化一部分时，是否只把所选内容交给命令（见 [`Fragment`]）。
     fragment: bool,
+    /// 命令对应的内置预设，含在设置中手动选中的预设。
+    preset: Option<&'static Preset>,
     /// 文档的一级缩进及其宽度（显示列），见 [`Plan::set_indent`]。
     indent: Option<(Indent, usize)>,
 }
@@ -327,6 +329,7 @@ impl Plan {
 
         Ok(Plan {
             exact_program,
+            preset: None,
             args,
             range: None,
             program,
@@ -388,6 +391,7 @@ impl Plan {
                 .ok()?;
                 plan.language = self.language;
                 plan.task = self.task;
+                plan.preset = Some(preset);
                 plan.indent = self.indent;
                 if let Some(range) = &self.range
                     && let Err(e) = plan.restrict(range)
@@ -454,32 +458,6 @@ impl Plan {
         }
         self.range = Some(range.clone());
         Ok(())
-    }
-
-    /// 指定文档的一级缩进 `indent` 及其宽度 `size`（显示列）。
-    ///
-    /// 项目没有 Prettier 的配置时，Prettier 的预设按此缩进，其他命令和 Markdown 不受影响。
-    /// Prettier 按缩进宽度在 Markdown 的列表符号之后补空格。
-    pub fn set_indent(&mut self, indent: Indent, size: usize) {
-        self.indent = Some((indent, size));
-    }
-
-    /// 返回按文档缩进要追加的参数，以配置文件中的设置优先。
-    fn indent_args(&self) -> Vec<String> {
-        let preset = matches!(self.args.get(1..), Some([option, file])
-            if option == "--stdin-filepath" && file == command::FILE)
-            && self.language != "Markdown";
-        match self.indent {
-            Some((indent, size)) if preset && self.tool() == "prettier" && !self.has_sign() => {
-                let tabs = matches!(indent, Indent::Tabs);
-                vec![
-                    "--config-precedence=file-override".to_owned(),
-                    format!("--tab-width={size}"),
-                    format!("--use-tabs={tabs}"),
-                ]
-            }
-            _ => Vec::new(),
-        }
     }
 
     /// 是否只格式化一部分。
@@ -613,6 +591,10 @@ impl Survey {
         // 运行前才确定工具时，使用系统中安装的程序，不在项目中查找（见 `Plan::settle`）。
         let survey = guesses.is_empty().then_some(self);
         let mut plan = Plan::with_command(command, auto, file, root, survey, origin)?;
+        // 手选预设保存的是原始命令。自定义路径和插件命令即使程序名相同也按原样运行。
+        if guesses.is_empty() && matches!(origin, Origin::Settings) {
+            plan.preset = presets(task, language.id).find(|p| p.command == command);
+        }
         plan.language = language.name;
         plan.task = task;
         plan.guesses = guesses;

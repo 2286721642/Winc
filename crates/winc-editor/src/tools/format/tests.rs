@@ -207,6 +207,30 @@ fn failures_leave_the_text_alone_and_say_why() {
     assert_eq!(format(&formatter, &file, "noisy", "x\n").unwrap(), "y\n");
 }
 
+#[test]
+fn only_prettier_presets_use_document_indentation() {
+    let root = scratch("prettier-indent");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"devDependencies":{"prettier":"3"}}"#,
+    )
+    .unwrap();
+    let file = root.join("a.json");
+    let args = |command| {
+        let mut plan = Plan::new(language("json"), &file, Some(&root), command).unwrap();
+        plan.set_indent(Indent::Spaces(4), 2);
+        plan.indent_args()
+    };
+    let expected = [
+        "--config-precedence=file-override",
+        "--tab-width=4",
+        "--use-tabs=false",
+    ];
+    assert_eq!(args(None), expected);
+    assert_eq!(args(Some("prettier --stdin-filepath {file}")), expected);
+    assert!(args(Some("./prettier --stdin-filepath {file}")).is_empty());
+}
+
 #[cfg(unix)] // 用不带扩展名的脚本冒充工具；Windows 上程序要带 PATHEXT 中的扩展名
 #[test]
 fn plans_prefer_the_projects_own_programs() {

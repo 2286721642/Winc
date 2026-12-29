@@ -7,7 +7,7 @@
 //! 视图提交的是暂存区，有未保存修改、或磁盘上与暂存区不同的文件不整理，暂存区只多出格式的变化。
 
 use ropey::Rope;
-use winc_core::{Indent, LineEnding};
+use winc_core::LineEnding;
 use winc_editor::format::{Cancel as FormatCancel, Job, Survey, Task};
 use winc_editor::git::Change;
 
@@ -89,7 +89,20 @@ impl App {
         // 后台核对用户对项目工具的选择时，使用开始整理时状态的副本。
         let workspace = self.editor.root().map(Path::to_path_buf);
         let links = self.editor.folder_links();
-        let tab_width = self.editor.tab_width;
+        // 已打开的文件沿用文档缩进（含状态栏选择），其余文件在后台从磁盘内容识别。
+        let mut indents = HashMap::new();
+        if self.state.commit_reformat {
+            for doc in &self.editor.documents {
+                if doc.holds_file_text()
+                    && let Some(path) = &doc.path
+                {
+                    indents.insert(
+                        path.clone(),
+                        (doc.indent(), doc.tab_width(self.editor.tab_width)),
+                    );
+                }
+            }
+        }
         let state = self.state.clone();
         self.git.commit.busy = true;
         self.run_git_job(move |git, root| {
@@ -100,7 +113,8 @@ impl App {
             for (path, repo, tools) in tools {
                 // 符号链接指向的文件不在这次提交中，不整理。
                 let regular = winc_backend::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
-                if !regular || (!dirty.is_empty() && dirty.contains(&links.document_path(&path))) {
+                let document = std::cell::LazyCell::new(|| links.document_path(&path));
+                if !regular || (!dirty.is_empty() && dirty.contains(&*document)) {
                     continue;
                 }
                 // 状态可能已经过时：磁盘上的内容此刻与暂存区不同的文件照原样提交。
@@ -124,12 +138,16 @@ impl App {
                     else {
                         continue;
                     };
-                    if let Some(indent) = winc_core::indent::detect(&rope) {
-                        let size = match indent {
-                            Indent::Spaces(size) => size,
-                            Indent::Tabs => tab_width,
+                    if plan.uses_indent() {
+                        let (indent, width) = if !indents.is_empty()
+                            && let Some(&open) = indents.get(&*document)
+                        {
+                            open
+                        } else {
+                            let (default, width) = tool.indent;
+                            (winc_core::indent::detect(&rope).unwrap_or(default), width)
                         };
-                        plan.set_indent(indent, size);
+                        plan.set_indent(indent, width);
                     }
                     let job = Job {
                         plan,
