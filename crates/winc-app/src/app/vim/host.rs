@@ -1,7 +1,7 @@
 //! 以文档为宿主：Vim 层在其上读取文本与视图、应用修改；需要应用配合的动作留到按键处理之后。
 
 use crate::app::scroll::set_scroll_line;
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 
 use winc_core::{Change, Indent, Lines, Selection};
 use winc_editor::{Command, Content, Document, FoldCommand, ModalLine, ModalPattern};
@@ -335,6 +335,15 @@ impl Host for DocHost<'_> {
         }
         let (_, pattern) = self.pattern.as_ref()?;
         self.doc.find_modal(pattern, from, forward)
+    }
+
+    fn visit_matches(
+        &self,
+        range: Range<usize>,
+        visit: impl FnMut(usize, usize) -> ControlFlow<()>,
+    ) -> Option<()> {
+        let (_, pattern) = self.pattern.as_ref()?;
+        self.doc.visit_modal_matches(pattern, range, visit)
     }
 
     fn mark(&self, name: char) -> Option<usize> {

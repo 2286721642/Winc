@@ -19,6 +19,8 @@ pub(super) struct Expanding {
     due: Instant,
     /// 发出请求时的文档、版本和主选区。
     source: (DocumentId, u64, Selection),
+    /// 服务器按请求顺序返回各处的语法范围，副选区改变后对应关系也会改变。
+    extra: Vec<Selection>,
 }
 
 impl App {
@@ -29,10 +31,9 @@ impl App {
             self.cancel_lsp(Lane::Expand);
             self.finish_expanding(&[]);
         }
-        let Some(doc) = self.editor.active() else {
+        if self.editor.active().is_none() {
             return;
-        };
-        let source = (doc.id, doc.revision, doc.selection);
+        }
         self.set_focus(Focus::Editor);
         if self.lsp_renaming() || self.preview_has_focus() {
             self.run(Command::ExpandSelection);
@@ -51,8 +52,11 @@ impl App {
                 Some(Request::Interactive(request))
             });
         if sent {
-            let due = Instant::now() + WAIT;
-            self.lsp.expanding = Some(Expanding { due, source });
+            self.lsp.expanding = self.editor.active().map(|doc| Expanding {
+                due: Instant::now() + WAIT,
+                source: (doc.id, doc.revision, doc.selection),
+                extra: doc.extra_selections().to_vec(),
+            });
         } else {
             self.grow_selections(&[]);
         }
@@ -97,8 +101,10 @@ impl App {
         let Some(expanding) = self.lsp.expanding.take() else {
             return;
         };
-        let active = self.editor.active();
-        if active.is_some_and(|doc| (doc.id, doc.revision, doc.selection) == expanding.source) {
+        if let Some(doc) = self.editor.active()
+            && (doc.id, doc.revision, doc.selection) == expanding.source
+            && expanding.extra == doc.extra_selections()
+        {
             self.grow_selections(ranges);
         }
     }

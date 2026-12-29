@@ -54,6 +54,7 @@ fn commands_act_on_every_selection() {
         ("«foo»A‹foo›BCDE", "c<Esc>uUd", "«C»DE"),
         ("a«(») b‹(›one)", "mi(dud", "a(«)» b(‹)›"),
         ("foo«(»)", "mi(cX<Esc>ud", "foo(«)»"),
+        ("«ab»c ‹bc›", "sbc<CR>d", "abc «»"),
         ("«foo bar foo»", "sfoo<CR>cx<Esc>", "x« »bar x‹›"),
         ("«a, b, c»", "S, <CR>rx", "«x», ‹x›, ‹x›"),
         ("«a»b\ncd\nef", "CCd", "‹b›\n‹d›\n«f»"),

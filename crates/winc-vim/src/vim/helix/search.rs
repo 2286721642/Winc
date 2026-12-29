@@ -2,7 +2,9 @@
 //!
 //! 模式是正则表达式，不经过 Vim 写法的转换，含大写字母时区分大小写。
 
-use winc_core::{Lines, Selection};
+use std::ops::ControlFlow;
+
+use winc_core::{Lines, Selection, movement};
 
 use super::{Cmd, directed, times};
 use crate::command::Mode;
@@ -46,35 +48,6 @@ fn query(pattern: &str) -> Query {
     }
 }
 
-/// 按位置先后逐个取出匹配。相邻的范围共用已找到的下一处匹配，不重复扫描。
-struct Matches<'a> {
-    /// 查询。
-    query: &'a Query,
-    /// 上一次找到的匹配。`None` 表示还没有找过。
-    next: Option<Option<(usize, usize)>>,
-}
-
-impl Matches<'_> {
-    /// 返回起点在 `from..to` 之内的第一处非空匹配，终点不超过 `to`。`from` 不小于上一次的值。
-    fn next(&mut self, host: &mut impl Host, from: usize, to: usize) -> Option<(usize, usize)> {
-        let mut from = from;
-        for _ in 0..MAX_MATCHES {
-            let found = match self.next {
-                Some(None) => None,
-                Some(Some(found)) if found.0 >= from => Some(found),
-                _ => search::find(host, self.query, from, true),
-            };
-            self.next = Some(found);
-            let (start, end) = found.filter(|found| found.0 < to)?;
-            if end > start {
-                return Some((start, end.min(to)));
-            }
-            from = start + 1;
-        }
-        None
-    }
-}
-
 impl Vim {
     /// 命令 `cmd` 需要先输入文字时进入等待输入的状态并返回真。
     pub(super) fn helix_ask(
@@ -110,7 +83,7 @@ impl Vim {
 
     /// 选区回到输入开始时的状态。
     pub(in crate::vim) fn helix_restore(&mut self, host: &mut impl Host, asking: &Asking) {
-        self.set_ranges(host, asking.ranges.clone(), asking.primary);
+        self.show_ranges(host, asking.ranges.clone(), asking.primary);
     }
 
     /// 输入过程中调用：按 `pattern` 预览结果。没有结果时选区回到输入开始时的状态。
@@ -174,58 +147,63 @@ impl Vim {
                 }
                 found
             }
-            Prompt::Filter(filter) => self.filter(host, filter, query),
+            Prompt::Filter(filter) => self.filter(host, filter),
             Prompt::Command => false,
         }
     }
 
-    /// 按查询 `query` 的匹配改动各选区，返回是否有结果。没有结果时选区不变。
-    fn filter(&mut self, host: &mut impl Host, filter: Filter, query: &Query) -> bool {
+    /// 按当前查询的匹配改动各选区，返回是否有结果。没有结果时选区不变。
+    fn filter(&mut self, host: &mut impl Host, filter: Filter) -> bool {
         let limit = host.max_selections();
         let (ranges, primary) = self.ranges(host);
-        let mut matches = Matches { query, next: None };
         let mut out: Vec<Selection> = Vec::new();
         let mut index = 0;
         for (at, range) in ranges.iter().enumerate() {
             if at <= primary {
                 index = out.len();
             }
-            let (mut from, to) = (range.from(), range.to());
-            match filter {
-                Filter::Keep | Filter::Remove => {
-                    let found = matches.next(host, from, to).is_some();
-                    if found == (filter == Filter::Keep) {
-                        out.push(*range);
-                    }
+            if out.len() >= limit {
+                break;
+            }
+            let mut from = range.from();
+            let scanned = host.visit_matches(range.range(), |start, end| {
+                if start < from
+                    || start == end
+                    || movement::snap_to_grapheme(host.text(), start) != start
+                {
+                    return ControlFlow::Continue(());
                 }
-                Filter::Select => {
-                    while out.len() < limit
-                        && let Some((start, end)) = matches.next(host, from, to)
-                    {
-                        out.push(directed(start, end, *range));
-                        from = end;
-                    }
+                match filter {
+                    Filter::Select => out.push(directed(start, end, *range)),
+                    Filter::Split if start > from => out.push(directed(from, start, *range)),
+                    Filter::Keep => out.push(*range),
+                    Filter::Split | Filter::Remove => {}
                 }
-                Filter::Split => {
-                    while out.len() < limit
-                        && let Some((start, end)) = matches.next(host, from, to)
-                    {
-                        if start > from {
-                            out.push(directed(from, start, *range));
-                        }
-                        from = end;
-                    }
-                    if from < to {
-                        out.push(directed(from, to, *range));
-                    }
+                from = end;
+                if matches!(filter, Filter::Keep | Filter::Remove) || out.len() >= limit {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
                 }
+            });
+            if scanned.is_none() {
+                return false;
+            }
+            if filter == Filter::Remove && from == range.from() {
+                out.push(*range);
+            }
+            if filter == Filter::Split && from < range.to() && out.len() < limit {
+                out.push(directed(from, range.to(), *range));
             }
         }
         if out.is_empty() {
             return false;
         }
         let index = index.min(out.len() - 1);
-        self.set_ranges(host, out, index);
+        match filter {
+            Filter::Select | Filter::Split => self.set_ranges(host, out, index),
+            Filter::Keep | Filter::Remove => self.show_ranges(host, out, index),
+        }
         true
     }
 

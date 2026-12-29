@@ -190,7 +190,7 @@ pub(super) fn find_where<H: Host>(
 }
 
 /// 返回起点不小于 `from`（`forward` 为真）或小于 `from` 的最近一处匹配，条件见 [`find_where`]。
-pub(super) fn find<H: Host>(
+fn find<H: Host>(
     host: &mut H,
     query: &Query,
     from: usize,

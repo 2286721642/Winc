@@ -696,6 +696,19 @@ impl App {
             preview,
             symbols,
         };
+        // 输入查找表达式期间文档被改写时，保留编辑器映射后的选区，不再恢复旧文本的端点。
+        if state.vim.is_helix()
+            && matches!(
+                state.vim.prompt(),
+                Some(Prompt::Search { .. } | Prompt::Filter(_))
+            )
+            && state
+                .seen
+                .is_some_and(|(_, revision)| revision != host.doc.revision)
+        {
+            state.vim.prompt_abandon();
+            state.vim.sync(&mut host);
+        }
         let result = if allow_clip {
             f(&mut state.vim, &mut shared(), &mut host)
         } else if let Some(local) = state.sandbox_shared.as_deref_mut() {

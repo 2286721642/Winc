@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 use ropey::Rope;
+use winc_editor::ByteEdit;
 use winc_editor::scopes::Scope;
 use winc_editor::symbols::{Symbol, SymbolKind};
 use winc_lsp::{DocumentSymbol, InteractiveRequest, PositionEncoding, Request};
@@ -60,18 +61,9 @@ impl Entry {
         } else {
             Some(doc.byte_span_since(self.revision)?)
         };
-        let place = |byte: usize| {
-            let byte = match &edit {
-                Some(edit) if byte >= edit.old.end => byte - edit.old.end + edit.new.end,
-                Some(edit) if byte > edit.old.start => return None,
-                _ => byte,
-            };
-            rope.try_byte_to_char(byte).ok()
-        };
         let ranges = (self.ranges.iter())
             .filter(|(of, ..)| *of == kind)
-            .filter_map(|&(_, from, to)| Some((place(from)?, place(to)?)))
-            .filter(|(from, to)| from < to);
+            .filter_map(|&(_, from, to)| symbol_range(rope, edit.as_ref(), from, to));
         Some(ranges.collect())
     }
 
@@ -115,6 +107,27 @@ impl Entry {
         index(&mut blocks);
         Some(Cow::Owned(blocks))
     }
+}
+
+/// 将缓存的符号范围从字节偏移换算为当前文本的字符偏移，略去端点落在改动内的范围。
+fn symbol_range(
+    rope: &Rope,
+    edit: Option<&ByteEdit>,
+    from: usize,
+    to: usize,
+) -> Option<(usize, usize)> {
+    // 符号范围不含终点。在两个符号之间插入文本，只平移后一个符号。
+    let edit = edit.filter(|edit| edit.old.start < to);
+    let place = |byte: usize| {
+        let byte = match edit {
+            Some(edit) if byte >= edit.old.end => byte - edit.old.end + edit.new.end,
+            Some(edit) if byte > edit.old.start => return None,
+            _ => byte,
+        };
+        rope.try_byte_to_char(byte).ok()
+    };
+    let (from, to) = (place(from)?, place(to)?);
+    (from < to).then_some((from, to))
 }
 
 /// 将范围按起点排序（外层在前），并记录各项之前的最大结束行。
@@ -432,4 +445,17 @@ fn collect(
             Some(&item.name),
         );
     }
+}
+
+/// 在相邻函数之间插入的新函数不属于任一旧函数的编辑范围。
+#[cfg(test)]
+#[test]
+fn inserted_function_is_outside_both_cached_ranges() {
+    let rope = Rope::from_str("fn a() {}fn 乙() {}fn c() {}");
+    let edit = ByteEdit {
+        old: 9..9,
+        new: 9..20,
+    };
+    assert_eq!(symbol_range(&rope, Some(&edit), 0, 9), Some((0, 9)));
+    assert_eq!(symbol_range(&rope, Some(&edit), 9, 18), Some((18, 27)));
 }

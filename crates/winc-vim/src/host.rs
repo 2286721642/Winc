@@ -3,7 +3,7 @@
 //! Vim 层自身不保存文本。命令求值得到的修改以 [`Change`] 的形式交给宿主应用；插入模式中的
 //! 输入（[`Input`]）由宿主按自己的规则执行（自动缩进、括号补全），Vim 层只记录并重放。
 
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 
 use winc_core::{Change, Lines, Selection};
 
@@ -483,6 +483,14 @@ pub trait Host {
         let _ = (query, from, forward);
         None
     }
+
+    /// 在 `range` 内依次查找最近一次 [`Host::prepare_query`] 编译的模式。把每次匹配的字符
+    /// 起止位置交给 `visit`，直到它返回 `Break`。查找中断时返回 `None`，不使用部分结果。
+    fn visit_matches(
+        &self,
+        range: Range<usize>,
+        visit: impl FnMut(usize, usize) -> ControlFlow<()>,
+    ) -> Option<()>;
 
     /// 返回标记 `name` 的位置；标记随编辑移动，没有设置时返回 `None`。
     fn mark(&self, name: char) -> Option<usize> {
