@@ -63,13 +63,13 @@ impl PendingChord {
 }
 
 impl App {
-    /// 处理键盘按下事件 `event`。
+    /// 处理键盘事件 `event`。先处理拖动与浮层，再按键位表和焦点分发。
     ///
     /// 要退出时置 `Closing::quit_requested`，由应用层结束事件循环。
-    ///
-    /// 处理顺序：取消文件树拖动、关闭「⋯」菜单、设置浮层（模态）、键位表中的快捷键，
-    /// 最后按焦点分发。
     pub(in crate::app) fn on_key(&mut self, event: &KeyEvent) {
+        if self.input.menu_repeat(event.physical_key, event.repeat) {
+            return;
+        }
         let composed = ime::composed_with_space(event, self.pointer.modifiers);
         let event = composed.as_ref().unwrap_or(event);
         self.input.repeating_key = event.repeat;
@@ -171,16 +171,13 @@ impl App {
             return;
         }
 
-        // 「⋯」菜单打开时，按任意键（单独按修饰键除外）都会先关闭菜单；按的是 `Esc` 时只关闭
-        // 菜单，不再继续处理。
-        let modifier = is_modifier(&event.logical_key);
         // 名字旁边的提示气泡在按下任意键（单独按修饰键除外）时淡出。
-        if !modifier {
+        if !is_modifier(&event.logical_key) {
             self.dismiss_hint();
             self.dismiss_lsp_hover();
         }
         // 菜单、就地重命名和标签页切换列表依次处理按键，先于 Vim 层和键位表。
-        if self.popup_key(event)
+        if self.popup_key(&event.logical_key, event.physical_key, stroke, altgr)
             || self.lsp_rename_key(&event.logical_key)
             || self.tab_switch_key(event)
         {
