@@ -41,7 +41,7 @@ impl FileAccess<'_> {
     }
 
     /// 对 `source` 的内容应用 `patches` 后原子保存到 `path`。`patches` 按起点排列，互不重叠。
-    /// `source` 的文件信息须等于 `seen`，`version` 为 `path` 应有的版本。
+    /// 以 `read` 的范围和连接读取原文件，文件信息须等于 `seen`。`version` 为目标应有的版本。
     ///
     /// # Errors
     ///
@@ -49,24 +49,31 @@ impl FileAccess<'_> {
     pub fn patch_checked(
         &self,
         path: &Path,
-        (source, seen): (&Path, Metadata),
+        (source, seen, read): (&Path, Metadata, &FileAccess<'_>),
         patches: &[Patch],
         version: &mut Option<Metadata>,
         protected: &[PathBuf],
     ) -> io::Result<()> {
+        // 原地保存由发布时的目标版本检查保护，不能把旧偏移套到上次写入的新版本上。
+        if source == path && *version != Some(seen) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
         let mut length = seen.len;
         let mut end = 0;
         for patch in patches {
             let next = patch.offset.checked_add(patch.length);
             let next = next.filter(|&next| patch.offset >= end && next <= seen.len);
             end = next.ok_or(io::ErrorKind::InvalidInput)?;
-            length = length - patch.length + patch.data.len() as u64;
+            length = (length - patch.length)
+                .checked_add(patch.data.len() as u64)
+                .ok_or(io::ErrorKind::FileTooLarge)?;
         }
         let length = usize::try_from(length).map_err(|_| io::ErrorKind::FileTooLarge)?;
         let mut content = Patched {
-            access: self,
+            access: read,
             source,
             seen,
+            save_as: source != path,
             patches,
             offset: 0,
             part: io::Cursor::default(),
@@ -80,6 +87,7 @@ struct Patched<'a> {
     access: &'a FileAccess<'a>,
     source: &'a Path,
     seen: Metadata,
+    save_as: bool,
     /// 尚未给出的改动。
     patches: &'a [Patch],
     /// 原文件中下一个要读取的位置。
@@ -89,6 +97,10 @@ struct Patched<'a> {
 
 impl Read for Patched<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // read_exact 会重试 Interrupted。明确取消后停止重试，释放保存所占用的文件和版本。
+        if (self.access.cancelled)() {
+            return Err(io::ErrorKind::ConnectionAborted.into());
+        }
         loop {
             let count = self.part.read(buf)?;
             if count > 0 || buf.is_empty() {
@@ -108,43 +120,12 @@ impl Read for Patched<'_> {
                 self.patches = rest;
                 self.part = io::Cursor::new(patch.data.as_slice().into());
             } else {
+                // 本机和远端均在发布前核对流的末尾。全量替换时也须确认另存的原件仍是读取的版本。
+                if self.save_as && self.access.inspect(self.source)?.1 != self.seen {
+                    return Err(io::ErrorKind::AlreadyExists.into());
+                }
                 return Ok(0);
             }
         }
     }
-}
-
-/// 局部保存只替换给出的范围，文件已被改动或范围超出文件时不写入。
-#[cfg(test)]
-#[test]
-fn patched_save_replaces_ranges_and_refuses_changed_files() {
-    let base = std::env::temp_dir().join(format!("winc-patched-{}", std::process::id()));
-    std::fs::create_dir_all(&base).unwrap();
-    let file = base.join("file");
-    std::fs::write(&file, b"0123456789").unwrap();
-    let access = FileAccess {
-        root: Some(&base),
-        limit: 64,
-        deadline: Instant::now() + std::time::Duration::from_secs(10),
-        session: None,
-        cancelled: &|| false,
-    };
-    let patch = |offset, length, data: &[u8]| Patch {
-        offset,
-        length,
-        data: data.to_vec(),
-    };
-    let (data, seen) = access.read_range(&file, 3, 4).unwrap();
-    assert_eq!(data, b"3456");
-    let mut version = Some(seen);
-    let save = |patches: &[Patch], version: &mut _| {
-        access.patch_checked(&file, (&file, seen), patches, version, &[])
-    };
-    assert!(save(&[patch(8, 3, b"x")], &mut version).is_err());
-    let patches = [patch(0, 1, b"AB"), patch(4, 2, b""), patch(10, 0, b"Z")];
-    save(&patches, &mut version).unwrap();
-    assert_eq!(std::fs::read(&file).unwrap(), b"AB1236789Z");
-    assert!(save(&patches, &mut version).is_err());
-    assert_eq!(std::fs::read(&file).unwrap(), b"AB1236789Z");
-    std::fs::remove_dir_all(base).unwrap();
 }

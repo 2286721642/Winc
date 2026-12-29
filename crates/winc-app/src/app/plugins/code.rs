@@ -373,6 +373,13 @@ impl Process {
             .is_some_and(|peer| self.read < peer.received())
     }
 
+    /// 只等首次检查时已入队的消息，后续输出不延长等待。
+    fn waiting_for_messages(&self, through: &mut Option<u64>) -> bool {
+        self.peer
+            .as_ref()
+            .is_some_and(|peer| self.read < *through.get_or_insert_with(|| peer.received()))
+    }
+
     fn idle(&self) -> bool {
         self.followed.is_empty()
             && self.deliveries.is_empty()
@@ -649,6 +656,10 @@ impl CodeProcesses {
 }
 
 impl App {
+    fn code_process_mut(&mut self, plugin: &str) -> Option<&mut Process> {
+        self.plugins.as_mut()?.code.running.get_mut(plugin)
+    }
+
     /// 把插件 `plugin` 的页面 `page` 上发生的 `event` 交给插件进程，事件发生在页面最先打开的
     /// 标签中。
     #[cfg(test)]

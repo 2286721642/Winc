@@ -133,6 +133,14 @@ impl App {
             .is_some_and(|code| code.grants.contains(permission))
     }
 
+    /// 文件页面已获准访问指定文件。没有全部文件权限时，工作区内的文件还要受该根目录约束。
+    pub(super) fn code_page_root(&self, plugin: &str, path: &Path) -> Option<PathBuf> {
+        if self.code_has_permission(plugin, &Permission::AllFiles) {
+            return None;
+        }
+        self.workspace_root_for(path)
+    }
+
     /// 确认目录 `dir` 不含 `..` 且位于已打开的工作区内，返回命中的根目录。
     pub(super) fn code_workspace_dir(&self, dir: &Path) -> Result<PathBuf, super::host::Failure> {
         let Some(root) = self.editor.root() else {

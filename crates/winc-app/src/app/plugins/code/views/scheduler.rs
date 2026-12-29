@@ -1093,8 +1093,7 @@ impl Views {
                     .plugins
                     .as_ref()
                     .and_then(|p| p.code.running.get(&*j.plugin))
-                && let Some(peer) = &p.peer
-                && p.read < *j.expiry_read.get_or_insert_with(|| peer.received())
+                && p.waiting_for_messages(&mut j.expiry_read)
             {
                 due(now + documents::RETRY);
                 continue;

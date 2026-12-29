@@ -123,10 +123,6 @@ impl App {
         Ok(Json::Null)
     }
 
-    fn code_process_mut(&mut self, plugin: &str) -> Option<&mut Process> {
-        self.plugins.as_mut()?.code.running.get_mut(plugin)
-    }
-
     pub(in crate::app) fn plugin_view_of(&self, plugin: &str, page: &str) -> Option<u32> {
         self.plugins.as_ref()?.pages.view_of(plugin, page)
     }

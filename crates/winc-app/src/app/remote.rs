@@ -815,17 +815,6 @@ fn open(
 }
 
 impl App {
-    /// 关闭或编辑克隆表单时放弃待提交的请求，不影响其他操作发起的连接。
-    pub(in crate::app) fn cancel_clone_connection(&mut self) {
-        if let Some(dialog) = &mut self.overlays.form_dialog
-            && matches!(dialog.kind, FormKind::Clone(_))
-            && dialog.running == Some(CONNECTING)
-        {
-            dialog.running = None;
-            self.cancel_remote();
-        }
-    }
-
     /// 远程模块是否启用。
     pub(crate) fn remote_enabled(&self) -> bool {
         self.config.remote_enabled.unwrap_or(false)
