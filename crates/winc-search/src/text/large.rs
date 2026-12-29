@@ -7,8 +7,8 @@ use std::path::Path;
 use winc_backend::fs::Handle;
 
 use super::{
-    DETECT_SAMPLE, Encoding, UTF8_BOM, Utf8Counts, codec_and_bom, guess_legacy, region,
-    unicode_encoding,
+    DETECT_SAMPLE, Encoding, FallbackEncoding, UTF8_BOM, Utf8Counts, codec_and_bom, guess_legacy,
+    region, unicode_encoding,
 };
 
 /// 识别出的大文件编码，以及读取时是否需要解码。
@@ -266,8 +266,8 @@ fn detect(
         if codec == encoding_rs::UTF_8 {
             continue;
         }
-        if decodes_stream_losslessly(codec, size, input, &read)? {
-            return Ok(Encoding::Legacy(codec));
+        if let Some(encoding) = stream_fallback(codec, size, input, &read)? {
+            return Ok(encoding);
         }
     }
     let start = sample_start.unwrap_or(0);
@@ -281,14 +281,15 @@ fn detect(
     })
 }
 
-/// 流式校验整份文件能否用 `codec` 无损解码，遇到首个非法字节即提前终止。
-fn decodes_stream_losslessly(
+/// 流式校验整份文件能否用 `codec` 无损解码，成功时返回写回编码，遇到非法字节返回 `None`。
+pub(super) fn stream_fallback(
     codec: &'static encoding_rs::Encoding,
     size: u64,
     input: &mut [u8],
     read: &impl Fn(u64, &mut [u8]) -> io::Result<usize>,
-) -> io::Result<bool> {
+) -> io::Result<Option<Encoding>> {
     let mut decoder = codec.new_decoder_without_bom_handling();
+    let mut fallback = FallbackEncoding::new(codec);
     let mut out = vec![0u8; DETECT_SAMPLE * 4];
     let mut at = 0u64;
     while at < size {
@@ -302,10 +303,11 @@ fn decodes_stream_losslessly(
             match result {
                 encoding_rs::DecoderResult::InputEmpty => break,
                 encoding_rs::DecoderResult::OutputFull => continue,
-                encoding_rs::DecoderResult::Malformed(_, _) => return Ok(false),
+                encoding_rs::DecoderResult::Malformed(_, _) => return Ok(None),
             }
         }
+        fallback.feed(&input[..n]);
         at += n as u64;
     }
-    Ok(true)
+    Ok(Some(Encoding::Legacy(fallback.codec)))
 }

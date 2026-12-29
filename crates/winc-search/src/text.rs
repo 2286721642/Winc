@@ -341,9 +341,11 @@ fn decode_legacy_with_fallbacks<'a>(
             continue;
         }
         if let Some(text) = codec.decode_without_bom_handling_and_without_replacement(bytes) {
+            let mut fallback = FallbackEncoding::new(codec);
+            fallback.feed(bytes);
             return Decoded {
                 text: Cow::Owned(text.into_owned()),
-                encoding: Encoding::Legacy(codec),
+                encoding: Encoding::Legacy(fallback.codec),
             };
         }
     }
@@ -356,6 +358,35 @@ fn decode_legacy_with_fallbacks<'a>(
             encoding: Encoding::Legacy(encoding),
         },
         _ => lossy(bytes),
+    }
+}
+
+/// GBK 解码器也接受 GB18030 的四字节序列，但 GBK 编码器无法写回这些字符。
+/// 仅在回退解码成功且遇到四字节序列时改用 GB18030，普通 GBK 文件仍按 GBK 保存。
+struct FallbackEncoding {
+    codec: &'static encoding_rs::Encoding,
+    /// 上一字节是多字节字符的首字节，可能位于上一块末尾。
+    lead: bool,
+}
+
+impl FallbackEncoding {
+    fn new(codec: &'static encoding_rs::Encoding) -> Self {
+        Self { codec, lead: false }
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        if self.codec != encoding_rs::GBK {
+            return;
+        }
+        for &byte in bytes {
+            // 解码器负责校验整个序列。首字节之后是数字即可区分四字节和双字节形式。
+            if self.lead && byte.is_ascii_digit() {
+                self.codec = encoding_rs::GB18030;
+                return;
+            }
+            // ASCII 和 0x80（欧元符号）各占一个字节。
+            self.lead = !self.lead && byte > 0x80;
+        }
     }
 }
 

@@ -135,3 +135,27 @@ fn fallback_encodings_prevent_short_legacy_misdetection_and_keep_utf8_priority()
     assert_eq!(decoded_utf8.encoding, Encoding::Utf8);
     assert_eq!(decoded_utf8.text, "你好");
 }
+
+#[test]
+fn gbk_fallback_keeps_four_byte_characters_writable() {
+    use std::io::Read;
+
+    let fallbacks = [encoding_rs::GBK, encoding_rs::GB18030];
+    for (text, codec) in [
+        ("你好1€2", encoding_rs::GBK),
+        ("中文𠀀\r\n", encoding_rs::GB18030),
+        ("中文☃", encoding_rs::GB18030),
+    ] {
+        let bytes = Encoding::Legacy(codec).encode(text).unwrap();
+        let decoded = decode_with_fallbacks(&bytes, None, &fallbacks);
+        assert_eq!(decoded.text, text);
+        assert_eq!(decoded.encoding.encode(&decoded.text).unwrap(), bytes);
+        assert_eq!(decoded.encoding, Encoding::Legacy(codec));
+
+        // 每块一个字节，首字节和后面的数字总在不同块里。
+        let read = |at: u64, buf: &mut [u8]| (&bytes[at as usize..]).read(buf);
+        let streamed =
+            large::stream_fallback(encoding_rs::GBK, bytes.len() as u64, &mut [0], &read).unwrap();
+        assert_eq!(streamed, Some(decoded.encoding));
+    }
+}
