@@ -737,6 +737,7 @@ settings-keys-save = Save
 settings-keys-cancel = Cancel
 settings-keys-edit-hint = New shortcuts are added after the existing ones
 settings-keys-conflict = Saving moves { $key } here from { $names }
+settings-keys-conflict-typing = Saving overrides typing and moves { $key } here from { $names }
 settings-keys-takes-typing = { $key } without a modifier replaces typing in the editor and input fields
 settings-keys-modified = Modified
 settings-keys-press = Press keys

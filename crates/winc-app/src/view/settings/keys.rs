@@ -429,20 +429,22 @@ fn draw_edit_controls(
     let third = line(KEYS_ROW + 38.0, KEYS_EDIT_H - KEYS_ROW - 38.0 - 4.0);
     let conflicts = app.key_edit_conflict_names();
     let (message, color) = match edit.recorded {
-        Some(keys) if app.key_edit_takes_typing() => {
-            let key = keys_label(keys);
-            (t!("settings-keys-takes-typing", key = key), p.warning)
-        }
         Some(keys) if !conflicts.is_empty() => {
             let names: Vec<String> = (conflicts.iter())
                 .map(|name| t!("workspace-quoted-name", name = name.as_str()))
                 .collect();
             let names = names.join(t!("workspace-list-separator"));
             let key = keys_label(keys);
-            (
-                t!("settings-keys-conflict", key = key, names = names),
-                p.warning,
-            )
+            let message = if app.key_edit_takes_typing() {
+                t!("settings-keys-conflict-typing", key = key, names = names)
+            } else {
+                t!("settings-keys-conflict", key = key, names = names)
+            };
+            (message, p.warning)
+        }
+        Some(keys) if app.key_edit_takes_typing() => {
+            let key = keys_label(keys);
+            (t!("settings-keys-takes-typing", key = key), p.warning)
         }
         _ => (t!("settings-keys-edit-hint").to_owned(), p.text_muted),
     };
