@@ -124,7 +124,7 @@ impl App {
     /// 打开查找条。
     ///
     /// `replace` 为 `true` 时同时展开替换；此时如果已有查找内容，焦点直接放到替换输入框。
-    /// 没有可显示文本的文档时不打开。
+    /// 为 `false` 时已展开的替换保持展开。没有可显示文本的文档时不打开。
     pub(in crate::app) fn open_search(&mut self, replace: bool) {
         self.open_find(replace, true);
     }
@@ -138,7 +138,8 @@ impl App {
         let snapshot = self.diff_active() || self.combined_active();
         // 表格预览中查找单元格的文字；表格只读，不能替换。
         let table = self.table_find_subject();
-        let replace = replace && self.can_replace();
+        let can_replace = self.can_replace();
+        let replace = replace && can_replace;
         let preview = self.markdown_focused() || self.document_findable();
         if !snapshot && !preview && !table && !self.editor.active().is_some_and(|d| d.edits_text())
         {
@@ -175,11 +176,12 @@ impl App {
             self.bars.find.input.select_all();
         }
 
-        self.bars.find.open = true;
+        let find = &mut self.bars.find;
+        let expanded = find.open && find.replace_open && can_replace;
+        find.open = true;
         self.bars.search.set_include_empty_matches(true);
         // 预览只读，不能替换。
-        let find = &mut self.bars.find;
-        find.replace_open = replace && !preview;
+        find.replace_open = (replace || expanded) && !preview;
         find.replace_fx = Default::default();
         find.replace_fx.track(find.replace_open, None);
         let focus = if replace && !self.bars.search.query.is_empty() {
