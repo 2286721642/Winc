@@ -171,6 +171,8 @@ type ScrollAnchor = (Option<Arc<str>>, Arc<str>, Option<Arc<str>>, f32);
 pub(crate) enum Reveal {
     /// 仅定位节点。
     Node(String),
+    /// 定位节点并使其位于可见范围的顶端。
+    Top(String),
     /// 定位后接收输入，可指定将光标移至开头或末尾。
     Field(String, Option<bool>),
 }
@@ -179,7 +181,7 @@ impl std::ops::Deref for Reveal {
     type Target = str;
     fn deref(&self) -> &str {
         match self {
-            Self::Node(id) | Self::Field(id, _) => id,
+            Self::Node(id) | Self::Top(id) | Self::Field(id, _) => id,
         }
     }
 }

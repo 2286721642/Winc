@@ -273,8 +273,14 @@ impl App {
                 }
                 Err(failure) => Err(failure),
             },
-            Ok(Request::Navigate { page, tab, id, end }) => self
-                .navigate_page(plugin, &page, tab, id, end, received)
+            Ok(Request::Navigate {
+                page,
+                tab,
+                id,
+                end,
+                top,
+            }) => self
+                .navigate_page(plugin, &page, tab, id, (end, top), received)
                 .map(|()| Json::Null),
             Ok(Request::ApplyEdit(edit)) => self.code_apply_edit(plugin, &edit, received, receipt),
             Ok(Request::SetSelection(request)) => {

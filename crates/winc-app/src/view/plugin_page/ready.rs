@@ -262,7 +262,7 @@ pub(super) fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, 
                     }
                 }
                 let target = match &page.view.reveal {
-                    Some(Reveal::Node(id))
+                    Some(Reveal::Node(id) | Reveal::Top(id))
                         if (!layout.pending || layout.placed(&tree, id))
                             && !wraps.get(id).is_some_and(FieldPaint::wrapping) =>
                     {
@@ -275,7 +275,8 @@ pub(super) fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, 
                         .get(id)
                         .and_then(|cache| cache.reveal_caret(inputs.get_mut(cache.index)?));
                     page.view.anchors.clear();
-                    layout.reveal(page, id, caret, (area.h, pad_top, pad_bottom));
+                    let start = matches!(target, Some(Reveal::Top(_)));
+                    layout.reveal(page, id, caret, (area.h, pad_top, pad_bottom), start);
                 }
             }
             controls = std::mem::take(&mut page.controls);

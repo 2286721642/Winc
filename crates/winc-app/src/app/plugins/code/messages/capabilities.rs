@@ -463,7 +463,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/render", "tab width"),
                 ("winc/update", "tab width"),
                 ("winc/focus", "page tab id at"),
-                ("winc/reveal", "page tab id"),
+                ("winc/reveal", "page tab id place"),
                 ("winc/focused", "page tab id"),
                 ("winc/scrolled", "page tab nearEnd"),
                 ("winc/setTitle", "tab"),

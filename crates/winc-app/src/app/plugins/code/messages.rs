@@ -938,12 +938,13 @@ pub(super) struct Opens {
 /// Winc 应答的请求及其参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Request {
-    /// 定位页面节点，未指定光标方向时只滚动。
+    /// 定位页面节点，未指定光标方向时只滚动，`top` 为真时滚到顶端。
     Navigate {
         page: String,
         tab: Option<u64>,
         id: String,
         end: Option<bool>,
+        top: bool,
     },
     /// `winc/getEditor`：读取当前文本文档，`text` 为假时不带全文。
     GetEditor {
@@ -1051,11 +1052,17 @@ fn navigate(params: &Json, focus: bool) -> Result<Request, Reason> {
     } else {
         None
     };
+    let top = match params.get("place") {
+        None | Some(Json::Null) => false,
+        Some(Json::String(place)) if place == "top" && !focus => true,
+        Some(_) => return Err(bad("place")),
+    };
     Ok(Request::Navigate {
         page,
         tab: read_tab(params).ok_or_else(|| bad("tab"))?,
         id,
         end,
+        top,
     })
 }
 
