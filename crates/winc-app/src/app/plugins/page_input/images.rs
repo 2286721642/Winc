@@ -9,8 +9,8 @@ use super::super::pages::MAX_IMAGE;
 use super::*;
 use crate::app::editor::clipboard::ClipImage;
 
-/// 限制位图编码时的像素缓冲区大小。
-const MAX_PASTED_PIXELS: usize = 8_000_000;
+/// 粘贴的位图最多的像素数，即一张 8K 截图，限制编码时的像素缓冲区大小。
+const MAX_PASTED_PIXELS: usize = 7680 * 4320;
 
 /// 在后台处理的同一次粘贴。没有可用图片时才使用操作发生时的文字和选区。
 #[derive(Default)]
