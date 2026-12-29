@@ -373,6 +373,10 @@ impl App {
             return true;
         }
         let tool = &e.bar.tools[e.bar.active];
+        if objects::marks_text(tool.kind) {
+            e.selected = None;
+            return false;
+        }
         let moving = tool.kind == "select";
         let erase = tool.kind == "eraser";
         let resize = e.selected.take().and_then(|(index, mark)| {
@@ -418,6 +422,10 @@ impl App {
                 return true;
             }
             e.selected = Some((i, mark.clone()));
+            // 文字标注不能移动，按下后照常选择其中的文字。
+            if moving && objects::marks_text(mark.kind) {
+                return false;
+            }
             mark
         } else {
             let mut mark = tool.mark();
@@ -447,6 +455,44 @@ impl App {
         m.port.link = None;
         self.pointer.drag = Drag::PageText { doc, code: None };
         self.changed_ink(view, true);
+        true
+    }
+    /// 松开指针时用文字标注工具标注选中的文字，每页添加一处。没有用该工具选中文字时返回 `false`。
+    pub(super) fn mark_selected_text(&mut self, doc: DocumentId) -> bool {
+        let Some(v) = self.views_mut() else {
+            return false;
+        };
+        let Some(view) = v.drag.as_ref().map(|d| d.view) else {
+            return false;
+        };
+        let Some(m) = (v.mounts.iter_mut()).find(|m| m.view == view && m.doc == doc) else {
+            return false;
+        };
+        let lines = m.selected_lines(&v.layers);
+        let Some(e) = m.edit.as_mut().filter(|_| !lines.is_empty()) else {
+            return false;
+        };
+        let tool = e.bar.tools[e.bar.active].mark();
+        if !objects::marks_text(tool.kind) {
+            return false;
+        }
+        v.drag = None;
+        m.text.selection = None;
+        let ok = lines.into_iter().all(|(index, lines)| {
+            let mut mark = tool.clone();
+            mark.weight = 0.;
+            lines.into_iter().for_each(|line| mark.add_line(line));
+            e.push(Operation {
+                kind: "add",
+                index,
+                mark: Some(Arc::new(mark)),
+                delta: (0., 0.),
+            })
+        });
+        if !ok {
+            e.rejected += 1
+        }
+        self.changed_ink(view, ok);
         true
     }
     pub(super) fn ink_move(&mut self, doc: DocumentId, release: bool) -> bool {

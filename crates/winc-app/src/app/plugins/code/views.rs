@@ -104,6 +104,7 @@ pub(super) fn capability() -> Json {
                 string("svg"),
             ]),
         ),
+        ("tools", Json::Array(objects::TOOLS.map(string).to_vec())),
         (
             "limits",
             Json::object([

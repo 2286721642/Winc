@@ -485,6 +485,47 @@ impl Mount {
             .and_then(|(a, b)| (a != b).then_some((a.min(b), a.max(b))))
     }
 
+    /// 返回选区在各页中覆盖的每行文字的范围，单位与页面尺寸相同，没有字形位置的页不返回。
+    pub fn selected_lines(&self, layers: &Layers) -> Vec<(usize, Vec<[f64; 4]>)> {
+        let (Some((a, b)), Some(book)) = (self.range(), &self.book) else {
+            return Vec::new();
+        };
+        let mut pages = Vec::new();
+        for i in a.0..=b.0 {
+            let (Some(layer), Some(page)) = (layers.get(self, i), book.pages.get(i)) else {
+                continue;
+            };
+            let mut lines: Vec<(Rect, u64)> = Vec::new();
+            for g in &layer.glyphs {
+                if a >= (i, g.end) || (i, g.start) >= b {
+                    continue;
+                }
+                match lines.last_mut() {
+                    Some((last, line))
+                        if *line == g.line && adjacent(*last, g.bounds, g.vertical) =>
+                    {
+                        *last = enclosing(*last, g.bounds);
+                    }
+                    _ => lines.push((g.bounds, g.line)),
+                }
+            }
+            let lines: Vec<_> = (lines.into_iter())
+                .map(|(r, _)| {
+                    let x = f64::from(r.x).clamp(0., page.width);
+                    let y = f64::from(r.y).clamp(0., page.height);
+                    let w = f64::from(r.right()).min(page.width) - x;
+                    [x, y, w, f64::from(r.bottom()).min(page.height) - y]
+                })
+                .filter(|&[_, _, w, h]| w.min(h) >= 0.001)
+                .take(2048)
+                .collect();
+            if !lines.is_empty() {
+                pages.push((i, lines));
+            }
+        }
+        pages
+    }
+
     /// 优先完成分块、复制与查找，再请求可见页的几何信息。
     pub fn layer_need(&self, layers: &Layers) -> Option<Key> {
         let book = self.book.as_ref()?;
