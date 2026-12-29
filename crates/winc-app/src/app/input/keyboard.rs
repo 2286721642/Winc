@@ -521,6 +521,9 @@ impl App {
             return self.run_action(action);
         }
 
+        if self.code_box_shortcut(&table, stroke) {
+            return true;
+        }
         let lookup = match self.plugin_key(stroke, None) {
             Some(key) => match self.run_plugin_key(key) {
                 Some(handled) => return handled,

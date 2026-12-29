@@ -419,7 +419,14 @@ impl App {
         self.forget_lsp_inlays(id);
         self.forget_lsp_pulls(id);
         self.forget_symbols(id);
-        if self.editor.active().is_some_and(|doc| doc.id == id) || self.lsp.active == Some(id) {
+        if self.lsp.active == Some(id)
+            || (self
+                .editor
+                .active()
+                .into_iter()
+                .chain(self.typed_document()))
+            .any(|doc| doc.id == id)
+        {
             self.forget_detached_hover(id);
             self.lsp.signature = Default::default();
             self.lsp.actions = Default::default();
@@ -443,6 +450,7 @@ impl App {
             .chain(self.lsp_workspace_symbols_tick(now))
             .chain(self.navigation_tick(now))
             .min();
+        self.sync_code_boxes();
         // 就地重命名期间不查询悬停说明、补全等：临时修改不发给服务器。
         if self.lsp_renaming() {
             return manifest;
@@ -462,6 +470,15 @@ impl App {
             linked |= caps.interactive.linked_editing;
             None::<()>
         });
+        hover |= self.lsp.boxes.shown();
+        if let Some(id) = self.code_box_document() {
+            (signature, completion) = (false, false);
+            self.lsp_find_in(id, |_, caps| {
+                signature |= caps.interactive.signature.is_some();
+                completion |= caps.completion.is_some();
+                None::<()>
+            });
+        }
         if !linked && let Some(doc) = self.editor.active_mut() {
             doc.clear_linked();
         }
@@ -885,8 +902,7 @@ impl App {
             return;
         }
         if !self
-            .editor
-            .active()
+            .shown_document(pending.doc)
             .is_some_and(|doc| pending.accepts_result(self, doc))
         {
             return;
@@ -1062,10 +1078,9 @@ impl App {
             }
             return;
         }
-        if in_diff
+        if in_diff && !self.code_box_owner(pending.doc)
             || !self
-                .editor
-                .active()
+                .shown_document(pending.doc)
                 .is_some_and(|doc| pending.accepts_result(self, doc))
         {
             return;

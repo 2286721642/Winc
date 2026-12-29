@@ -74,10 +74,8 @@ impl App {
         primary_only: bool,
     ) -> Option<()> {
         self.sync_snippet();
-        let doc = self
-            .editor
-            .active()
-            .filter(|d| d.readonly_reason().is_none())?;
+        let target = self.typed_document()?.id;
+        let doc = (self.editor.document(target)).filter(|d| d.readonly_reason().is_none())?;
         let rope = doc.text().rope()?;
         let (selections, primary) = if primary_only {
             (vec![doc.selection], 0)
@@ -190,6 +188,14 @@ impl App {
             .enumerate()
             .filter_map(|(i, &selected)| (i != main).then_some(selected))
             .collect();
+        if self.code_box_owner(target) {
+            let selection = *after.get(main)?;
+            let doc = self.editor.document_mut(target)?;
+            doc.apply_snippet_insertion(transaction);
+            doc.set_selections(vec![selection], 0);
+            self.store_code_boxes(target);
+            return Some(());
+        }
         if self.vim.is_some() {
             self.vim_snippet_insert();
         }
@@ -230,8 +236,7 @@ impl App {
     /// 展开片段以供补全说明卡片预览，不读取剪贴板。
     pub(in crate::app) fn preview_snippet(&self, snippet: &Snippet) -> String {
         let Some(doc) = self
-            .editor
-            .active()
+            .typed_document()
             .filter(|doc| doc.text().rope().is_some())
         else {
             return snippet

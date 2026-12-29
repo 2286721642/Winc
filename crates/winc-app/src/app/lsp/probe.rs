@@ -492,7 +492,7 @@ impl App {
         self.editor
             .active()
             .filter(|doc| eligible(doc))
-            .or_else(|| self.editor.documents.iter().find(|doc| eligible(doc)))
+            .or_else(|| self.editor.every().find(|doc| eligible(doc)))
             .map(|doc| doc.id)
     }
 }

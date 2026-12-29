@@ -498,6 +498,32 @@ impl FieldView {
         Some((*self.rows.get(i)?, self.stops.get(i)?.1))
     }
 
+    /// 返回字节范围 `range` 在已排版的各显示行中的（行号，起点，终点），坐标相对文字起点。
+    pub(crate) fn row_spans(&self, range: std::ops::Range<usize>) -> Vec<(u32, f32, f32)> {
+        let from = self.stops.partition_point(|&(pos, _)| pos < range.start);
+        let to = self.stops.partition_point(|&(pos, _)| pos <= range.end);
+        let mut spans: Vec<(u32, f32, f32)> = Vec::new();
+        for (&(_, x), &row) in (self.stops.iter().zip(&self.rows)).take(to).skip(from) {
+            match spans.last_mut() {
+                Some(last) if last.0 == row => last.2 = x,
+                last => {
+                    // 折行处的边界归入下一行，上一行画到行尾。
+                    if let Some(last) = last
+                        && let Some((_, end)) = self.end(last.0)
+                    {
+                        last.2 = end;
+                    }
+                    spans.push((row, x, x));
+                }
+            }
+        }
+        // 范围止于一行的开头时不包含该行。
+        if spans.len() > 1 {
+            spans.retain(|(_, a, b)| b > a);
+        }
+        spans
+    }
+
     /// 返回字节偏移 `pos` 相对文字起点的 x 坐标（逻辑像素）。
     ///
     /// `pos` 没有恰好对应的字素边界时取其后第一个边界。

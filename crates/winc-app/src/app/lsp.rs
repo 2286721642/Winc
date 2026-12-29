@@ -4,6 +4,7 @@
 
 pub(in crate::app) mod actions;
 mod association;
+mod boxes;
 mod calls;
 pub(crate) mod card;
 pub(crate) mod catalog;
@@ -305,6 +306,8 @@ pub(crate) struct Manager {
     rename: Option<rename::Renaming>,
     /// 等待应答的扩大选区操作。
     expanding: Option<expand::Expanding>,
+    /// 由插件页面中的代码框拼成的文档。
+    boxes: boxes::Boxes,
     /// 语义标记的查询和文档缓存。
     semantic: semantic::Semantic,
     /// 内联提示的请求状态。
@@ -575,7 +578,7 @@ impl App {
         });
         self.release_unused_lsp(unused);
         self.lsp.pending.clear();
-        let ids: Vec<_> = self.editor.documents.iter().map(|doc| doc.id).collect();
+        let ids: Vec<_> = self.editor.every().map(|doc| doc.id).collect();
         for id in ids {
             self.probe_lsp(id, false);
         }
@@ -691,7 +694,7 @@ impl App {
         });
         self.lsp
             .pending
-            .retain(|id, _| self.editor.index_of(*id).is_some());
+            .retain(|id, _| self.editor.document(*id).is_some());
         if !self.lsp.origins.is_empty() {
             self.lsp.origins.retain(|id, origin| {
                 self.editor
@@ -704,20 +707,29 @@ impl App {
             return;
         }
         self.sync_lsp_documents();
-        let ids: Vec<_> = self.editor.documents.iter().map(|doc| doc.id).collect();
+        let ids: Vec<_> = self.editor.every().map(|doc| doc.id).collect();
         for id in ids {
             self.probe_lsp(id, false);
         }
     }
 
-    /// 绘制前同步正在编辑的文档。其余文档在后台读取和批量修改完成时同步。
+    /// 绘制前同步正在编辑的文档和代码框拼成的文档。其余文档在后台读取和批量修改完成时同步。
     pub(in crate::app) fn track_lsp(&mut self) {
+        self.sync_code_boxes();
+        for id in self.lsp.boxes.documents() {
+            self.track_lsp_document(id, false);
+        }
         let active = self.editor.active().map(|doc| doc.id);
         let changed = std::mem::replace(&mut self.lsp.active, active) != active;
         let Some(id) = active else { return };
         if changed {
             self.install_used_plugins();
         }
+        self.track_lsp_document(id, changed);
+    }
+
+    /// 向各服务器发送文档 `id` 的修改，`changed` 表示刚切换到该文档，需要查找服务器。
+    fn track_lsp_document(&mut self, id: DocumentId, changed: bool) {
         let hub = self.lsp_hub();
         let running = hub.borrow().running();
         if changed || running {
@@ -729,7 +741,7 @@ impl App {
         let Some(probe) = self.lsp.probes.get(&id) else {
             return;
         };
-        let Some(doc) = self.editor.active_mut() else {
+        let Some(doc) = self.editor.document_mut(id) else {
             return;
         };
         // 文档已更名或换了语言：解除与各服务器的关联，之后按新的查找结果重新关联。
@@ -847,7 +859,7 @@ impl App {
                     && probe.folder == folder
                     && doc.supports_lsp()
             };
-            if self.editor.documents.iter().any(&belongs) {
+            if self.editor.every().any(&belongs) {
                 hub.join(&key, owner);
             }
             let session = self.lsp.sessions.entry(key.clone()).or_default();
@@ -868,7 +880,7 @@ impl App {
                     doc.detach_lsp(sent.server);
                 }
             }
-            for doc in self.editor.documents.iter_mut().filter(|doc| belongs(doc)) {
+            for doc in self.editor.every_mut().filter(|doc| belongs(doc)) {
                 if let Some(sent) = session.documents.get_mut(&doc.id)
                     && doc.lsp_attached_to(sent.server)
                 {

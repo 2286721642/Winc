@@ -32,7 +32,7 @@ pub(crate) struct FieldCarets {
 
 /// 返回把 `old` 变为 `new` 的一处修改，起点不越过 `limit`（字节偏移），使重复的字符按光标所在的
 /// 位置归属。
-fn difference(old: &str, new: &str, limit: usize) -> Change {
+pub(in crate::app) fn difference(old: &str, new: &str, limit: usize) -> Change {
     let same = |(a, b): &(char, char)| a == b;
     let mut start = 0;
     for (c, _) in old.chars().zip(new.chars()).take_while(same) {
