@@ -148,27 +148,28 @@ fn decode_text(bytes: &[u8], properties: bool) -> Decoded<'_> {
     decoded
 }
 
-/// 依次读出文件中行号（从 0 起，升序且不重复）为 `wanted` 的各行，不带行尾，逐行交给 `each`。
-/// 编码和分行的规则与 [`search_file`] 相同。
+/// 从已打开的文件中依次读取指定行。每一项包含从 0 起的行号（升序且不重复）和对应的目标，
+/// 读到该行时将目标与去掉行尾的原文交给回调。编码和分行规则与搜索相同。
 ///
 /// 大文件逐块读取，超过 [`LINE_CAP`] 的行只读到该长度。文件的行数不够时提前结束，`each` 返回
 /// `Break` 时停止。编码检测和分块读取时都会检查 `cancelled`。
 ///
 /// # Errors
 ///
-/// 取消、文件无法打开或读取失败时返回对应的 `io::Error`。
-pub fn read_lines(
+/// 取消或读取失败时返回对应的 `io::Error`。
+pub fn read_lines<T>(
     path: &Path,
-    wanted: &[usize],
+    opened: winc_backend::fs::Opened,
+    wanted: impl Iterator<Item = (usize, T)>,
     cancelled: &dyn Fn() -> bool,
-    mut each: impl FnMut(&str) -> ControlFlow<()>,
+    mut each: impl FnMut(T, &str) -> ControlFlow<()>,
 ) -> io::Result<()> {
     let check = || check_cancelled(cancelled());
-    if wanted.is_empty() {
+    let mut wanted = wanted.peekable();
+    if wanted.peek().is_none() {
         return Ok(());
     }
     check()?;
-    let opened = winc_backend::fs::open(path, 0)?;
     let size = opened.metadata.len;
     if size > OPEN_LIMIT {
         return Err(io::ErrorKind::FileTooLarge.into());
@@ -187,10 +188,9 @@ pub fn read_lines(
         }
         check()?;
         let decoded = decode_text(&bytes, is_properties(path));
-        let mut wanted = wanted.iter().peekable();
         let _ = for_each_line(&decoded.text, 0, true, |index, line| {
-            if wanted.next_if_eq(&&index).is_some() {
-                each(line)?;
+            if let Some((_, target)) = wanted.next_if(|(n, _)| *n == index) {
+                each(target, line)?;
             }
             match wanted.peek() {
                 Some(_) => ControlFlow::Continue(()),
@@ -212,7 +212,7 @@ pub fn read_lines(
         reader.consume(UTF8_BOM.len());
     }
     let (mut next, mut line) = (0, Vec::new());
-    for &index in wanted {
+    for (index, target) in wanted {
         while next < index {
             if reader.skip_until(b'\n')? == 0 {
                 return Ok(());
@@ -229,7 +229,7 @@ pub fn read_lines(
         }
         let ended = line.pop_if(|b| *b == b'\n').is_some();
         let shown = &line[..visible_len(&line, ended, LINE_CAP)];
-        if each(&String::from_utf8_lossy(shown)).is_break() {
+        if each(target, &String::from_utf8_lossy(shown)).is_break() {
             return Ok(());
         }
         // 超长行未读到行尾，只有还要取后续行时才跳过余下的部分。

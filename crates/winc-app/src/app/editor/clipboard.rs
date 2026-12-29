@@ -142,8 +142,8 @@ impl ClipboardTicket {
 
 impl Clipboard {
     /// 记下一次写入：之前发出的 [`ClipboardTicket`] 随之失效。
-    fn wrote(&mut self) {
-        self.writes.fetch_add(1, Ordering::AcqRel);
+    fn wrote(&mut self) -> u64 {
+        self.writes.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
     }
 
     /// 改用各窗口共用的写入序号 `writes`：在一个窗口中复制的内容同样使其他窗口的凭据失效。
@@ -158,7 +158,7 @@ impl Clipboard {
     pub(in crate::app) fn write_ticket(&mut self) -> ClipboardTicket {
         #[cfg(not(test))]
         self.system();
-        let at = self.writes.fetch_add(1, Ordering::AcqRel) + 1;
+        let at = self.wrote();
         let writes = Arc::clone(&self.writes);
         ClipboardTicket { writes, at }
     }

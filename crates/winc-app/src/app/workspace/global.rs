@@ -26,9 +26,7 @@ mod open;
 mod replace;
 mod tree;
 
-pub(in crate::app::workspace) use export::{
-    EXPORT_MAX_FILE_BYTES, EXPORT_MAX_TOTAL_BYTES, export_summary,
-};
+pub(in crate::app::workspace) use export::export_summary;
 pub use motion::ResultMotion;
 use replace::ReplaceTally;
 pub(crate) use tree::{ResultLayout, ResultTree};
@@ -165,7 +163,7 @@ pub(crate) struct SearchEditorLinks {
 #[derive(Debug, Clone)]
 pub(crate) struct SearchEditorTarget {
     /// 原始文件的路径；未命名文档为结果中的键。
-    pub path: PathBuf,
+    pub path: Arc<Path>,
     /// 原始文件中的行号（从 0 起）；为 `None` 时是文件分组标题行，只打开文件本身。
     pub line: Option<usize>,
     /// 结果行中原文起点的字符偏移（含行号前缀）；使用截断预览时为 `None`。
