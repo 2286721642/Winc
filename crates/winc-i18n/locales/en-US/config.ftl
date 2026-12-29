@@ -317,6 +317,7 @@ config-json-too-deep = nesting is too deep
 config-found-value = { $message }. Found { $value }
 config-value-hidden = (value hidden)
 config-language-suggest = Unknown language “{ $language }”. Did you mean “{ $suggestion }”?
+config-debug-language-type = { $name } must be a debug adapter type name or false
 config-format-command-type = { $name } must be a command string or false
 config-run-required = { $name } must be a non-empty string without NUL characters
 config-run-string = { $name } must contain only strings without NUL characters

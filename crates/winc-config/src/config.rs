@@ -38,8 +38,8 @@ pub use plugins::plugins_dir;
 pub use remote_host::{ForwardPort, RemoteHost};
 pub use transfer::{Imported, export_config, import_config};
 
-/// [`Config::format_commands`]、[`Config::fix_commands`] 中表示这种语言不用工具的值，配置文件中
-/// 写作 `false`。
+/// [`Config::format_commands`]、[`Config::fix_commands`] 和 [`Config::debug_languages`] 中表示
+/// 这种语言不用工具的值，配置文件中写作 `false`。
 pub const NO_TOOL: &str = "";
 /// `lsp.select` 中表示使用项目目录中找到的服务器的值。
 pub const ENVIRONMENT_SELECT: &str = "environment";
@@ -641,6 +641,9 @@ pub struct Config {
     pub debug_enabled: Option<bool>,
     /// 各调试适配器在本机的命令，键是调试配置中 `type` 的值。
     pub debug_adapters: BTreeMap<String, String>,
+    /// 各语言默认使用的调试适配器类型，键是语言的 id。没写的语言跟随插件，值为 [`NO_TOOL`]
+    /// 的语言不自动选择适配器。
+    pub debug_languages: BTreeMap<String, String>,
     /// 插件是否启用，按插件标识保存。项目中的值只在当前项目生效。
     pub plugins_active: BTreeMap<String, bool>,
     /// 插件设置的用户值，按插件和设置标识保存。

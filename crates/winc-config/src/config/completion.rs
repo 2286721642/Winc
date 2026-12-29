@@ -179,6 +179,7 @@ impl ConfigFile {
                     &[]
                 }
                 ["format", "commands" | "fixCommands"]
+                | ["debug", "languages"]
                 | ["remote", "hosts", _, "formatCommands"] => {
                     options.extend(languages().map(|s| (s, None)));
                     &[]
@@ -256,6 +257,21 @@ impl ConfigFile {
             }
             ["format", "commands" | "fixCommands", _]
             | ["remote", "hosts", _, "formatCommands", _] => &["\"\"", "false"],
+            ["debug", "adapters", _] => Hint::String.choices(),
+            ["debug", "languages", _] => {
+                let adapters = root
+                    .get("debug")?
+                    .get("adapters")
+                    .and_then(tree::Node::members);
+                let mut items = Vec::new();
+                for entry in adapters.unwrap_or_default() {
+                    if super::Config::valid_debug_adapter(&entry.key) {
+                        items.push(string(&entry.key));
+                    }
+                }
+                items.extend([literal("\"\""), literal("false")]);
+                return Some(Completion { range, items });
+            }
             ["plugins", "active", _] => Hint::Bool.choices(),
             _ => match argument? {
                 [] if matches!(command, Some([_])) => &["{}", "\"\"", "[]", "false"],
@@ -273,17 +289,19 @@ impl ConfigFile {
     }
 }
 
+fn string(value: &str) -> CompletionItem {
+    CompletionItem {
+        label: value.into(),
+        insert: quote(value),
+        detail: String::new(),
+        value: true,
+    }
+}
+
 fn strings<'a>(
     range: std::ops::Range<usize>,
     values: impl Iterator<Item = &'a str>,
 ) -> Option<Completion> {
-    let items: Vec<_> = values
-        .map(|s| CompletionItem {
-            label: s.into(),
-            insert: quote(s),
-            detail: String::new(),
-            value: true,
-        })
-        .collect();
+    let items: Vec<_> = values.map(string).collect();
     (!items.is_empty()).then_some(Completion { range, items })
 }

@@ -317,6 +317,7 @@ config-json-too-deep = 嵌套层数过多
 config-found-value = { $message }。实际值为 { $value }
 config-value-hidden = （已隐藏）
 config-language-suggest = 无法识别语言「{ $language }」，是否应为「{ $suggestion }」？
+config-debug-language-type = { $name } 应为调试适配器类型名或 false
 config-format-command-type = { $name } 应为命令字符串或 false
 config-run-required = { $name } 应为非空字符串，且不能包含空字符
 config-run-string = { $name } 中只能使用不含空字符的字符串
