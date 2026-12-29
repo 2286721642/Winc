@@ -146,7 +146,7 @@ impl App {
             let docs = self.dragged_block(drag);
             self.tabs.save_into = self.tab_save_dir_at(&docs, (x, y));
             let page = self.tab_page_drop_at(&docs, (x, y));
-            self.tabs.page_into = page.map(|(doc, id, _)| DropZone::Page(doc, id));
+            self.tabs.page_into = page.map(|(doc, id)| DropZone::Page(doc, id));
             self.reveal_terminal_drag_panel(&docs);
             let copy = self.pointer.modifiers.alt_key()
                 && docs
@@ -197,23 +197,31 @@ impl App {
             .flatten()
     }
 
-    /// 拖出标签栏的 `docs` 在 (`x`, `y`) 松开时接收文件的插件页面、节点，以及各文档的本机文件。
+    /// 标签打开的本机文件。插件文件页面的路径记在页面上，差异视图指向的文件不参与投递。
+    fn tab_drop_file(&self, doc: DocumentId) -> Option<&Path> {
+        self.editor
+            .document(doc)?
+            .path
+            .as_deref()
+            .or_else(|| self.plugin_page_file(doc))
+            .filter(|path| !winc_backend::is_remote(path))
+    }
+
+    /// 拖出标签栏的 `docs` 在 (`x`, `y`) 松开时接收文件的插件页面和节点。
     ///
     /// 编辑区中的页面不算，标签在那里仍是移动或拆分。没有这样的节点或文件时为 `None`。
     fn tab_page_drop_at(
         &self,
         docs: &[DocumentId],
         (x, y): (f32, f32),
-    ) -> Option<(DocumentId, std::sync::Arc<str>, Vec<PathBuf>)> {
+    ) -> Option<(DocumentId, Arc<str>)> {
         if self.editor_card().contains(x, y) {
             return None;
         }
-        let (page, id) = self.page_drop_at(x, y)?;
-        let paths: Vec<PathBuf> = (docs.iter())
-            .filter_map(|id| self.editor.document(*id)?.path.clone())
-            .filter(|path| !winc_backend::is_remote(path))
-            .collect();
-        (!paths.is_empty()).then_some((page, id, paths))
+        let target = self.page_drop_at(x, y)?;
+        docs.iter()
+            .any(|&id| self.tab_drop_file(id).is_some())
+            .then_some(target)
     }
 
     /// 结束拖动但不放到其他窗格（切到其他应用时收不到松开）。
@@ -266,8 +274,11 @@ impl App {
             self.tabs.page_into = None;
             if let Some(dir) = self.tab_save_dir_at(&docs, self.pointer.mouse) {
                 self.start_save_entry(drag.id, dir);
-            } else if let Some((doc, id, paths)) = self.tab_page_drop_at(&docs, self.pointer.mouse)
-            {
+            } else if let Some((doc, id)) = self.tab_page_drop_at(&docs, self.pointer.mouse) {
+                let paths = (docs.iter())
+                    .filter_map(|&id| self.tab_drop_file(id))
+                    .map(Path::to_path_buf)
+                    .collect();
                 self.send_page_drop(doc, &id, paths);
             } else if let Some((mut drop, _)) = self.editor_terminal_panel_drop(&docs) {
                 for document in docs {

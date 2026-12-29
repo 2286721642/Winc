@@ -7,9 +7,9 @@ use winc_keymap::Action;
 use winit::event::MouseButton;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-/// 等待发送的输入数上限。
+/// 每帧发送和在途期间另行排队的输入数上限。
 pub(super) const EVENTS: usize = 256;
-/// 一次粘贴交给画布的文字的字节数上限。
+/// 一帧内交给画布的粘贴文字的字节数上限。
 pub(super) const PASTE_BYTES: usize = 512 << 10;
 /// 画布接收的鼠标按键，序号对应按住状态中的二进制位。
 const BUTTONS: [(MouseButton, &str); 3] = [
@@ -37,7 +37,9 @@ pub(super) enum Edit {
     /// 复制，`cut` 为真时是剪切。`ticket` 是执行命令时取得的剪贴板凭据。
     Copy { ticket: u64, cut: bool },
     /// 粘贴这段文字。
-    Paste(String),
+    Paste(Arc<str>),
+    /// 等待同一画布上未完成的复制或剪切，凭据对应发起复制时的剪贴板。
+    AfterCopy(u64),
     /// 没有参数的命令。
     Plain(&'static str),
 }
@@ -69,7 +71,14 @@ struct Entry {
 }
 
 impl Entry {
-    fn json(&self) -> Json {
+    fn copy_ticket(&self) -> Option<u64> {
+        match self.event {
+            Event::Edit(Edit::Copy { ticket, .. }) => Some(ticket),
+            _ => None,
+        }
+    }
+
+    fn json(&self) -> Option<Json> {
         let round = |v: f32| Json::Number((f64::from(v) * 100.).round() / 100.);
         let button = |i: usize| ("button", string(BUTTONS[i].1));
         let (name, mut fields) = match &self.event {
@@ -87,6 +96,8 @@ impl Entry {
                     Edit::Copy { cut: false, .. } => "copy",
                     Edit::Copy { cut: true, .. } => "cut",
                     Edit::Paste(_) => "paste",
+                    // 前一帧没有交回可用的文字，不能粘贴旧剪贴板的内容。
+                    Edit::AfterCopy(_) => return None,
                     Edit::Plain(command) => command,
                 };
                 let mut fields = vec![("command", string(command))];
@@ -110,67 +121,116 @@ impl Entry {
                 .map(|(_, (_, name))| string(name));
             fields.push(("buttons", Json::Array(held.collect())));
         }
-        Json::object(fields)
+        Some(Json::object(fields))
     }
 }
 
-/// 等待发送的输入和尚未得到应答的输入。
+/// 队首的 `sent` 个输入已经发出。在应答前保留原顺序，插件忙碌时可以原样重发。
 #[derive(Default)]
 pub(super) struct Queue {
-    waiting: VecDeque<Entry>,
-    sent: Vec<Entry>,
+    entries: VecDeque<Entry>,
+    sent: usize,
     held: u8,
 }
 
 impl Queue {
     pub(super) fn waiting(&self) -> bool {
-        !self.waiting.is_empty()
+        self.entries.len() > self.sent
     }
 
-    /// 取出等待的输入放入请求。
+    fn full(&self) -> bool {
+        self.entries.len() >= self.sent + EVENTS
+    }
+
+    /// 返回尚未处理完的最后一次复制或剪切，含已发出但未收到应答的请求。
+    fn pending_copy(&self) -> Option<u64> {
+        self.entries.iter().rev().find_map(Entry::copy_ticket)
+    }
+
+    /// 每帧只有一份剪贴板应答，复制后的输入等应答处理完再发送。
     pub(super) fn send(&mut self) -> Json {
-        self.sent = self.waiting.drain(..).collect();
-        Json::Array(self.sent.iter().map(Entry::json).collect())
-    }
-
-    /// 插件已经处理上一次请求，返回其中最后一次复制或剪切的剪贴板凭据。
-    pub(super) fn delivered(&mut self) -> Option<u64> {
-        (self.sent.drain(..).rev()).find_map(|entry| match entry.event {
-            Event::Edit(Edit::Copy { ticket, .. }) => Some(ticket),
-            _ => None,
-        })
-    }
-
-    /// 插件没有处理上一次请求时，把其中的输入放回队列前端，同时合并边界连续事件并守住 [`EVENTS`] 上限。
-    pub(super) fn restore(&mut self) {
-        for entry in self.sent.drain(..).rev() {
-            if let Some(first) = self.waiting.front_mut()
-                && (first.held, first.modifiers) == (entry.held, entry.modifiers)
-                && first.event.merge(&entry.event)
-            {
-                continue;
+        // 多次粘贴同一份结果时，序列化会重复展开文字，超出一帧的部分留给下次请求。
+        let mut bytes = 0;
+        let mut events = Vec::with_capacity(self.entries.len().min(EVENTS));
+        self.sent = 0;
+        for entry in self.entries.iter().take(EVENTS) {
+            if let Event::Edit(Edit::Paste(text)) = &entry.event {
+                bytes += text.len();
+                if bytes > PASTE_BYTES {
+                    break;
+                }
             }
-            if self.waiting.len() >= EVENTS && !matches!(entry.event, Event::Up(_) | Event::Cancel)
-            {
-                continue;
+            self.sent += 1;
+            if let Some(event) = entry.json() {
+                events.push(event);
             }
-            self.waiting.push_front(entry);
+            if entry.copy_ticket().is_some() {
+                break;
+            }
         }
+        Json::Array(events)
+    }
+
+    /// 只取走本帧已经发送的输入，复制或剪切一定在帧尾。
+    fn finish(&mut self) -> Option<u64> {
+        let sent = std::mem::take(&mut self.sent);
+        self.entries.drain(..sent).next_back()?.copy_ticket()
+    }
+
+    /// 超时、取消或应答无效时，放弃随这次复制排队的粘贴。
+    pub(super) fn discard(&mut self) {
+        if let Some(ticket) = self.finish() {
+            self.entries
+                .retain(|e| e.event != Event::Edit(Edit::AfterCopy(ticket)));
+        }
+    }
+
+    /// 只用发起粘贴时对应的复制结果，不覆盖用户后来复制的内容。
+    pub(super) fn delivered(&mut self, app: &mut App, copied: Option<String>) {
+        let Some(text) = copied else {
+            return self.discard();
+        };
+        let Some(ticket) = self.finish() else {
+            return;
+        };
+        let pending = |e: &Entry| e.event == Event::Edit(Edit::AfterCopy(ticket));
+        let paste = if self.entries.iter().any(pending) {
+            paste_text(app, &text)
+        } else {
+            None
+        };
+        // 系统剪贴板写入失败仍可在原画布粘贴，避免丢失已经剪切的文字。
+        if app.clipboard.is_current(ticket) {
+            app.set_clipboard(text, false);
+        }
+        self.entries.retain_mut(|entry| {
+            if pending(entry) {
+                let Some(text) = &paste else { return false };
+                entry.event = Event::Edit(Edit::Paste(Arc::clone(text)));
+            }
+            true
+        });
+    }
+
+    /// 请求未送达或插件明确表示忙碌时，保留原来的输入及其后的粘贴。
+    pub(super) fn restore(&mut self) {
+        self.sent = 0;
     }
 
     /// 合并连续的同类输入，队列已满时只接受松开和中断。
     fn push(&mut self, event: Event, at: (f32, f32), modifiers: ModifiersState) -> bool {
-        if let Some(last) = self.waiting.back_mut()
+        if self.waiting()
+            && let Some(last) = self.entries.back_mut()
             && (last.held, last.modifiers) == (self.held, modifiers)
             && last.event.merge(&event)
         {
             last.at = at;
             return true;
         }
-        if self.waiting.len() >= EVENTS && !matches!(event, Event::Up(_) | Event::Cancel) {
+        if self.full() && !matches!(event, Event::Up(_) | Event::Cancel) {
             return false;
         }
-        self.waiting.push_back(Entry {
+        self.entries.push_back(Entry {
             event,
             at,
             held: self.held,
@@ -184,6 +244,15 @@ impl Queue {
         if std::mem::take(&mut self.held) != 0 {
             self.push(Event::Cancel, (0., 0.), ModifiersState::empty());
         }
+    }
+}
+
+fn paste_text(app: &mut App, text: &str) -> Option<Arc<str>> {
+    if text.len() > PASTE_BYTES {
+        app.notify(NoticeKind::Error, t!("plugin-canvas-paste-large"));
+        None
+    } else {
+        Some(text.into())
     }
 }
 
@@ -413,18 +482,31 @@ impl App {
         };
         let (view, plugin) = (c.view, c.plugin.clone());
         let edit = match action {
-            Action::Copy | Action::Cut => Edit::Copy {
-                ticket: self.clipboard.image_ticket().at(),
-                cut: action == Action::Cut,
-            },
-            Action::Paste => match self.clipboard_text() {
-                Some(text) if text.len() > PASTE_BYTES => {
-                    self.notify(NoticeKind::Error, t!("plugin-canvas-paste-large"));
+            Action::Copy | Action::Cut => {
+                // 未能入队的命令不能让上一份仍在途的剪贴板凭据失效。
+                if c.input.full() {
+                    self.notify(NoticeKind::Warning, t!("plugin-view-copy"));
                     return true;
                 }
-                Some(text) => Edit::Paste(text),
-                None => return true,
-            },
+                Edit::Copy {
+                    ticket: self.clipboard.image_ticket().at(),
+                    cut: action == Action::Cut,
+                }
+            }
+            Action::Paste => {
+                if let Some(ticket) = c
+                    .input
+                    .pending_copy()
+                    .filter(|&t| self.clipboard.is_current(t))
+                {
+                    Edit::AfterCopy(ticket)
+                } else if let Some(text) = self.clipboard_text().and_then(|s| paste_text(self, &s))
+                {
+                    Edit::Paste(text)
+                } else {
+                    return true;
+                }
+            }
             Action::SelectAll => Edit::Plain("selectAll"),
             Action::Undo => Edit::Plain("undo"),
             Action::Redo => Edit::Plain("redo"),

@@ -66,7 +66,10 @@ impl App {
             }
             Content::Paste(paste) => {
                 if paste.large {
-                    self.notify(NoticeKind::Warning, t!("plugin-page-image-too-large"));
+                    self.notify(
+                        NoticeKind::Warning,
+                        t!("plugin-page-image-too-large", pixels = MAX_PASTED_PIXELS),
+                    );
                 }
                 if let Some(edit) = position {
                     let apply = !paste.large && paste.images.is_empty();

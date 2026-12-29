@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 pub(super) type Point = (f64, f64);
 pub(super) type Sample = (f64, f64, Option<f64>);
+pub(super) const MAX_MARK_LINES: usize = 2048;
 pub(super) const TOOLS: [&str; 12] = [
     "select",
     "pen",
@@ -122,7 +123,7 @@ impl Mark {
         };
         if marks_text(kind) {
             let lines = v.get("rects")?.as_array()?;
-            if !(1..=2048).contains(&lines.len()) {
+            if !(1..=MAX_MARK_LINES).contains(&lines.len()) {
                 return None;
             }
             mark.samples.reserve_exact(lines.len() * 2);

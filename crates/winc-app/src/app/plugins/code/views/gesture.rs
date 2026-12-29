@@ -469,30 +469,41 @@ impl App {
             return false;
         };
         let lines = m.selected_lines(&v.layers);
-        let Some(e) = m.edit.as_mut().filter(|_| !lines.is_empty()) else {
+        let Some(e) = m.edit.as_mut() else {
             return false;
         };
-        let tool = e.bar.tools[e.bar.active].mark();
-        if !objects::marks_text(tool.kind) {
+        let tool = &e.bar.tools[e.bar.active];
+        if !objects::marks_text(tool.kind) || lines.as_ref().is_ok_and(Vec::is_empty) {
             return false;
         }
+        let mut tool = tool.mark();
+        tool.weight = 0.;
         v.drag = None;
-        m.text.selection = None;
-        let ok = lines.into_iter().all(|(index, lines)| {
-            let mut mark = tool.clone();
-            mark.weight = 0.;
-            lines.into_iter().for_each(|line| mark.add_line(line));
-            e.push(Operation {
-                kind: "add",
-                index,
-                mark: Some(Arc::new(mark)),
-                delta: (0., 0.),
-            })
+        let start = e.queue.len();
+        let result = lines.and_then(|pages| {
+            for (index, lines) in pages {
+                let mut mark = tool.clone();
+                lines.into_iter().for_each(|line| mark.add_line(line));
+                if !e.push(Operation {
+                    kind: "add",
+                    index,
+                    mark: Some(Arc::new(mark)),
+                    delta: (0., 0.),
+                }) {
+                    return Err(t!("plugin-ink-full"));
+                }
+            }
+            Ok(())
         });
-        if !ok {
-            e.rejected += 1
+        if let Err(message) = result {
+            // 一次拖选只提交完整的标注，保留此前尚未确认的操作。
+            e.queue.truncate(start);
+            e.rejected += 1;
+            self.notify(NoticeKind::Error, message);
+        } else {
+            m.text.selection = None;
+            self.changed_ink(view, true);
         }
-        self.changed_ink(view, ok);
         true
     }
     pub(super) fn ink_move(&mut self, doc: DocumentId, release: bool) -> bool {

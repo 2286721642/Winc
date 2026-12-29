@@ -36,6 +36,7 @@ pub(super) struct Glyph {
 }
 
 type Point = (usize, usize);
+type PageLines = (usize, Vec<[f64; 4]>);
 pub(super) type Selection = (Point, Point);
 
 #[derive(Default)]
@@ -485,15 +486,18 @@ impl Mount {
             .and_then(|(a, b)| (a != b).then_some((a.min(b), a.max(b))))
     }
 
-    /// 返回选区在各页中覆盖的每行文字的范围，单位与页面尺寸相同，没有字形位置的页不返回。
-    pub fn selected_lines(&self, layers: &Layers) -> Vec<(usize, Vec<[f64; 4]>)> {
+    /// 按页收集标注范围。空白页可以跳过，缺少字形位置或超出单页上限时拒绝整个选区。
+    pub fn selected_lines(&self, layers: &Layers) -> Result<Vec<PageLines>, &'static str> {
         let (Some((a, b)), Some(book)) = (self.range(), &self.book) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let mut pages = Vec::new();
         for i in a.0..=b.0 {
-            let (Some(layer), Some(page)) = (layers.get(self, i), book.pages.get(i)) else {
-                continue;
+            let Some(layer) = layers.get(self, i).filter(|l| l.geometry) else {
+                return Err(t!("plugin-view-text"));
+            };
+            let Some(page) = book.pages.get(i) else {
+                return Err(t!("plugin-view-invalid"));
             };
             let mut lines: Vec<(Rect, u64)> = Vec::new();
             for g in &layer.glyphs {
@@ -517,13 +521,16 @@ impl Mount {
                     [x, y, w, f64::from(r.bottom()).min(page.height) - y]
                 })
                 .filter(|&[_, _, w, h]| w.min(h) >= 0.001)
-                .take(2048)
+                .take(objects::MAX_MARK_LINES + 1)
                 .collect();
+            if lines.len() > objects::MAX_MARK_LINES {
+                return Err(t!("plugin-view-invalid"));
+            }
             if !lines.is_empty() {
                 pages.push((i, lines));
             }
         }
-        pages
+        Ok(pages)
     }
 
     /// 优先完成分块、复制与查找，再请求可见页的几何信息。

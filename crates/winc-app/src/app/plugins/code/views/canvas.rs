@@ -187,6 +187,7 @@ impl Canvas {
 
     /// 间隔逐次加倍后重新请求。
     pub(super) fn backoff(&mut self, now: Instant) {
+        self.input.discard();
         let delay = (self.retry).map_or(Duration::from_millis(250), |(_, delay)| {
             (delay * 2).min(Duration::from_secs(8))
         });
@@ -196,6 +197,7 @@ impl Canvas {
 
     /// 显示失败原因，尺寸变化、新的输入或插件的要求会再次请求。
     fn fail(&mut self, size: Size, reason: Option<&str>) {
+        self.input.discard();
         self.asked = Some(size);
         self.error = Some(reason.unwrap_or(t!("plugin-canvas-failed")).into());
     }
@@ -222,6 +224,7 @@ impl Views {
         let live = |j: &&mut Job| j.view == c.view && !j.cancelled;
         for job in self.jobs.iter_mut().filter(live) {
             job.cancel(app, now);
+            c.input.discard();
             c.asked = None;
         }
         if c.error.is_some() {
@@ -400,15 +403,11 @@ impl Views {
         job.arm(app, &self.jobs);
         let message = job.message("winc/canvasFrame", fields);
         if !job.post(app, message) {
-            if let Some(c) = self.canvases.iter_mut().find(|c| c.view == job.view) {
-                c.input.restore();
-            }
+            c.input.restore();
             return false;
         }
-        if let Some(c) = self.canvases.iter_mut().find(|c| c.view == job.view) {
-            c.asked = Some(shot.size);
-            c.redraw = false;
-        }
+        c.asked = Some(shot.size);
+        c.redraw = false;
         true
     }
 
@@ -457,12 +456,7 @@ impl Views {
                 return;
             }
             Done::Decoded(Answer::Frame(picture, copied)) => {
-                let ticket = c.input.delivered();
-                if let Some((ticket, text)) = ticket.zip(copied)
-                    && app.clipboard.is_current(ticket)
-                {
-                    app.set_clipboard(text, false);
-                }
+                c.input.delivered(app, copied);
                 c.retry = None;
                 let recovered = c.error.take().is_some();
                 if picture.is_none() && !recovered {
