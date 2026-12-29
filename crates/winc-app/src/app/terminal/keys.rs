@@ -63,7 +63,7 @@ impl App {
             if self.window.handle.is_some() {
                 // 没有弹出时不粘贴，并说明原因。
                 let detail = t!("terminal-paste-confirm-detail");
-                self.show_confirm(&message, detail, t!("cmd-paste"), move |ok| {
+                self.show_question(&message, detail, t!("cmd-paste"), move |ok| {
                     ok.then(|| UserEvent::TerminalPaste(id, text.clone()))
                 });
                 return;

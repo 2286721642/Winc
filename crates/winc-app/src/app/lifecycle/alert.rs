@@ -364,7 +364,23 @@ impl App {
         true
     }
 
-    /// 弹出确认危险操作的提示框。
+    /// 弹出确认一般操作的提示框：`action` 是默认按钮，按回车即确认，另一个是「取消」（Esc）。
+    /// 参数 `done` 和返回值同 [`App::show_confirm`]。
+    pub(in crate::app) fn show_question(
+        &mut self,
+        message: &str,
+        detail: &str,
+        action: &str,
+        done: impl Fn(bool) -> Option<UserEvent> + 'static,
+    ) -> bool {
+        let buttons = vec![
+            AlertButton::new(action),
+            AlertButton::cancel(t!("common-cancel")),
+        ];
+        self.show_alert(message, detail, buttons, None, move |i, _| done(i == 0))
+    }
+
+    /// 弹出确认危险操作的提示框。macOS 上危险操作的按钮不响应回车。
     ///
     /// `action` 是红字的确认按钮（默认按钮），另一个是「取消」（Esc）；选择后以「是否确认」
     /// 调用 `done`。返回值同 [`App::show_alert`]。
