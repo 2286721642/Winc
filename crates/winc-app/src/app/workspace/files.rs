@@ -108,6 +108,8 @@ pub struct TabBar {
     pub drag: Option<TabDrag>,
     /// 拖到文件树上的未命名文档此刻松开时另存进的目录（见 `App::tab_save_dir_at`）。
     pub save_into: Option<std::path::PathBuf>,
+    /// 拖出标签栏的标签此刻松开时，接收其文件的插件页面节点。
+    pub page_into: Option<DropZone>,
     /// 正在滑动的标签。
     pub slides: Vec<TabSlide>,
     /// 正在标签栏中内联重命名的文件标签（文档编号，输入框）。
