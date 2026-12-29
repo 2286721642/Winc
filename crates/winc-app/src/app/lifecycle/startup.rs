@@ -122,6 +122,7 @@ impl App {
             caches: crate::app::editor::EditorCaches {
                 sticky_cache: std::collections::HashMap::new(),
                 wraps: Arc::default(),
+                wrap_match: None,
                 compares: Default::default(),
                 minimap: Default::default(),
                 max_scroll_x: None,
