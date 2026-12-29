@@ -11,7 +11,7 @@ mod distro;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use notify::event::EventKind;
@@ -167,7 +167,7 @@ impl Pending {
 /// 实际执行监视的部分，释放时停止监视。
 enum Inner {
     /// 本机的系统监视器。
-    System(RecommendedWatcher),
+    System(Arc<Mutex<RecommendedWatcher>>),
     /// WSL 发行版内的监视程序。
     Distro(Helper),
 }
@@ -179,6 +179,10 @@ pub struct Watcher {
     root: PathBuf,
     pending: Arc<Mutex<Pending>>,
     inner: Inner,
+}
+
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// 链接 `link` 指向的目录 `real` 是否大到不能整棵监视：它包含链接自己（指向上级目录），或
@@ -266,8 +270,13 @@ impl Watcher {
         // 不跟随符号链接：文件树不展开链接到的目录，监视它们只会多占监视名额；链接指向上级
         // 目录时还会把整个上级目录树都监视上。
         let config = notify::Config::default().with_follow_symlinks(false);
-        let mut inner = RecommendedWatcher::new(
+        let folders = winc_watch::NewFolders::default();
+        let created = folders.clone();
+        let inner = RecommendedWatcher::new(
             move |event: notify::Result<notify::Event>| {
+                if let Ok(event) = &event {
+                    created.record(event);
+                }
                 let mut pending = shared.lock().unwrap_or_else(PoisonError::into_inner);
                 match event {
                     Ok(event) if event.need_rescan() => pending.rescan = true,
@@ -299,16 +308,23 @@ impl Watcher {
             },
             config,
         )?;
+        let inner = Arc::new(Mutex::new(inner));
         let watching = match shallow || wide {
-            true => inner.watch(&watched, RecursiveMode::NonRecursive),
-            false => winc_watch::watch_tree(&mut inner, &watched),
+            true => lock(&inner)
+                .watch(&watched, RecursiveMode::NonRecursive)
+                .map(|()| false),
+            false => winc_watch::watch_large_tree(&inner, &watched, &folders),
         };
         match watching {
             Err(error) if matches!(error.kind, ErrorKind::MaxFilesWatch) => {
                 let mut pending = pending.lock().unwrap_or_else(PoisonError::into_inner);
                 (pending.limited, pending.limit) = (true, true);
             }
-            watching => watching?,
+            // 被忽略的目录没有监视，窗口获得焦点时重新检查。
+            watching => {
+                let partial = watching?;
+                lock(&pending).limited |= partial;
+            }
         }
         Ok(Watcher {
             root: root.to_path_buf(),
@@ -380,11 +396,12 @@ impl Watcher {
         };
         match &mut self.inner {
             Inner::System(inner) => {
+                let mut inner = lock(inner);
                 if let Some(old) = old {
                     let _ = inner.unwatch(&old);
                 }
                 if let Some(dir) = dir
-                    && winc_watch::watch_tree(inner, dir).is_err()
+                    && winc_watch::watch_tree(&mut *inner, dir).is_err()
                 {
                     let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
                     pending.git_dir = None;

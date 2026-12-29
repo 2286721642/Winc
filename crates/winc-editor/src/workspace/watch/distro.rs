@@ -35,7 +35,7 @@ const EXITED: u8 = 2;
 const FAILED: u8 = 3;
 /// 超出系统允许的监视数量，重试也不会成功。
 const LIMITED: u8 = 4;
-/// 开始监视后超出系统允许的监视数量：已有的目录仍在监视，新建的目录不一定。
+/// 只监视部分目录：开始监视后超出系统允许的监视数量，或没有监视被忽略的目录。
 const PARTIAL: u8 = 5;
 
 /// 接收监视程序的一条消息（不含结尾 NUL）。
@@ -334,6 +334,7 @@ fn read(
                     Some(b'E') if exchange(LIVE, PARTIAL).is_err() => {
                         let _ = exchange(STARTING, LIMITED);
                     }
+                    Some(b'I') => _ = exchange(LIVE, PARTIAL),
                     _ => {}
                 }
                 follower(&message);

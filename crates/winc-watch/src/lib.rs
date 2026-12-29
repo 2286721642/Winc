@@ -12,6 +12,7 @@
 //!            C<路径>       同上，并且是新建或改名到这里
 //!            R            通知丢失或监视出错，需要重新扫描；两次之间至少间隔 `RESCAN_INTERVAL`
 //!            E            超出系统允许的监视数量：在 `S` 之前时随后退出，否则继续监视已有的目录
+//!            I            监视数量不足，没有监视被忽略的目录，见 [`watch_large_tree`]
 //! 标准输入：  W<路径>       另外监视该目录
 //!            U<路径>       不再监视该目录
 //! ```
@@ -20,11 +21,11 @@ use std::collections::HashSet;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use notify::event::{EventKind, ModifyKind, RenameMode};
-use notify::{ErrorKind, RecursiveMode, Watcher as _};
+use notify::{ErrorKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 /// 两次要求重新扫描之间的最短间隔（秒）。
 ///
@@ -113,7 +114,12 @@ fn run_with(root: &Path, recursive: bool) -> notify::Result<()> {
     let started = Arc::clone(&watching);
     // 是否已报告过超出监视数量。
     let mut limited = false;
+    let folders = NewFolders::default();
+    let created = folders.clone();
     let handler = move |event: notify::Result<notify::Event>| {
+        if let Ok(event) = &event {
+            created.record(event);
+        }
         match classify_mapped(&event, &base, real.as_deref()) {
             Outcome::Send(messages) => {
                 for message in messages {
@@ -134,19 +140,22 @@ fn run_with(root: &Path, recursive: bool) -> notify::Result<()> {
             }
         }
     };
-    let mut watcher = notify::RecommendedWatcher::new(handler, config)?;
+    let watcher = Arc::new(Mutex::new(RecommendedWatcher::new(handler, config)?));
     let result = if recursive {
-        watch_tree(&mut watcher, &watched)
+        watch_large_tree(&watcher, &watched, &folders)
     } else {
-        watcher.watch(&watched, RecursiveMode::NonRecursive)
+        let mode = RecursiveMode::NonRecursive;
+        lock(&watcher).watch(&watched, mode).map(|()| false)
     };
-    if let Err(error) = result {
-        if matches!(error.kind, ErrorKind::MaxFilesWatch) {
-            send(b"E\0");
+    match result {
+        Ok(partial) => send(if partial { b"S\0I\0" } else { b"S\0" }),
+        Err(error) => {
+            if matches!(error.kind, ErrorKind::MaxFilesWatch) {
+                send(b"E\0");
+            }
+            return Err(error);
         }
-        return Err(error);
     }
-    send(b"S\0");
     watching.store(true, Ordering::Relaxed);
 
     let mut input = io::stdin().lock();
@@ -166,8 +175,8 @@ fn run_with(root: &Path, recursive: bool) -> notify::Result<()> {
         };
         // 附加目录是可选的：监视失败时打开的目录仍然有效。
         let _ = match kind {
-            b'W' => watch_tree(&mut watcher, &path),
-            b'U' => watcher.unwatch(&path),
+            b'W' => watch_tree(&mut *lock(&watcher), &path),
+            b'U' => lock(&watcher).unwatch(&path),
             _ => Ok(()),
         };
     }
@@ -221,6 +230,104 @@ fn watch_subtree(
         }
     }
     Ok(())
+}
+
+/// 只监视未被忽略的目录时，把之后新建的目录从通知线程交给补充监视的线程。
+#[derive(Debug, Default, Clone)]
+pub struct NewFolders(Arc<OnceLock<mpsc::Sender<PathBuf>>>);
+
+impl NewFolders {
+    /// 交出通知 `event` 中新建或改名到这里的路径，整个目录树都在监视时什么也不做。
+    pub fn record(&self, event: &notify::Event) {
+        let Some(sender) = self.0.get() else {
+            return;
+        };
+        for (index, path) in event.paths.iter().enumerate() {
+            if arrived(&event.kind, index) {
+                let _ = sender.send(path.clone());
+            }
+        }
+    }
+}
+
+/// 同 [`watch_tree`]，在 Linux 上超出系统允许的监视数量时改为只监视 `dir` 中未被忽略的目录
+/// （忽略规则同全局搜索），返回是否如此。
+///
+/// 这时之后新建的目录由 `folders` 交给后台线程补充监视，通知的处理函数须调用
+/// [`NewFolders::record`]。
+///
+/// # Errors
+///
+/// 同 [`watch_tree`]，未被忽略的目录仍然超出监视数量时撤销已经登记的监视。
+pub fn watch_large_tree(
+    watcher: &Arc<Mutex<RecommendedWatcher>>,
+    dir: &Path,
+    folders: &NewFolders,
+) -> notify::Result<bool> {
+    let watched = watch_tree(&mut *lock(watcher), dir);
+    match watched {
+        Err(error)
+            if cfg!(target_os = "linux") && matches!(error.kind, ErrorKind::MaxFilesWatch) => {}
+        watched => return watched.map(|()| false),
+    }
+    // 先接收新建的目录再遍历，遍历期间新建的不会遗漏。
+    let (sender, created) = mpsc::channel();
+    let _ = folders.0.set(sender);
+    watch_unignored(watcher, dir, dir)?;
+    let (watcher, root) = (Arc::downgrade(watcher), dir.to_path_buf());
+    std::thread::spawn(move || {
+        for path in created {
+            let Some(watcher) = watcher.upgrade() else {
+                return;
+            };
+            if path.symlink_metadata().is_ok_and(|kind| kind.is_dir()) {
+                let _ = watch_unignored(&watcher, &root, &path);
+            }
+        }
+    });
+    Ok(true)
+}
+
+/// 逐个监视 `from` 及其下未被忽略的目录，忽略规则从 `root` 算起。不监视 `.git/objects`：其中只有
+/// 对象，仓库的状态不在里面。
+fn watch_unignored(
+    watcher: &Mutex<impl notify::Watcher>,
+    root: &Path,
+    from: &Path,
+) -> notify::Result<()> {
+    let target = from.to_path_buf();
+    let mut walk = winc_search::walker(root);
+    walk.follow_links(false).filter_entry(move |entry| {
+        let path = entry.path();
+        entry.file_type().is_some_and(|kind| kind.is_dir())
+            && (path.starts_with(&target) || target.starts_with(path))
+            && !path.ends_with(".git/objects")
+    });
+    let mut watched = Vec::new();
+    for entry in walk.build().flatten() {
+        let path = entry.into_path();
+        if !path.starts_with(from) {
+            continue;
+        }
+        // 每次只短暂持有监视器，其他线程不必等整个目录遍历完。
+        let result = lock(watcher).watch(&path, RecursiveMode::NonRecursive);
+        match result {
+            Ok(()) => watched.push(path),
+            Err(error) if matches!(error.kind, ErrorKind::MaxFilesWatch) => {
+                for path in watched {
+                    let _ = lock(watcher).unwatch(&path);
+                }
+                return Err(error);
+            }
+            // 遍历期间被删除或没有读取权限的目录。
+            Err(_) => {}
+        }
+    }
+    Ok(())
+}
+
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// 系统通知中的第 `index` 条路径（从 0 起）是否为新建或改名的目标。
