@@ -288,6 +288,7 @@ impl App {
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|path, _| !evicted.contains(path));
         self.git.summaries_changed();
+        self.forget_log_repositories(&evicted);
     }
 
     /// 重新查找打开的目录中的仓库，并读取各仓库的状态。
