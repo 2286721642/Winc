@@ -58,7 +58,7 @@ impl App {
 
     /// 复制 Markdown 预览中键为 `path` 的图片：文档包中的取包内的字节，其余为磁盘上的文件。
     pub(in crate::app) fn copy_markdown_image(&mut self, path: PathBuf) {
-        match self.preview.markdown.embedded_image(&path) {
+        match self.preview.markdown.embedded_image(&path).cloned() {
             Some(bytes) => self.copy_image(Origin::Embedded(bytes, image::is_svg(&path))),
             None => self.copy_image_file(path),
         }
