@@ -137,9 +137,16 @@ pub(super) fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, 
         if old.edit != view.edit.0 && old.edit + 1 != view.edit.0 {
             unchanged = false;
         }
+        // 组字不改变正文的版本，开始、更新和取消组字时同样核对高度。
+        let composing = typing.as_deref().is_some_and(|id| {
+            let lines = measure.wraps.get(id).and_then(|c| c.lines.as_ref());
+            !measure.app.ime.field_preedit.is_empty()
+                || lines.is_some_and(|lines| lines.preedit.is_some())
+        });
         if old.edit != view.edit.0
             || previous.as_deref() != typing.as_deref()
             || view.reveal.is_some()
+            || composing
         {
             let edited = (old.edit != view.edit.0)
                 .then_some(view.edit.1.as_deref())
