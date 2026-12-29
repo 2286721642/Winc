@@ -916,7 +916,7 @@ fn draw_code_tokens(
             && current != kind
         {
             x = frame.text(
-                editor::token_font(current, size, italic_comments),
+                editor::token_font(p, current, size, italic_comments),
                 (x, y),
                 &text[run_start..byte],
                 p.token(current),
@@ -928,7 +928,7 @@ fn draw_code_tokens(
     }
     if let Some(kind) = run_kind {
         x = frame.text(
-            editor::token_font(kind, size, italic_comments),
+            editor::token_font(p, kind, size, italic_comments),
             (x, y),
             &text[run_start..],
             p.token(kind),
