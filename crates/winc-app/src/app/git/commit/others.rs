@@ -340,28 +340,27 @@ impl App {
         let mut listed = false;
         let mut any_active = false;
         for (i, repo) in self.git.repositories.iter().enumerate() {
-            if Some(repo.as_path()) == root {
-                listed = true;
-                let active = self.current_active();
-                any_active |= active;
-                let into = if active || !grouped {
-                    &mut rows
-                } else {
-                    &mut quiet
-                };
-                into.push(OtherRow::Current);
-                continue;
-            }
-            let status = summaries.get(repo);
+            let current = Some(repo.as_path()) == root;
+            listed |= current;
+            let status = if current {
+                self.git.status.as_ref()
+            } else {
+                summaries.get(repo)
+            };
             let active = status.is_some_and(status_active);
             any_active |= active;
-            let Some(status) = status.filter(|status| !status.entries.is_empty()) else {
-                let into = if active || !grouped {
-                    &mut rows
+            // 当前仓库的文件在标题下另行绘制。其余仓库只有存在更改时才在这里展开。
+            let Some(status) = status.filter(|s| !current && !s.entries.is_empty()) else {
+                let row = if current {
+                    OtherRow::Current
                 } else {
-                    &mut quiet
+                    OtherRow::Quiet(i)
                 };
-                into.push(OtherRow::Quiet(i));
+                if grouped && !active {
+                    quiet.push(row);
+                } else {
+                    rows.push(row);
+                }
                 continue;
             };
             rows.push(OtherRow::Repository(i));

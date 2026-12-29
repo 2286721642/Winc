@@ -402,6 +402,7 @@ git-push-rejected = 推送被拒绝，上游有 { $count } 个新提交
 git-push-rejected-detail = 选择如何与本地提交合在一起，完成后会重新推送。
 git-push-rejected-rebase = 变基
 git-push-rejected-merge = 合并
+git-push-remote-changed = 远程仓库地址已更改，请重新确认推送目标
 git-force-push-to-confirm = 要强制推送到「{ $remote }/{ $target }」吗？
 git-force-push-to-confirm-detail =
     将用「{ $source }」覆盖远程分支，可能丢失远程独有的提交。
