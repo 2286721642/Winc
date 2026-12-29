@@ -619,6 +619,16 @@ impl App {
     ///
     /// `App` 的实际焦点只在这里改写，绘制后台窗格时临时隐藏。
     pub(in crate::app) fn set_focus(&mut self, focus: Focus) {
+        // 用户回到正文后可重新选中同一段文字，查找条不再负责收起这段选区。
+        if focus == Focus::Editor
+            && self.bars.find.selected_match.is_some()
+            && self
+                .editor
+                .active()
+                .is_some_and(|doc| self.bars.search.is_for(doc))
+        {
+            self.bars.find.selected_match = None;
+        }
         self.focus = focus;
         self.settle_focus();
     }

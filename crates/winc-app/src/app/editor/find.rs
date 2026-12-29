@@ -389,6 +389,7 @@ impl App {
         let vim_highlights = self.vim_highlights();
         self.bars.search.set_include_empty_matches(!vim_highlights);
         self.bars.find.pending_jump = None;
+        self.bars.find.selected_match = None;
         self.preview.table_search.clear();
         self.ime.field_preedit.clear();
         self.set_focus(Focus::Editor);
@@ -716,10 +717,31 @@ impl App {
         match found {
             Some((start, end)) if preview => self.select_in_markdown(start, end),
             Some((start, end)) if let Some(side) = side => self.reveal_diff_match(side, start, end),
-            Some((start, end)) => self.reveal_match(start, end),
+            Some((start, end)) => {
+                // 打开查找条时，预填文字可能正是用户自己的选区。
+                if self.bars.find.open
+                    && let Some(doc) = self.editor.active()
+                    && (doc.selection.from(), doc.selection.to()) != (start, end)
+                {
+                    self.bars.find.selected_match =
+                        Some((doc.revision, Selection::new(start, end)));
+                }
+                self.reveal_match(start, end);
+            }
             None if !self.bars.search.is_complete() => {
                 self.bars.find.pending_jump =
                     self.bars.search.document().map(|id| (id, pos, backwards));
+            }
+            None if !preview && side.is_none() && self.bars.search.total_matches() == 0 => {
+                // 搜索结束后只收起查找留下的选区。保留起点，改正查询时仍能找到原处。
+                if let Some((revision, selection)) = self.bars.find.selected_match.take()
+                    && let Some(doc) = self.editor.active_mut()
+                    && doc.revision == revision
+                    && doc.selection == selection
+                    && doc.extra_selections().is_empty()
+                {
+                    doc.selection = Selection::point(selection.from());
+                }
             }
             None => {}
         }
@@ -1067,6 +1089,8 @@ pub struct FindBar {
     pub(in crate::app) filter_key: Option<(FilterKey, bool)>,
     /// 大文件尚未搜索完时等待执行的跳转：（文档，起点位置，是否反向查找），找到下一处匹配后执行。
     pub(in crate::app) pending_jump: Option<(DocumentId, usize, bool)>,
+    /// 当前文档中由查找选中的匹配及其文档版本。
+    pub(in crate::app) selected_match: Option<(u64, Selection)>,
     /// 查找条中的查找输入；内容变化后同步到 `search.query`。
     pub(crate) input: TextField,
     /// 查找条中的替换输入；内容变化后同步到 `search.replacement`。
@@ -1088,6 +1112,7 @@ impl Default for FindBar {
             filter_lines: false,
             filter_key: None,
             pending_jump: None,
+            selected_match: None,
             // 查找、替换文字可以含换行符和制表符：粘贴的多行代码保留换行和缩进，跨行查找和替换。
             input: TextField::multiline().keeping_tabs(),
             replace_input: TextField::multiline().keeping_tabs(),
