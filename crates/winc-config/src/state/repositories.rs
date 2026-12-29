@@ -58,9 +58,36 @@ pub(super) fn repositories_json(repositories: &SessionRepositories) -> Option<Js
 }
 
 /// 序列化分支标识：本地为 `"local:<name>"`，远程为 `"remote:<name>"`。
-pub(super) fn format_branch_key(remote: bool, name: &str) -> String {
-    let prefix = if remote { "remote:" } else { "local:" };
-    format!("{prefix}{name}")
+fn branch_json((remote, name): &(bool, String)) -> Json {
+    let prefix = if *remote { "remote:" } else { "local:" };
+    Json::String(format!("{prefix}{name}"))
+}
+
+/// 按收藏顺序写入每个仓库的分支，跳过没有收藏的仓库。
+pub(super) fn favorite_branches_json(
+    branches: &BTreeMap<PathBuf, Vec<(bool, String)>>,
+) -> Option<Json> {
+    let repos: BTreeMap<_, _> = branches
+        .iter()
+        .filter(|(_, items)| !items.is_empty())
+        .map(|(repo, items)| {
+            let entries = items.iter().map(branch_json).collect();
+            (repo.to_string_lossy().into_owned(), Json::Array(entries))
+        })
+        .collect();
+    (!repos.is_empty()).then_some(Json::Object(repos))
+}
+
+/// 只写入固定了日志主干分支的仓库。
+pub(super) fn log_trunk_branches_json(
+    branches: &BTreeMap<PathBuf, (bool, String)>,
+) -> Option<Json> {
+    let repos: BTreeMap<_, _> = branches
+        .iter()
+        .filter(|(_, (_, name))| !name.is_empty())
+        .map(|(repo, branch)| (repo.to_string_lossy().into_owned(), branch_json(branch)))
+        .collect();
+    (!repos.is_empty()).then_some(Json::Object(repos))
 }
 
 /// 解析 `"local:<name>"` 或 `"remote:<name>"` 分支标识；为空或格式不符时返回 `None`。

@@ -1207,6 +1207,7 @@ impl App {
                 }
             }
             MenuCommand::FindReferences => self.find_references(),
+            MenuCommand::CallHierarchy => self.show_call_hierarchy(),
             MenuCommand::FindInFiles => {
                 self.run_action(Action::FindInFiles);
             }

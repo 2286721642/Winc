@@ -371,12 +371,44 @@ pub struct Session {
     pub repositories: SessionRepositories,
     /// 辅助栏；没有辅助标签时为 `None`。
     pub aux: Option<AuxSession>,
+    /// 侧栏全局搜索的文件筛选条件与选项；全为默认值时为 `None`。
+    pub search: Option<SearchSession>,
     /// `tabs` 中以插件的文件页面打开的标签。
     pub page_tabs: Vec<file_pages::PageTab>,
     /// 工作区外经 LSP 导航打开的文件及其借用的来源工作区根目录。
     pub lsp_origins: Vec<(PathBuf, PathBuf)>,
     /// 该目录中最近打开过的文件（含已关闭文件），按最近优先排列，供 `⌘E` / `⌘P` 跨重启使用。
     pub recent_files: Vec<PathBuf>,
+}
+
+/// 现场里侧栏全局搜索的文件筛选条件与选项。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SearchSession {
+    /// 「包含」文件筛选的文字。
+    pub include: String,
+    /// 「排除」文件筛选的文字。
+    pub exclude: String,
+    /// 在多根项目中从文件树查找时所选的根。
+    pub mask_root: Option<PathBuf>,
+    /// 是否暂不应用「包含」里的文件掩码。
+    pub mask_off: bool,
+    /// 是否也搜索被忽略的文件。
+    pub include_ignored: bool,
+    /// 是否只在打开的文件中搜索。
+    pub open_only: bool,
+    /// 「包含」「排除」筛选行是否展开。
+    pub details_open: bool,
+}
+
+impl SearchSession {
+    /// 所有筛选条件和选项是否都处于默认空状态。
+    pub fn is_empty(&self) -> bool {
+        self.include.is_empty()
+            && self.exclude.is_empty()
+            && !self.include_ignored
+            && !self.open_only
+            && !self.details_open
+    }
 }
 
 /// 现场里的终端面板：各标签的工作目录（按标签栏中的顺序）、正在看的标签、面板开着没有。
@@ -887,34 +919,11 @@ impl State {
                 Json::Array(self.sign_off_repos.iter().map(path).collect()),
             ));
         }
-        if !self.favorite_branches.is_empty() {
-            let repos: BTreeMap<String, Json> = (self.favorite_branches.iter())
-                .filter(|(_, items)| !items.is_empty())
-                .map(|(repo, items)| {
-                    let entries = items
-                        .iter()
-                        .map(|(remote, name)| Json::String(format_branch_key(*remote, name)))
-                        .collect();
-                    (repo.to_string_lossy().into_owned(), Json::Array(entries))
-                })
-                .collect();
-            if !repos.is_empty() {
-                fields.push(("favoriteBranches", Json::Object(repos)));
-            }
+        if let Some(json) = repositories::favorite_branches_json(&self.favorite_branches) {
+            fields.push(("favoriteBranches", json));
         }
-        if !self.log_trunk_branches.is_empty() {
-            let repos: BTreeMap<String, Json> = (self.log_trunk_branches.iter())
-                .filter(|(_, (_, name))| !name.is_empty())
-                .map(|(repo, (remote, name))| {
-                    (
-                        repo.to_string_lossy().into_owned(),
-                        Json::String(format_branch_key(*remote, name)),
-                    )
-                })
-                .collect();
-            if !repos.is_empty() {
-                fields.push(("logTrunkBranches", Json::Object(repos)));
-            }
+        if let Some(json) = repositories::log_trunk_branches_json(&self.log_trunk_branches) {
+            fields.push(("logTrunkBranches", json));
         }
         if let Some(json) = changelists::changelists_json(&self.changelists) {
             fields.push(("changelists", json));
@@ -1469,7 +1478,7 @@ pub use plugin_updates::PluginUpdate;
 pub use plugins::{ApprovalKey, PluginSource, RegistrySource, RegistryStatus};
 pub use recent::{BADGE_COLORS, MAX_RECENT, MAX_RECENT_FILES, RECENT_IN_MENU};
 pub use repositories::SessionRepositories;
-use repositories::{favorite_branches, format_branch_key, log_trunk_branches, repositories_json};
+use repositories::{favorite_branches, log_trunk_branches, repositories_json};
 pub use sections::SessionSection;
 use session::read_session;
 pub use sizes::PanelSizes;
