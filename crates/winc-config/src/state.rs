@@ -206,6 +206,9 @@ pub struct State {
     pub panel_width: Option<f32>,
     /// 插件面板的宽度（逻辑像素），`None` 表示没有调整过。所有窗口共用，下次启动沿用。
     pub plugin_panel_width: Option<f32>,
+    /// 插件面板上次展开时显示的页面（插件标识、页面标识）；`None` 表示关闭状态。所有窗口共用，
+    /// 下次启动沿用。
+    pub plugin_panel_page: Option<(String, String)>,
     /// 调整过的插件收缩栏高度（逻辑像素）。所有窗口和目录共用，下次启动沿用。
     pub section_heights: BTreeMap<SessionSection, f32>,
     /// 大纲和终端面板的大小。
@@ -718,6 +721,14 @@ impl State {
             .unwrap_or(false);
         state.panel_width = widths::read(root, "panelWidth");
         state.plugin_panel_width = widths::read(root, "pluginPanelWidth");
+        state.plugin_panel_page = root
+            .get("pluginPanelPage")
+            .and_then(Json::as_array)
+            .and_then(|items| {
+                let plugin = items.first()?.as_str()?.to_owned();
+                let page = items.get(1)?.as_str()?.to_owned();
+                (!plugin.is_empty() && !page.is_empty()).then_some((plugin, page))
+            });
         state.section_heights = sections::read_heights(root.get("sectionHeights"));
         state.panel_sizes = PanelSizes::read(root);
         state.window = root
@@ -986,6 +997,15 @@ impl State {
         }
         fields.extend(widths::json("panelWidth", self.panel_width));
         fields.extend(widths::json("pluginPanelWidth", self.plugin_panel_width));
+        if let Some((plugin, page)) = &self.plugin_panel_page {
+            fields.push((
+                "pluginPanelPage",
+                Json::Array(vec![
+                    Json::String(plugin.clone()),
+                    Json::String(page.clone()),
+                ]),
+            ));
+        }
         if !self.section_heights.is_empty() {
             let heights = sections::heights_json(&self.section_heights);
             fields.push(("sectionHeights", heights));

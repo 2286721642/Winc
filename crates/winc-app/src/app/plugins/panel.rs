@@ -28,6 +28,8 @@ pub(crate) struct PanelState {
     page: Option<(String, String)>,
     /// 最近一次排版（放置终端与大纲之前）窗口是否放得下面板。
     fits: Option<bool>,
+    /// 是否已完成启动恢复（或用户已显式开关过面板），避免收起后被重复自动展开。
+    restored: bool,
 }
 
 impl App {
@@ -100,6 +102,11 @@ impl App {
     pub(in crate::app) fn remember_plugin_panel_width(&mut self) {
         let width = self.plugin_panel_width().round();
         self.update_state(move |state| state.plugin_panel_width = Some(width));
+    }
+
+    /// 把面板当前展开的页面（或关闭状态 `None`）记进状态文件，下次启动自动恢复。
+    fn remember_plugin_panel_page(&mut self, page: Option<(String, String)>) {
+        self.update_state(move |state| state.plugin_panel_page = page);
     }
 
     /// 改用状态文件里记下的宽度。
@@ -240,7 +247,11 @@ impl App {
                     .is_some_and(|(p, n)| p == plugin && n == page)
         });
         if shown {
+            if let Some(plugins) = self.plugins.as_mut() {
+                plugins.pages.panel.restored = true;
+            }
             self.set_plugin_panel_open(false);
+            self.remember_plugin_panel_page(None);
         } else {
             self.show_plugin_panel_page(plugin, page);
         }
@@ -270,8 +281,10 @@ impl App {
         }
         if let Some(plugins) = self.plugins.as_mut() {
             plugins.pages.panel.page = Some((plugin.to_owned(), page.to_owned()));
+            plugins.pages.panel.restored = true;
         }
         self.set_plugin_panel_open(true);
+        self.remember_plugin_panel_page(Some((plugin.to_owned(), page.to_owned())));
         let fits = self.plugin_panel().and_then(|panel| panel.fits).unwrap_or(
             self.layout.plugin_panel.w > 0.0
                 || self.layout.editor.w - crate::app::terminal::EDITOR_MIN_WIDTH - ISLAND_GAP
@@ -315,7 +328,8 @@ impl App {
         self.on_key_docked_page(self.shown_panel_page(), event);
     }
 
-    /// 插件提供的页面变了：面板里的页面不再声明放在面板中时，去掉它并收起面板。
+    /// 插件提供的页面变了：面板里的页面不再声明放在面板中时，去掉它并收起面板；
+    /// 启动阶段若上次关闭前有展开的面板页面且已加载就绪，则自动恢复展开。
     pub(in crate::app) fn panel_pages_changed(&mut self) {
         let Some(plugins) = self.plugins.as_ref() else {
             return;
@@ -324,22 +338,42 @@ impl App {
             .filter(|page| page.panel && !self.code_page_in_panel(&page.plugin, &page.page))
             .map(|page| page.doc)
             .collect();
-        if gone.is_empty() {
-            return;
-        }
-        let shown = self.plugin_panel().and_then(|panel| panel.page.clone());
-        let shown_gone = shown
-            .as_ref()
-            .is_some_and(|(plugin, page)| !self.code_page_in_panel(plugin, page));
-        if shown_gone {
-            self.set_plugin_panel_open(false);
-            if let Some(plugins) = self.plugins.as_mut() {
-                plugins.pages.panel.page = None;
+        if !gone.is_empty() {
+            let shown = self.plugin_panel().and_then(|panel| panel.page.clone());
+            let shown_gone = shown
+                .as_ref()
+                .is_some_and(|(plugin, page)| !self.code_page_in_panel(plugin, page));
+            if shown_gone {
+                self.set_plugin_panel_open(false);
+                if let Some(plugins) = self.plugins.as_mut() {
+                    plugins.pages.panel.page = None;
+                }
+            }
+            for doc in gone {
+                self.forget_plugin_page(doc);
             }
         }
-        for doc in gone {
-            self.forget_plugin_page(doc);
+        self.restore_plugin_panel_page();
+    }
+
+    /// 首次加载完插件后，恢复上次关闭 Winc 前展开的右侧插件面板页面。
+    fn restore_plugin_panel_page(&mut self) {
+        let already = self
+            .plugin_panel()
+            .is_none_or(|panel| panel.restored || panel.open);
+        if already {
+            return;
         }
+        let Some((plugin, page)) = self.state.plugin_panel_page.clone() else {
+            return;
+        };
+        if !self.code_page_in_panel(&plugin, &page) {
+            return;
+        }
+        if let Some(plugins) = self.plugins.as_mut() {
+            plugins.pages.panel.restored = true;
+        }
+        self.show_plugin_panel_page(&plugin, &page);
     }
 }
 
@@ -386,5 +420,33 @@ mod tests {
         app.show_plugin_panel_page(ID, "chat");
         assert_eq!(app.layout.plugin_panel, Rect::default());
         assert_eq!(app.focus, Focus::Editor);
+    }
+
+    #[test]
+    fn remembers_and_restores_plugin_panel_page() {
+        let mut app = app_with_panel_page();
+        app.show_plugin_panel_page(ID, "chat");
+        assert_eq!(
+            app.state.plugin_panel_page,
+            Some((ID.to_owned(), "chat".to_owned()))
+        );
+
+        app.toggle_plugin_panel_page(ID, "chat");
+        assert!(!app.plugin_panel_open());
+        assert_eq!(app.state.plugin_panel_page, None);
+
+        let mut fresh = app_with_panel_page();
+        fresh.state.plugin_panel_page = Some((ID.to_owned(), "chat".to_owned()));
+        fresh.panel_pages_changed();
+        assert!(fresh.plugin_panel_open());
+        assert_eq!(
+            fresh.plugin_panel().and_then(|p| p.page.as_ref()),
+            Some(&(ID.to_owned(), "chat".to_owned()))
+        );
+
+        let mut missing = app_with_panel_page();
+        missing.state.plugin_panel_page = Some(("unknown.plugin".to_owned(), "chat".to_owned()));
+        missing.panel_pages_changed();
+        assert!(!missing.plugin_panel_open());
     }
 }
