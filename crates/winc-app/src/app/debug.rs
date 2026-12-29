@@ -26,7 +26,7 @@ use crate::app::plugins::{official_debugger, official_debuggers};
 
 pub(crate) use draft::{Added, Draft, Drafted};
 pub(crate) use launch::Adapter;
-use launch::{host_text, launch_arguments, project_root};
+use launch::{host_platform, host_text, launch_arguments, project_root, uses};
 pub(crate) use panel::{CONSOLE_PAD, DebugHit, DebugPanel, PANE_PAD, PANE_TITLE};
 pub(crate) use session::{Node, Row, State};
 use session::{Session, debuggee_tab};
@@ -660,13 +660,20 @@ impl App {
             return;
         };
         adapter.interpreter = Arc::default();
-        let Some(arguments) = launch_arguments(&adapter, &entry, terminal) else {
+        let declared = Arc::clone(&adapter.declared);
+        let console =
+            (declared.terminal_on(host_platform(&entry.folder))).filter(|_| !entry.config.attach);
+        let device = console
+            .is_some_and(|console| console.values().any(|value| uses(value, &["${terminal}"])));
+        // 参数不含设备路径时由适配器请求在终端中启动程序。
+        let path = terminal.or((!device).then_some(""));
+        let used = console.zip(path);
+        let Some(arguments) = launch_arguments(&adapter, &entry, used) else {
             self.notify(NoticeKind::Info, t!("debug-no-file"));
             return;
         };
-        if terminal.is_none()
-            && !entry.config.attach
-            && !adapter.declared.terminal.is_empty()
+        if device
+            && terminal.is_none()
             && self.hold_debug_terminal(&entry.folder, debuggee_tab(&entry))
         {
             let name = debuggee_tab(&entry);
@@ -677,7 +684,12 @@ impl App {
             Ok(client) => {
                 self.debug.console.clear();
                 self.set_debug_scroll(winc_layout::DebugPane::Console, 0.0);
+                let plain = (used.is_some() && !device)
+                    .then(|| launch_arguments(&adapter, &entry, None))
+                    .flatten()
+                    .filter(|plain| *plain != arguments);
                 let mut session = Session::new(client, entry, adapter, arguments);
+                session.plain = plain;
                 session.held = terminal.is_some();
                 session.terminal = session.held;
                 self.debug.sessions = vec![session];

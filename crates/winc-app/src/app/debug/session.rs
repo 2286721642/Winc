@@ -86,6 +86,8 @@ pub(super) struct Session {
     adapter: Adapter,
     /// 启动请求的参数。
     arguments: String,
+    /// 不含终端参数的启动参数，适配器不支持在终端中启动程序时以它重新启动。
+    pub plain: Option<String>,
     capabilities: Capabilities,
     /// 适配器是否应答过初始化：没有时多半没有安装。
     ready: bool,
@@ -157,6 +159,7 @@ impl Session {
             entry,
             adapter,
             arguments,
+            plain: None,
             capabilities: Capabilities::default(),
             ready: false,
             state: State::Starting,
@@ -649,6 +652,17 @@ impl App {
                     self.debug.note(&error, true);
                     self.close_child_session(at);
                 } else if session.state != State::Ending {
+                    if let Some(plain) = session.plain.take().filter(|_| session.ready) {
+                        let (entry, adapter) = (session.entry.clone(), session.adapter.clone());
+                        if let Ok(client) = self.connect_debugger(&adapter, &entry) {
+                            self.stop_debuggee();
+                            self.debug.console.clear();
+                            let session = Session::new(client, entry, adapter, plain);
+                            self.debug.sessions = vec![session];
+                            self.debug.focus = 0;
+                            return;
+                        }
+                    }
                     self.report_debug_failure(&error);
                     self.end_debugging();
                 }

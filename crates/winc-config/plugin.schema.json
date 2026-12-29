@@ -2858,8 +2858,23 @@
           "type": "object"
         },
         "terminalArguments": {
-          "description": "Launch arguments that connect the debugged program to a terminal. When they are given, Winc first opens a terminal tab on the host of the project, and ${terminal} in the texts is the path of its device. A list is added in front of the list of the same name from the plugin or the debug configuration, other values only fill in missing arguments. Not used for attach requests and on Windows hosts.",
-          "type": "object"
+          "description": "Launch arguments that connect the debugged program to a terminal, by system: macos, linux, windows and default, which applies to systems without their own. When the texts contain ${terminal}, Winc first opens a terminal tab on the host of the project, and ${terminal} is the path of its device. Windows has no such path, so arguments with ${terminal} are not used there. Without ${terminal} the arguments are expected to make the adapter ask for a terminal itself, and when the adapter refuses to launch, Winc starts it once more without them. A list is added in front of the list of the same name from the plugin or the debug configuration, other values only fill in missing arguments. Not used for attach requests.",
+          "type": "object",
+          "properties": {
+            "macos": {
+              "type": "object"
+            },
+            "linux": {
+              "type": "object"
+            },
+            "windows": {
+              "type": "object"
+            },
+            "default": {
+              "type": "object"
+            }
+          },
+          "additionalProperties": false
         },
         "envFormat": {
           "description": "Form of the env argument the adapter expects: object keeps names and values as written in the debug configuration, list sends an array of NAME=value texts. The default is object.",
