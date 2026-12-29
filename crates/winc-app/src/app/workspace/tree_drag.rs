@@ -1,5 +1,6 @@
-//! 在文件树中拖动文件或目录，移入其他目录（按着 `⌥` 松开时复制，不同主机之间总是复制）；拖到
-//! 另一个窗口上时由该窗口标出落点并放下；拖出到其他位置时交给系统的拖放，放进其他程序时复制。
+//! 在文件树中拖动文件或目录，移入其他目录（按着 `⌥` 松开时复制，不同主机之间总是复制），拖到
+//! 编辑区时打开文件，拖到另一个窗口上时由该窗口标出落点并放下，拖出到其他位置时交给系统的拖放，
+//! 放进其他程序时复制。
 //!
 //! 从系统文件管理器等来源、从另一个窗口拖入窗口的文件和目录见 `file_drop.rs`。
 
@@ -54,6 +55,8 @@ pub struct TreeDrag {
     /// 放置没有效果时为 `None`：目标在某个被拖项自身或其子目录内、被拖项都已在目标目录中，
     /// 或鼠标在文件树之外。
     pub target: Option<PathBuf>,
+    /// 此刻松开会打开文件的位置，不在编辑区上时为 `None`。
+    pub(crate) open: Option<DropZone>,
     /// 正在重排的附加顶层目录在 `Workspace::extra_folders` 中的下标；普通文件/目录拖动时为 `None`。
     pub folder_reorder: Option<usize>,
     /// 顶层目录重排时的落点：`(extra 插入下标, 文件树插入横线的行槽位)`；无变化或在树外时为 `None`。
@@ -92,6 +95,7 @@ impl TreeDrag {
             sticky: None,
             keep: false,
             target: None,
+            open: None,
             folder_reorder,
             folder_insert: None,
             resting: None,
@@ -150,6 +154,7 @@ impl App {
         if over.is_some() {
             if let Some(drag) = &mut self.panels.tree.drag {
                 drag.target = None;
+                drag.open = None;
                 drag.resting = None;
             }
             self.request_redraw();
@@ -159,6 +164,7 @@ impl App {
             return;
         }
         let target = self.drop_target(&paths, x, y, self.pointer.modifiers.alt_key());
+        let open = self.tree_open_zone(&paths, x, y);
         // 只有鼠标所在行是收起的目录、且该目录正是当前放置目标时才计时；停留的目录改变时重新计时。
         let collapsed = self
             .tree_row_at(y)
@@ -171,6 +177,7 @@ impl App {
             return;
         };
         drag.target = target;
+        drag.open = open;
         if collapsed.as_ref() != drag.resting.as_ref().map(|(path, _)| path) {
             drag.resting = collapsed.map(|path| (path, Instant::now()));
         }
@@ -232,6 +239,14 @@ impl App {
             // 终端面板中没有终端的位置：不处理。
         } else if self.drop_paths_on_markdown(&drag.paths, x, y) {
             // 拖进 Markdown 编辑区：已在落点处插入相对路径引用，不移动文件。
+        } else if let Some(zone) = self.tree_open_zone(&drag.paths, x, y) {
+            // 拖进编辑区的其他位置：打开其中的文件，不移动文件。
+            self.panes.dropped_into = None;
+            for path in &drag.paths {
+                if self.is_tree_file(path) {
+                    self.open_dropped(path, &zone);
+                }
+            }
         } else if self.pointer.modifiers.alt_key() {
             // 按着 `⌥` 松开：复制。松开前才按下 `⌥` 时放置目标没有按复制计算过，这里重新计算。
             if let Some(dir) = self.drop_target(&drag.paths, x, y, true) {
@@ -242,6 +257,26 @@ impl App {
         }
         self.refresh_pointer_hover();
         self.request_redraw();
+    }
+
+    /// 返回在 (`x`, `y`) 处松开时打开 `paths` 中文件的位置。不在编辑区上、落在终端、插件页面或
+    /// 接收路径引用的 Markdown 文档上，以及拖动的都是目录时返回 `None`。
+    fn tree_open_zone(&self, paths: &[PathBuf], x: f32, y: f32) -> Option<DropZone> {
+        let zone = self.drop_zone(x, y);
+        let opens = matches!(zone, DropZone::Open(_))
+            && self.editor_card().contains(x, y)
+            && self.terminal_drop_group(x, y).is_none()
+            && self.markdown_drop_pos(x, y).is_none()
+            && paths.iter().any(|path| self.is_tree_file(path));
+        opens.then_some(zone)
+    }
+
+    /// `path` 是否是文件树中的一个文件。
+    fn is_tree_file(&self, path: &Path) -> bool {
+        let Some(ws) = &self.editor.workspace else {
+            return false;
+        };
+        (ws.row_of(path)).is_some_and(|row| ws.rows()[row].kind == EntryKind::File)
     }
 
     /// 把拖出窗口的 `paths` 交给系统的拖放，交出后结束窗口内的拖动；返回是否已交出。
@@ -668,39 +703,45 @@ impl App {
         self.relayout();
         self.request_redraw();
     }
-    /// 将从文件树拖到 Markdown 编辑区（源码或可编辑预览）的文件在落点处插入相对路径引用：
-    /// 图片生成 `![name](rel/path)`，其他文件生成 `[filename](rel/path)`，忽略目录。
-    fn drop_paths_on_markdown(&mut self, paths: &[PathBuf], x: f32, y: f32) -> bool {
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
+
+    /// 从文件树拖来的文件在 (`x`, `y`) 处松开时插入路径引用的位置，当前文档不是可编辑的
+    /// Markdown 或落点不在它的内容上时返回 `None`。
+    fn markdown_drop_pos(&self, x: f32, y: f32) -> Option<usize> {
+        let doc = self.editor.active()?;
         if doc.preview_kind() != Some(winc_editor::PreviewKind::Markdown)
             || doc.is_locked()
             || doc.diff.is_some()
             || doc.terminal
             || doc.hex.is_some()
         {
-            return false;
+            return None;
         }
-        let live = self.markdown_live();
-        let drop_pos = if live {
+        let pos = if self.markdown_live() {
             if !self.preview.markdown.area.contains(x, y) {
-                return false;
+                return None;
             }
             let byte = crate::app::preview::markdown::laid::source_at(self, x, y);
-            let fallback = doc.selection.head;
             byte.and_then(|b| {
                 doc.text()
                     .rope()
                     .map(|rope| rope.byte_to_char(b.min(rope.len_bytes())))
             })
-            .unwrap_or(fallback)
         } else if self.layout.editor.contains(x, y) {
-            self.pos_at(x, y).unwrap_or(doc.selection.head)
+            self.pos_at(x, y)
         } else {
+            return None;
+        };
+        Some(pos.unwrap_or(doc.selection.head))
+    }
+
+    /// 将从文件树拖到 Markdown 编辑区（源码或可编辑预览）的文件在落点处插入相对路径引用：
+    /// 图片生成 `![name](rel/path)`，其他文件生成 `[filename](rel/path)`，忽略目录。
+    fn drop_paths_on_markdown(&mut self, paths: &[PathBuf], x: f32, y: f32) -> bool {
+        let Some(drop_pos) = self.markdown_drop_pos(x, y) else {
             return false;
         };
-        let doc_path = doc.path.clone();
+        let live = self.markdown_live();
+        let doc_path = self.editor.active().and_then(|doc| doc.path.clone());
         let root = doc_path
             .as_deref()
             .and_then(|p| self.editor.folder_of(p))
