@@ -4,6 +4,7 @@
 //! 区域。跳转条只解析行号和列号。
 
 use winc_editor::goto::{self, TargetPos};
+use winc_editor::literal_query;
 use winc_i18n::t;
 
 use super::*;
@@ -161,6 +162,7 @@ impl App {
             self.bars.search.query.clear();
         } else if let Some((seed, from)) = self.find_seed() {
             start = from;
+            let seed = literal_query(seed, self.bars.search.regex);
             // 被替换的旧查找内容记入历史，按 `↑` 可以恢复。
             self.bars.find.input.remember();
             self.bars.find.input.set_text(&seed);
@@ -197,11 +199,12 @@ impl App {
 
     /// 返回在文件中查找（侧栏或对话框）时预填的内容：焦点在编辑区或它的查找条上时同
     /// [`Self::search_seed`]；焦点在文件树、终端等别处时为 `None`，编辑区里的光标与这次查找
-    /// 无关，查询沿用上一次的。
-    pub(in crate::app) fn files_search_seed(&self) -> Option<String> {
+    /// 无关，查询沿用上一次的。`regex` 表示这次查找是否按正则表达式匹配。
+    pub(in crate::app) fn files_search_seed(&self, regex: bool) -> Option<String> {
         matches!(self.focus, Focus::Editor | Focus::Search | Focus::Replace)
             .then(|| self.search_seed())
             .flatten()
+            .map(|seed| literal_query(seed, regex))
     }
 
     /// 返回打开查找时预填的内容：选区的文字，没有选区时取光标所在的词；不适合预填时返回 `None`。
@@ -295,6 +298,7 @@ impl App {
         if self.bars.search.query.is_empty()
             && let Some(seed) = self.search_seed()
         {
+            let seed = literal_query(seed, self.bars.search.regex);
             self.bars.find.input.set_text(&seed);
             self.bars.search.query = seed;
         }
