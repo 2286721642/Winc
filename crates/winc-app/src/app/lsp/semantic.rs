@@ -16,12 +16,12 @@ use winc_syntax::{Token, TokenKind};
 use super::features::{Feature, Lane};
 use super::*;
 
-/// 等待可见范围稳定的时间（毫秒，70）。
+/// 等待可见范围稳定的时间（毫秒，70）。刚显示的文档不等待。
 ///
 /// 滚动期间合并范围变化，让屏幕上新出现的文字尽快着色。
 const RANGE_DELAY: Duration = Duration::from_millis(70);
 
-/// 编辑后等待请求全文语义标记的时长（毫秒，180）。
+/// 编辑后等待请求全文语义标记的时长（毫秒，180）。刚显示的文档不等待。
 ///
 /// 避免连续键入时反复重新分析全文，等待期间可先请求可见范围。
 const FULL_DELAY: Duration = Duration::from_millis(180);
@@ -224,17 +224,20 @@ impl App {
         let has_full = (entry.and_then(|entry| entry.full.as_ref()))
             .is_some_and(|cache| cache.revision == source.1);
         let stale = entry.is_some_and(|entry| entry.stale);
+        // 服务器可能连续要求刷新，已过期的标记仍要等待。
+        let shown = !stale && state.source.is_none_or(|(id, _)| id != source.0);
+        let after = |delay| if shown { now } else { now + delay };
         let viewport_changed = state.visible != visible || changed;
         if changed {
             state.source = Some(source);
             state.full_failures = 0;
-            state.full_due = (full && (!has_full || stale)).then_some(now + FULL_DELAY);
+            state.full_due = (full && (!has_full || stale)).then_some(after(FULL_DELAY));
             self.cancel_lsp(Lane::SemanticFull);
         }
         if viewport_changed {
             self.lsp.semantic.visible = visible.clone();
             self.lsp.semantic.range_due =
-                (supports_range && !has_full).then_some(now + RANGE_DELAY);
+                (supports_range && !has_full).then_some(after(RANGE_DELAY));
             self.cancel_lsp(Lane::SemanticRange);
         }
         if self.lsp.semantic.range_due.is_some_and(|due| now >= due) {
