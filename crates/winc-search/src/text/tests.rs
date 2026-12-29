@@ -90,14 +90,20 @@ fn streaming_detection_matches_whole_file_at_character_boundaries() {
     damaged.extend_from_slice(b"a\xffb");
     let mut mostly = vec![0xff; 16];
     mostly.extend_from_slice("中".repeat(DETECT_SAMPLE).as_bytes());
-    for bytes in [unmarked, broken_wide, utf8, damaged, mostly] {
+    // 最后 8 个双字节字符恰好达到只读阈值，第一个字符跨块。
+    let mut boundary = vec![b'a'; DETECT_SAMPLE - 2];
+    boundary.push(0x80);
+    boundary.extend_from_slice("é".repeat(8).as_bytes());
+    assert!(decode(&boundary).lossy());
+    for bytes in [unmarked, broken_wide, utf8, damaged, mostly, boundary] {
         file.set_len(0).unwrap();
         file.rewind().unwrap();
         file.write_all(&bytes).unwrap();
         let expected = decode(&bytes);
         let handle = file.try_clone().unwrap().into();
         let dir = std::env::temp_dir();
-        let result = decode_file(&handle, bytes.len() as u64, None, &dir, &|| Ok(())).unwrap();
+        let result =
+            decode_file(&handle, bytes.len() as u64, None, false, &dir, &|| Ok(())).unwrap();
         assert_eq!(result.encoding, expected.encoding);
         let text = match result.copy {
             Some(mut copy) => {
