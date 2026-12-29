@@ -974,6 +974,7 @@ impl App {
         self.activate_editor_terminal();
         self.note_recent_file();
         self.relayout();
+        self.clamp_text_scroll();
         self.auto_reveal_active();
         self.request_redraw();
     }
@@ -1138,6 +1139,11 @@ impl App {
     ) {
         if let Some(language) = language.or_else(|| self.default_language()) {
             self.editor.choose_active_language(language);
+            if language.id == "markdown"
+                && let Some(index) = self.editor.active
+            {
+                self.editor.apply_default_preview(index);
+            }
         }
         if activate {
             self.set_focus(Focus::Editor);

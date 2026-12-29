@@ -465,6 +465,10 @@ pub enum MenuCommand {
     CompareWithTab(DocumentId),
     /// 设置中「添加语言…」菜单的一项，参数为语言在 `winc_syntax::languages()` 中的序号（从 0 起）。
     Language(usize),
+    /// 按语言选择调试器，未指定时跟随插件。
+    Debugger(Option<&'static str>),
+    /// 为当前语言添加自定义适配器。
+    AddDebugAdapter,
     /// 设置中「排除的语言」菜单的一项：切换某种语言保存时是否跳过格式化和修复，
     /// 参数为语言序号（从 0 起）。
     SkipOnSave(usize),
@@ -493,6 +497,8 @@ pub enum MenuCommand {
     /// 设置中「拉取方式」菜单的一项，参数为 [`PullMode::ALL`](winc_config::PullMode::ALL) 中的
     /// 序号（从 0 起）。
     PullMode(usize),
+    /// 语言服务器或调试是否启用，`None` 由已有插件与配置决定。
+    ToolMode(Option<bool>),
     /// 设置中「接口协议」菜单的一项，参数为 [`AiProtocol::ALL`](winc_config::AiProtocol::ALL)
     /// 中的序号（从 0 起）。
     AiProtocol(usize),
@@ -542,6 +548,8 @@ pub enum MenuCommand {
     /// 设置中「背景显示方式」菜单的一项，参数为
     /// [`BackgroundFit::ALL`](winc_config::BackgroundFit::ALL) 中的序号（从 0 起）。
     BackgroundFit(usize),
+    /// Markdown 默认视图，`None` 表示记住上次选择。
+    MarkdownDefaultView(Option<winc_config::MarkdownView>),
     /// [`TextWidth::ALL`](winc_config::TextWidth::ALL) 中的序号（从 0 起）。
     TextWidth(usize),
     /// 分栏时预览所在的位置。
@@ -814,6 +822,8 @@ pub enum MenuCommand {
     CommitSortBy(crate::app::CommitSort),
     /// 提交视图：在当前仓库的更改之后列出其他仓库的更改（开着时打勾）。
     CommitAllRepositories,
+    /// 提交视图：列出多个仓库时把没有更改的仓库收在末尾的一组里（开着时打勾）。
+    CommitGroupRepositories,
     /// 提交视图：显示暂存区，列表分出「已暂存的更改」一组（开着时打勾）。
     CommitStagingArea,
     /// 提交视图的「⋯」：展开所有组和目录。
@@ -833,6 +843,8 @@ pub enum MenuCommand {
     /// 「提交 ⌄」（卡片太窄、底行放不下勾选框时）和「上一次提交」的「⋯」：开关「修改上一次
     /// 提交」（开着时打勾）。
     CommitAmend,
+    /// 暂存区布局中是否一并提交其他仓库已暂存的更改。
+    CommitOtherStaged,
     /// 提交按钮的菜单：这个仓库提交时附加签署行（开着时打勾）。
     CommitSignOff,
     /// 提交按钮的菜单：下一次提交不运行钩子（开着时打勾，提交成功后关闭）。
@@ -855,6 +867,8 @@ pub enum MenuCommand {
     CommitRefresh,
     /// 文件树工具栏的「⋯」：折叠所有目录。
     TreeCollapseAll,
+    /// 展开所有目录。
+    TreeExpandAll,
     /// 文件树工具栏的「⋯」：定位当前文件。
     TreeLocate,
     /// 文件树工具栏的「⋯」：显示或隐藏「已打开的编辑器」面板。
@@ -1186,6 +1200,7 @@ fn tree_tool_of(command: MenuCommand) -> Option<TreeTool> {
         MenuCommand::NewFolder => TreeTool::NewFolder,
         MenuCommand::TreeRefresh => TreeTool::Refresh,
         MenuCommand::TreeCollapseAll => TreeTool::CollapseAll,
+        MenuCommand::TreeExpandAll => TreeTool::ExpandAll,
         MenuCommand::TreeLocate => TreeTool::Locate,
         _ => return None,
     })
@@ -1200,11 +1215,12 @@ impl App {
         let mut entries: Vec<MenuEntry> = winc_layout::folded_tools(self.hits.tree_tools.len())
             .iter()
             .map(|&tool| {
-                let command = match tool {
+                let command = match self.tree_tool(tool) {
                     TreeTool::NewFile => MenuCommand::NewFile,
                     TreeTool::NewFolder => MenuCommand::NewFolder,
                     TreeTool::Refresh => MenuCommand::TreeRefresh,
                     TreeTool::CollapseAll => MenuCommand::TreeCollapseAll,
+                    TreeTool::ExpandAll => MenuCommand::TreeExpandAll,
                     TreeTool::Locate => MenuCommand::TreeLocate,
                 };
                 MenuEntry::Item(command, true)

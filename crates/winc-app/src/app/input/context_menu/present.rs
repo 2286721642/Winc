@@ -19,8 +19,10 @@ impl App {
         self.dismiss_tooltip();
         let above = self.overlays.menu_above.take();
         // 提交菜单里的操作都在日志所在的仓库里做：先换到这个仓库，菜单按它的分支列出。
-        if matches!(target, MenuTarget::LogCommit(_) | MenuTarget::LogCommits(_)) {
-            self.follow_log_root();
+        if matches!(target, MenuTarget::LogCommit(_) | MenuTarget::LogCommits(_))
+            && !self.follow_log_root()
+        {
+            return;
         }
         if let MenuTarget::Terminal(id, _) | MenuTarget::TerminalTab(id, _) = &target
             && self.activate_terminal_menu_target(*id).is_none()
@@ -40,13 +42,9 @@ impl App {
                 targets::page_grouped_options(options.len(), groups.as_deref())
             }
             MenuTarget::PluginNotes(menu) => menu.entries(),
-            &MenuTarget::AddLanguage(task) => {
-                let listed = match task {
-                    Task::Format => &self.settings.listed.format,
-                    Task::Fix => &self.settings.listed.fix,
-                };
-                language_menu(self.editor.languages(), task, listed)
-            }
+            &MenuTarget::AddLanguage(task) => self.tool_language_menu(task),
+            MenuTarget::AddDebugLanguage => self.debug_language_menu(),
+            MenuTarget::DebugLanguage(id) => self.debugger_menu(id),
             MenuTarget::InstallPlugin => install_plugin_menu_entries(),
             MenuTarget::Plugin(path) => self.plugin_menu_entries(path),
             MenuTarget::CommunityPlugin(index) => self.community_plugin_menu_entries(*index),
@@ -76,6 +74,10 @@ impl App {
                     **view != winc_config::StartupView::Terminal || self.terminal_enabled()
                 })
                 .map(|(i, _)| MenuEntry::Item(MenuCommand::StartupView(i), true))
+                .collect(),
+            MenuTarget::ToolMode(_) => [None, Some(true), Some(false)]
+                .into_iter()
+                .map(|mode| MenuEntry::Item(MenuCommand::ToolMode(mode), true))
                 .collect(),
             MenuTarget::PullMode => (0..winc_config::PullMode::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::PullMode(i), true))
@@ -120,6 +122,7 @@ impl App {
             MenuTarget::BackgroundImage => background_menu(),
             MenuTarget::CommitPrompt => commit_prompt_menu(self.settings.custom_commit_prompt),
             MenuTarget::BackgroundFit => background_fit_menu(),
+            MenuTarget::MarkdownDefaultView => markdown_default_view_menu(),
             MenuTarget::TextWidth => text_width_menu(),
             MenuTarget::SplitPreviewPosition => (winc_config::SplitPosition::ALL.into_iter())
                 .map(|position| MenuEntry::Item(MenuCommand::SplitPreviewPosition(position), true))
@@ -1294,6 +1297,8 @@ impl App {
                 | MenuTarget::VimClipboard
                 | MenuTarget::VimKey(_)
                 | MenuTarget::OpenWorktree
+                | MenuTarget::DebugLanguage(_)
+                | MenuTarget::ToolMode(_)
                 | MenuTarget::PullMode
                 | MenuTarget::StartupView
                 | MenuTarget::AiProtocol
@@ -1311,6 +1316,7 @@ impl App {
                 | MenuTarget::BackgroundImage
                 | MenuTarget::CommitPrompt
                 | MenuTarget::BackgroundFit
+                | MenuTarget::MarkdownDefaultView
                 | MenuTarget::TextWidth
                 | MenuTarget::SplitPreviewPosition
                 | MenuTarget::OutlinePosition
@@ -1328,9 +1334,10 @@ impl App {
         );
         // 设置中语言、字体等选项的菜单不窄于弹出它的控件。
         let control = match target {
+            MenuTarget::DebugLanguage(id) => Some(Setting::DebugLanguage(id)),
             MenuTarget::Locale => Some(Setting::Language),
             MenuTarget::Whitespace => Some(Setting::RenderWhitespace),
-            MenuTarget::BracketGuides(setting) => Some(setting),
+            MenuTarget::BracketGuides(setting) | MenuTarget::ToolMode(setting) => Some(setting),
             MenuTarget::VimClipboard => Some(Setting::VimClipboard),
             MenuTarget::VimKey(c) => Some(Setting::VimKey(c)),
             MenuTarget::OpenWorktree => Some(Setting::GitOpenWorktree),
@@ -1350,6 +1357,7 @@ impl App {
             MenuTarget::Zoom => Some(Setting::Zoom),
             MenuTarget::BackgroundImage => Some(Setting::BackgroundImage),
             MenuTarget::BackgroundFit => Some(Setting::BackgroundFit),
+            MenuTarget::MarkdownDefaultView => Some(Setting::MarkdownDefaultView),
             MenuTarget::TextWidth => Some(Setting::TextWidth),
             MenuTarget::SplitPreviewPosition => Some(Setting::SplitPreviewPosition),
             MenuTarget::OutlinePosition => Some(Setting::OutlinePosition),
@@ -1394,6 +1402,8 @@ impl App {
         };
         // 日期菜单和其余日志筛选面板一样在窗口内绘制。
         let in_window = matches!(target, MenuTarget::MarkdownBlock(..) | MenuTarget::LogDate);
+        // 右键不一定移动焦点，菜单关闭后不能继续等待之前组合键的第二段。
+        self.cancel_chord();
         self.overlays.context_menu = Some(ContextMenu {
             providers,
             log_root,

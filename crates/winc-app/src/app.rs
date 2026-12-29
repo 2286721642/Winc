@@ -187,8 +187,6 @@ pub enum UserEvent {
     BrowserOpened(std::io::Result<()>, bool),
     /// 后台检查远端终端链接是否为目录的结果。
     TerminalLinkResolved(PathBuf, bool),
-    /// 后台准备远端项目配置文件（`.winc/config.json`）的结果：成功时指示是否为新建，失败时为原因。
-    ProjectConfigReady(PathBuf, Result<bool, String>),
     /// 全局搜索产生了新结果，或已搜索完成。
     Searched,
     /// 要复制或在编辑器中打开的搜索结果已读完原文。
@@ -468,6 +466,10 @@ pub enum UserEvent {
     GitSwitchBranch(winc_editor::git::Branch, bool),
     /// 确认框中确认强制推送当前分支。
     GitForcePush,
+    /// 推送被拒绝后选择了拉取方式，`true` 为变基。拉取后重试这次推送。
+    GitPullAndPush(Arc<winc_editor::git::RejectedPush>, bool),
+    /// 取消拉取，显示原来的推送错误。
+    GitPushCanceled(String),
     /// 确认框中确认推送对话框的强制推送。
     GitForcePushDialog,
     /// 新增 TODO 的确认框：仍然提交（`true`）或取消。
@@ -484,10 +486,8 @@ pub enum UserEvent {
     GitOutput,
     /// 正在进行的克隆报告了新的进度。
     GitProgress,
-    /// 提示框中确认提交已勾选的文件并推送；为 `true` 时提示框说明过要暂存全部更改。
-    GitCommitAndPush(bool),
-    /// 「提交并同步」的提示框确认了；参数同上。
-    GitCommitAndSync(bool),
+    /// 对已列出目标的「提交并推送」或「提交并同步」作出选择。
+    GitCommitPushConfirmed(bool),
     /// 提示框中确认撤销上一次提交。
     GitUndoCommit,
     /// 后台已取得某个文件在 `HEAD` 中的内容（行号栏改动标记的基准）。

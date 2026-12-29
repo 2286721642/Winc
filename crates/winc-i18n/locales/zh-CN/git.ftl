@@ -367,6 +367,8 @@ git-commit-done = 已提交 { $oid }：{ $subject }
 git-commit-failed = 无法提交：{ $error }
 git-commit-done-in = 已在「{ $name }」中提交 { $oid }
 git-commit-failed-in = 无法在「{ $name }」中提交：{ $error }
+git-commit-target-changed = 提交目标已变化，请核对仓库后重新提交
+git-commit-push-only-others = 仅在「{ $names }」中提交并推送 { $count } 个文件。
 git-commit-push-others = 另外推送 { $count } 个仓库：{ $names }
 git-push-others-failed = 当前仓库已推送；其他仓库推送失败：{ $failed }
 git-commit-not-pushed = 已提交，但未推送：另一项 Git 操作正在进行
@@ -398,6 +400,11 @@ git-undo-commit-confirm-button = 撤销提交
 git-force-push-confirm = 要强制推送「{ $branch }」吗？
 git-force-push-confirm-detail = 上游的 { $count } 个提交将被本地改写后的版本替换。若上游已有其他新提交，推送将被拒绝。
 git-force-push-confirm-button = 强制推送
+git-push-rejected = 推送被拒绝，上游有 { $count } 个新提交
+git-push-rejected-detail = 选择如何与本地提交合在一起，完成后会重新推送。
+git-push-rejected-rebase = 变基
+git-push-rejected-merge = 合并
+git-push-remote-changed = 远程仓库地址已更改，请重新确认推送目标
 git-force-push-to-confirm = 要强制推送到「{ $remote }/{ $target }」吗？
 git-force-push-to-confirm-detail =
     将用「{ $source }」覆盖远程分支，可能丢失远程独有的提交。
@@ -441,6 +448,7 @@ git-pull-form-rebase-hint = 本地提交放到拉取的提交之后
 git-pull-form-pulling = 正在拉取…
 git-pull-form-branch-missing = 本地没有这个远程分支，请先获取
 git-commit-stage-all-confirm = 要暂存全部更改并提交吗？
+git-commit-stage-all-in = 要暂存「{ $name }」的全部更改并提交吗？
 git-commit-stage-all-detail = 暂存区为空，将暂存 { $count } 个文件后提交。
 git-commit-stage-all-detail-untracked = 暂存区为空，将暂存 { $count } 个文件（含 { $untracked } 个未跟踪文件）后提交。
 git-commit-stage-all-button = 暂存并提交
@@ -592,6 +600,11 @@ git-branch-picker-remote = 远程
 git-commit-button = 提交
 git-commit-button-files = 提交 { $count } 个文件
 git-commit-button-all = 提交全部
+git-commit-button-all-current = 提交当前仓库全部更改
+git-commit-button-repositories = { $count ->
+    [1] 提交到其他仓库
+   *[other] 提交到 { $count } 个仓库
+}
 git-commit-push-button = 提交并推送…
 git-commit-amend = 修改上次提交
 git-commit-into-fixup = 修正到 { $commit }

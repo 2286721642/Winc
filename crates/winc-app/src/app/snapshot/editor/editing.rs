@@ -243,6 +243,35 @@ fn other_encodings_can_be_reopened_and_saved_from_the_status_bar() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 查找无结果时收起查找条选中的匹配，保留用户在正文中重新选中的同一段文字。
+#[test]
+fn failed_find_clears_only_the_find_bars_selection() {
+    let mut app = blank_app(false);
+    app.new_file();
+    app.run(Command::Insert(" a a".into()));
+    app.select(0, 0);
+    app.open_find(false, false);
+    app.edit_field(|field| field.insert("a"));
+    app.edit_field(|field| field.insert("x"));
+    assert_eq!(app.editor.active().unwrap().selection, Selection::point(1));
+
+    // 查找条仍开着，在正文中查找下一处，再用方向键收起并重新选中它。
+    app.open_search(false);
+    app.set_focus(Focus::Editor);
+    app.find_again(false);
+    app.run(Command::MoveLeft {
+        word: false,
+        extend: false,
+    });
+    app.run(Command::MoveRight {
+        word: false,
+        extend: true,
+    });
+    app.open_search(false);
+    app.edit_field(|field| field.insert("missing"));
+    assert_eq!(app.editor.active().unwrap().selection, Selection::new(3, 4));
+}
+
 #[test]
 fn zero_width_find_advances_after_replace_and_selects_carets() {
     let dir = sample_folder("zero-width-find");
@@ -268,6 +297,30 @@ fn zero_width_find_advances_after_replace_and_selects_carets() {
     let (points, _) = doc.selections();
     assert_eq!(points, [5, 10, 16].map(winc_core::Selection::point));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn unbound_alt_preserves_the_selection_but_altgr_replaces_it() {
+    use crate::app::input::keyboard::EditorKey;
+    use winit::keyboard::{Key, ModifiersState};
+
+    let mut app = App::for_test(Default::default(), Default::default());
+    app.new_file_with_text("keep".into(), None);
+    app.run(Command::SelectAll);
+    let mut type_char = |modifiers, value: &str| {
+        app.pointer.modifiers = modifiers;
+        let event = EditorKey {
+            key: &Key::Character(value.into()),
+            text: Some(value),
+            repeat: false,
+        };
+        app.on_key_editor(&event, false);
+        text(&app)
+    };
+    assert_eq!(type_char(ModifiersState::ALT, "b"), "keep");
+    let altgr = ModifiersState::CONTROL | ModifiersState::ALT;
+    assert_eq!(type_char(altgr, "@"), "@");
 }
 
 #[test]
