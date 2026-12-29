@@ -651,15 +651,14 @@ impl App {
                 grab,
             } => {
                 let track = self.scroll_track();
-                let max = self.max_scroll_line();
-
-                if let Some(thumb) = scrollbar_thumb(track, 0.0, self.content_height())
-                    && let Some(doc) = self.editor.active_mut()
-                {
+                if let Some(thumb) = scrollbar_thumb(track, 0.0, self.content_height()) {
                     let at = scroll_for_thumb(track.y, track.h, thumb.h, y, grab, 1.0);
-                    set_scroll_line(doc, f64::from(at) * max);
+                    let extra =
+                        f64::from(self.find_scroll_room()) / f64::from(self.fonts.line_height);
+                    self.scroll_editor_to_row(
+                        f64::from(at) * (self.max_scroll_line() + extra) - extra,
+                    );
                 }
-
                 self.request_redraw();
             }
             Drag::Scrollbar {
