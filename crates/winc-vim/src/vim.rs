@@ -457,6 +457,7 @@ impl Vim {
 
     /// 回到普通模式并结束未完成的撤销分组；切换文档之前对原文档调用。
     pub fn reset(&mut self, host: &mut impl Host) {
+        self.commit_insert_prefix(host);
         self.parser.reset();
         if self.insert_group {
             host.end_group();

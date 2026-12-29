@@ -78,29 +78,53 @@ fn a_change_and_its_typed_text_undo_together_and_repeat() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn insert_mapping_that_leaves_text_unchanged_keeps_the_file_clean() {
-    let (mut app, dir) = vim_app("vim-insert-mapping-clean", "one\n");
+/// 在插入模式下用 `jk` 退出。
+fn mapped_app(name: &str) -> (App, PathBuf) {
+    let (mut app, dir) = vim_app(name, "one\n");
     app.config.vim_keys = vec![VimMapping {
         mode: VimMapMode::Insert,
         keys: "jk".into(),
         to: "<Esc>".into(),
     }];
     app.vim_apply_config();
+    (app, dir)
+}
 
-    keys(&mut app, "ij");
-    assert_eq!(text(&app), "one\n");
-    keys(&mut app, "k");
+#[test]
+fn insert_mapping_keeps_the_file_clean_and_preserves_redo() {
+    let (mut app, dir) = mapped_app("vim-insert-mapping-clean");
+    keys(&mut app, "iX<Esc>u");
+    keys(&mut app, "ijk");
     assert_eq!(
         (text(&app).as_str(), app.vim_mode()),
         ("one\n", Some(Mode::Normal))
     );
     assert!(!app.editor.active().unwrap().is_dirty());
 
-    // 等待中的 `j` 没有留下可以撤销或重做的记录。
-    keys(&mut app, "u");
-    assert_eq!(text(&app), "one\n");
-    assert!(!app.editor.active().unwrap().is_dirty());
+    keys(&mut app, "<C-r>");
+    assert_eq!(text(&app), "Xone\n");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn pending_insert_is_saved_before_the_selection_changes() {
+    let (mut app, dir) = mapped_app("vim-insert-before-save");
+    keys(&mut app, "ij");
+    app.save_active();
+    app.wait_for_saves();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("vim.txt")).unwrap(),
+        "jone\n"
+    );
+
+    // 再输入一个前缀后全选，超时不能用它替换刚选中的正文。
+    keys(&mut app, "j");
+    assert!(app.run_action(winc_keymap::Action::SelectAll));
+    let _ = app.vim_tick(std::time::Instant::now() + std::time::Duration::from_secs(2));
+    assert_eq!(text(&app), "jjone\n");
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.selection, Selection::new(0, doc.text().end_pos()));
 
     let _ = std::fs::remove_dir_all(dir);
 }

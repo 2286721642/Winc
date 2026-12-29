@@ -1,7 +1,7 @@
 //! 用户的映射：按模式把一串按键换成另一串按键或宿主的命令，不递归。
 //!
 //! 已输入的按键是某条映射的前缀时先保存起来等待后续的按键；宿主在等待超过设定的时间后调用
-//! [`Vim::timeout`]。插入模式下等待中的字符先输入到文本里，映射匹配之后再撤回。
+//! [`Vim::timeout`]。插入模式下前缀不写入文档，避免命中映射时留下多余的撤销记录。
 
 use super::{Shared, Vim};
 use crate::command::Mode;
@@ -87,9 +87,7 @@ impl Vim {
 
     /// 已保存的按键不再等待后续按键，立即处理。
     pub(super) fn map_timeout(&mut self, shared: &mut Shared, host: &mut impl Host) {
-        if !self.mapped.is_empty() {
-            self.map_resolve(shared, host, true);
-        }
+        self.map_resolve(shared, host, true);
     }
 
     /// 处理已保存的按键：能匹配更长的映射且 `expired` 为假时继续等待；否则执行与开头的按键
@@ -100,29 +98,29 @@ impl Vim {
                 self.map_pass(shared, host);
                 continue;
             };
-            let typed = self.mapped.clone();
+            let typed = self.mapped.as_slice();
             let of_mode = || {
                 shared
                     .mappings
                     .iter()
                     .filter(|mapping| mapping.mode == mode)
             };
-            let longer = of_mode().any(|mapping| {
-                mapping.keys.len() > typed.len() && mapping.keys.starts_with(&typed)
-            });
-            if longer && !expired {
+            if !expired
+                && of_mode().any(|mapping| {
+                    mapping.keys.len() > typed.len() && mapping.keys.starts_with(typed)
+                })
+            {
                 return;
             }
             let best = of_mode()
                 .filter(|mapping| typed.starts_with(&mapping.keys))
-                .max_by_key(|mapping| mapping.keys.len())
-                .cloned();
+                .max_by_key(|mapping| mapping.keys.len());
             let Some(mapping) = best else {
                 self.map_pass(shared, host);
                 continue;
             };
             self.mapped.drain(..mapping.keys.len());
-            match mapping.to {
+            match mapping.to.clone() {
                 Mapped::Keys(keys) => {
                     host.begin_group();
                     self.play_now(shared, host, &keys, false);
