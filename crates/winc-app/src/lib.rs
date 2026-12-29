@@ -471,6 +471,9 @@ pub fn run() {
     (app.editor).set_render_controls(app.render_control_characters());
     app.editor.diff_collapse = app.config.diff_collapse_unchanged != Some(false);
     app.editor.diff_indent_heuristic = app.config.diff_indent_heuristic != Some(false);
+    if let Some(session) = standalone {
+        app.restore_standalone_panels(session);
+    }
     app.state = state;
     app.load_changelists_from_state();
     app.vim_restore_history();
@@ -832,7 +835,7 @@ fn set_encoding_region() {
     }
 }
 
-/// 返回启动时要恢复的、上次没有打开目录的窗口中的标签（`State::standalone`）：不带参数启动或
+/// 返回启动时要恢复的无目录窗口现场（`State::standalone`）：不带参数启动或
 /// 打开本机文件时恢复；打开目录、项目、对比与合并、临时打开，或设置中关掉了恢复时返回 `None`。
 pub(crate) fn standalone_at_launch<'a>(
     state: &'a State,

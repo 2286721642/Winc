@@ -419,6 +419,12 @@ impl App {
         self.restore_session_extras(session.as_ref());
     }
 
+    /// 启动时随无目录窗口的标签恢复侧栏及「已打开的编辑器」面板开关。
+    pub(crate) fn restore_standalone_panels(&mut self, session: &Session) {
+        self.panels.sidebar.visible = !session.sidebar_hidden;
+        self.panels.open_editors.visible = session.open_editors;
+    }
+
     /// 恢复会话里的附加状态：LSP 来源映射、工作区最近文件与「已打开的编辑器」面板开关。
     fn restore_session_extras(&mut self, session: Option<&winc_config::Session>) {
         let Some(session) = session else {
@@ -712,8 +718,8 @@ impl App {
         self.remember_session();
     }
 
-    /// 退出时记下没有打开目录的窗口中的标签，下次启动时恢复（见 `State::standalone`）；打开了
-    /// 目录或没有可记的标签时返回 `None`。
+    /// 记下没有打开目录的窗口中的标签与侧栏开关，下次启动时恢复（见 `State::standalone`）。
+    /// 打开了目录或没有可记的标签时返回 `None`。
     ///
     /// 远端主机上的文件不记：启动时恢复它们要先连上主机。`check` 的含义见
     /// [`Self::record_session`]。
@@ -728,6 +734,8 @@ impl App {
             languages: tabs.languages,
             encodings: tabs.encodings,
             page_tabs: tabs.pages,
+            sidebar_hidden: !self.panels.sidebar.visible,
+            open_editors: self.panels.open_editors.visible,
             ..Session::default()
         })
     }
