@@ -544,6 +544,64 @@ impl App {
     }
 }
 
+/// 终端光标换到另一行后，组字文字等待光标停留多久才跟随（100 ms，取自调参）。
+///
+/// 全屏程序重绘状态栏和计时器时光标短暂经过其他行，每次停留不超过几帧。
+const CELL_SETTLE: Duration = Duration::from_millis(100);
+
+/// 终端中组字文字所在的格，不随光标的短暂移动改变。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HeldCell {
+    /// 组字文字起点的行和列。
+    pub at: (u16, u16),
+    /// 光标移到的另一格，以及移到该格的时刻。
+    moved: Option<((u16, u16), Instant)>,
+}
+
+impl App {
+    /// 更新终端中组字文字所在的格，返回下一次需要检查的时刻。
+    ///
+    /// 光标在同一行向后移动（提交的文字回显）时立即跟随，移到别处时停留满 [`CELL_SETTLE`]
+    /// 才跟随。
+    pub(in crate::app) fn hold_terminal_preedit(&mut self, now: Instant) -> Option<Instant> {
+        let cursor = (!self.preedit_at(Focus::Terminal).is_empty())
+            .then(|| self.terminal.tab().map(|tab| tab.cursor))
+            .flatten();
+        let Some(cursor) = cursor else {
+            self.ime.terminal_cell = None;
+            return None;
+        };
+        let cell = (cursor.row, cursor.col);
+        let held = self.ime.terminal_cell.get_or_insert(HeldCell {
+            at: cell,
+            moved: None,
+        });
+        if held.at == cell {
+            held.moved = None;
+            return None;
+        }
+        if cell.0 != held.at.0 || cell.1 < held.at.1 {
+            let since = match held.moved {
+                Some((to, since)) if to == cell => since,
+                _ => {
+                    held.moved = Some((cell, now));
+                    now
+                }
+            };
+            let due = since + CELL_SETTLE;
+            if now < due {
+                return Some(due);
+            }
+        }
+        *held = HeldCell {
+            at: cell,
+            moved: None,
+        };
+        self.request_redraw();
+        None
+    }
+}
+
 /// 输入法的状态：正在组字的文字，以及候选框的定位。
 #[derive(Default)]
 pub struct ImeState {
@@ -562,6 +620,8 @@ pub struct ImeState {
     /// 输入法在组字文字中的光标（字节偏移）。报告的是一段范围时取其终点，要求隐藏光标时
     /// 为 `None`。
     pub(crate) preedit_cursor: Option<usize>,
+    /// 终端中组字文字所在的格。
+    pub(crate) terminal_cell: Option<HeldCell>,
     /// 输入法候选框应出现的位置。
     pub(crate) cursor: Option<cpui_render::Rect>,
     /// 上一次告知窗口的候选区域。
@@ -575,6 +635,7 @@ impl ImeState {
         self.preedit.clear();
         self.field_preedit.clear();
         self.preedit_cursor = None;
+        self.terminal_cell = None;
     }
 
     fn reset_session(&mut self) {
