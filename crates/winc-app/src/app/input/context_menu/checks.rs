@@ -142,6 +142,9 @@ impl App {
         if command == MenuCommand::CommitStagingArea {
             return Some(self.git.commit.staging());
         }
+        if command == MenuCommand::CommitOtherStaged {
+            return Some(self.commit_together());
+        }
         if command == MenuCommand::CommitSignOff {
             return Some(self.commit_signs_off());
         }
