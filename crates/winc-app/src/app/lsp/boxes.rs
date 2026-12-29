@@ -7,14 +7,18 @@ use std::sync::Arc;
 
 use cpui_render::Rect;
 use winc_core::{LineEnding, Lines, Selection};
+use winc_i18n::t;
 use winc_keymap::{Action, Binding, Context, Lookup, Stroke};
-use winc_lsp::Diagnostic;
+use winc_lsp::{Diagnostic, PositionEncoding, Request, RequestError, Response};
 
 use super::card::CardEntry;
-use super::hover::HoverLine;
+use super::features::Feature;
+use super::hover::{HoverLine, name_range};
 use super::*;
 use crate::app::plugins::page_input::HitKind;
-use crate::app::plugins::pages::{CodeDocument, NodeKind, PageField, PageState, PluginPage};
+use crate::app::plugins::pages::{
+    CodeDocument, NodeKind, PageField, PageState, PluginPage, Reveal,
+};
 use crate::app::vim::field::difference;
 
 /// 拼成文档的代码框。
@@ -144,7 +148,7 @@ impl App {
         self.focus == crate::app::Focus::Editor || self.code_box_document().is_some()
     }
 
-    /// 焦点在属于某份文档的代码框中时，按编辑区的键位处理补全的快捷键，返回是否已处理。
+    /// 焦点在属于某份文档的代码框中时，按编辑区的键位处理补全和跳转到定义的快捷键，返回是否已处理。
     pub(in crate::app) fn code_box_shortcut(&mut self, table: &[Binding], stroke: Stroke) -> bool {
         if self.code_box_document().is_none() {
             return false;
@@ -153,8 +157,9 @@ impl App {
         let Lookup::Run(actions) = found else {
             return false;
         };
+        let own = |action: &&Action| matches!(action, Action::LspComplete | Action::GoToDefinition);
         self.suggest_shortcut(stroke, &actions)
-            || actions.contains(&Action::LspComplete) && self.run_action(Action::LspComplete)
+            || (actions.iter().find(own)).is_some_and(|&action| self.run_action(action))
     }
 
     /// 输入时使用语言功能的文档是否关联了满足 `f` 的已就绪服务器。
@@ -433,6 +438,97 @@ impl App {
             }
         }
         (lines, inner)
+    }
+}
+
+impl App {
+    /// 查询焦点所在代码框中光标处名字的定义，返回焦点是否在属于某份文档的代码框中。
+    pub(in crate::app) fn code_box_definition(&mut self) -> bool {
+        self.sync_code_boxes();
+        let Some(id) = self.code_box_document() else {
+            return false;
+        };
+        if !self.typed_any(|caps| caps.definition) {
+            self.flash(t!("lsp-unavailable"));
+            return true;
+        }
+        self.request_lsp_in(id, Feature::BoxDefinition, |doc, caps| {
+            let head = doc.selection.head;
+            let at = name_range(doc, head).map_or(head, |name| name.start);
+            let position = caps.encoding.position(doc.text().rope()?, at)?;
+            caps.definition.then_some(Request::Definition(position))
+        });
+        true
+    }
+
+    /// 转到文档 `id` 中名字的第一处定义，在代码框中时把光标移到那里，否则打开所在的文件。
+    pub(super) fn code_box_definition_result(
+        &mut self,
+        id: DocumentId,
+        wake: u64,
+        encoding: PositionEncoding,
+        result: Result<Response, RequestError>,
+    ) {
+        let Some(doc) = self.editor.document(id) else {
+            return;
+        };
+        let name = name_range(doc, doc.selection.head)
+            .and_then(|name| doc.text_range(name.start, name.end))
+            .unwrap_or_default();
+        let source = self.lsp_source(wake);
+        let first = match result {
+            Ok(Response::Definition(places)) => places.into_iter().next(),
+            _ => None,
+        };
+        let place = first.and_then(|place| {
+            let path = self.lsp_source_path(source.as_ref(), &place.uri)?;
+            Some((place, doc.path.as_ref() == Some(&path)))
+        });
+        match place {
+            Some((place, true)) => {
+                let range =
+                    (doc.text().rope()).and_then(|rope| encoding.char_range(rope, place.selection));
+                if let Some(range) = range {
+                    self.focus_in_box(id, range);
+                }
+            }
+            Some((place, false)) => {
+                if let Some(place) = self.lsp_place(place, source, encoding, &name) {
+                    self.open_place(&place, &name);
+                }
+            }
+            None => self.flash(t!("editor-definition-not-found", name = name)),
+        }
+    }
+
+    /// 选中文档 `id` 中的 `range`（字符范围）所在代码框中的文字，并把焦点移到该代码框。Vim 模式下只
+    /// 移动光标。
+    fn focus_in_box(&mut self, id: DocumentId, range: Range<usize>) {
+        let Some(joined) = self.lsp.boxes.joined.iter().find(|joined| joined.doc == id) else {
+            return;
+        };
+        let holds = |part: &&Part| (part.start..=part.start + part.len).contains(&range.start);
+        let Some(part) = joined.parts.iter().find(holds) else {
+            return;
+        };
+        let (page, start, input) = (joined.page, part.start, part.id.clone());
+        self.focus_page_field(page, input.clone());
+        let caret_only = self.vim.is_some();
+        if let Some(field) = self.focused_page_field().map(|input| &mut input.field) {
+            let text = field.text();
+            let byte = |at: usize| {
+                (text.char_indices().nth(at - start)).map_or(text.len(), |(byte, _)| byte)
+            };
+            let (from, to) = (byte(range.start), byte(range.end));
+            field.set_caret(from, false);
+            if !caret_only {
+                field.set_caret(to, true);
+            }
+        }
+        if let Some(page) = self.plugin_page_mut(page) {
+            page.view.reveal = Some(Reveal::Node(input));
+        }
+        self.request_redraw();
     }
 }
 

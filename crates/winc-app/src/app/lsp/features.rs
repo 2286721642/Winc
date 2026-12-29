@@ -158,6 +158,8 @@ pub(super) enum Feature {
         /// 发起请求时光标所在的名字。
         name: String,
     },
+    /// 查询代码框中名字的定义。
+    BoxDefinition,
     /// 切换 C/C++/Objective-C 头文件与源文件（`textDocument/switchSourceHeader`），无结果时回退到本地查找。
     SwitchSourceHeader,
     /// 代码插件经 `winc/lspRequest` 发出的请求，应答交还给该插件。
@@ -175,7 +177,9 @@ impl Feature {
     /// 返回用于取消同类请求的类别。互不替换的请求返回 `None`，以 [`Lane::Each`] 为键保存。
     fn lane(&self) -> Option<Lane> {
         let lane = match self {
-            Self::Navigate { .. } | Self::SwitchSourceHeader => Lane::Navigation,
+            Self::Navigate { .. } | Self::BoxDefinition | Self::SwitchSourceHeader => {
+                Lane::Navigation
+            }
             Self::Hover => Lane::Hover,
             Self::Signature => Lane::Signature,
             Self::Completion => Lane::Completion,
@@ -1158,6 +1162,10 @@ impl App {
                 if let Ok(Response::Hover(hover)) = result {
                     self.lsp_hover_result(wake, encoding, hover);
                 }
+            }
+
+            Feature::BoxDefinition => {
+                self.code_box_definition_result(pending.doc, wake, encoding, result);
             }
 
             Feature::SwitchSourceHeader => {

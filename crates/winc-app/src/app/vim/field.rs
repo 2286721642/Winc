@@ -191,8 +191,8 @@ impl App {
                     && self.preview_page() != Some(held.tab)
             }
             AppCommand::Write { path, .. } => path.is_some(),
-            AppCommand::Definition
-            | AppCommand::Rename
+            AppCommand::Definition => self.code_box_document().is_none(),
+            AppCommand::Rename
             | AppCommand::Hover
             | AppCommand::OpenFile
             | AppCommand::List(Listing::Marks) => true,
