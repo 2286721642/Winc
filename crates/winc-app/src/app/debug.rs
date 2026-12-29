@@ -84,6 +84,13 @@ impl ConsoleLine {
 /// 等插件读好后继续的操作。
 type Waiting = Box<dyn FnOnce(&mut App)>;
 
+/// 调试开始前等待的构建或终端。保存创建时的标签名，切换界面语言后仍能找到同一终端。
+struct PendingLaunch {
+    entry: DebugEntry,
+    name: String,
+    terminal: bool,
+}
+
 /// 窗口的调试状态。
 #[derive(Default)]
 pub(crate) struct Debugger {
@@ -99,8 +106,7 @@ pub(crate) struct Debugger {
     visit: u64,
     /// 由调试器跳转到调用栈帧，或由插件打开项目外文件时新打开的标签（不写入最近打开的文件列表）。
     opened: HashSet<DocumentId>,
-    /// 正在构建、构建成功后开始调试的配置，和构建的标签名。
-    building: Option<(DebugEntry, String)>,
+    building: Option<PendingLaunch>,
     /// 会话结束后重新开始的配置。
     restart: Option<DebugEntry>,
     /// 等插件读好后继续的操作，和请求时打开的目录。
@@ -250,7 +256,7 @@ impl App {
         !self.debug.sessions.is_empty()
     }
 
-    /// 是否在进行开始调试之前的构建。
+    /// 是否在等待构建完成或调试终端就绪。
     pub(crate) fn debug_building(&self) -> bool {
         self.debug.building.is_some()
     }
@@ -260,10 +266,10 @@ impl App {
         self.debug.waiting.is_some()
     }
 
-    /// 停止开始调试之前的构建。
+    /// 停止启动前的构建或调试终端。
     fn cancel_debug_build(&mut self) {
-        if let Some((entry, name)) = self.debug.building.take() {
-            self.stop_run_tab(&entry.folder, &name);
+        if let Some(pending) = self.debug.building.take() {
+            self.stop_run_tab(&pending.entry.folder, &pending.name);
             self.request_redraw();
         }
     }
@@ -559,7 +565,11 @@ impl App {
             Some(command) => {
                 let name = t!("debug-build-tab", name = entry.config.name.as_str());
                 let folder = entry.folder.clone();
-                self.debug.building = Some((entry, name.clone()));
+                self.debug.building = Some(PendingLaunch {
+                    entry,
+                    name: name.clone(),
+                    terminal: false,
+                });
                 self.run_debug_build(&folder, name, command);
             }
             None => self.open_debug_session(entry, false, None),
@@ -569,22 +579,24 @@ impl App {
     /// 返回被调试的程序读写的、由 Winc 打开的终端标签的目录和名字，会话正在结束时没有。
     fn held_terminal(&self) -> Option<(PathBuf, String)> {
         let session = self.debug.sessions.first()?;
+        let name = session.terminal.as_ref()?;
         (session.held && session.state != State::Ending)
-            .then(|| (session.entry.folder.clone(), debuggee_tab(&session.entry)))
+            .then(|| (session.entry.folder.clone(), name.clone()))
     }
 
     /// 终端标签 `id` 的标题是 `title`：是为被调试的程序打开的终端给出的设备路径时开始调试。
     pub(in crate::app) fn debug_terminal_ready(&mut self, id: u16, title: &str) {
-        let Some((entry, name)) = &self.debug.building else {
+        let Some(pending) = &self.debug.building else {
             return;
         };
-        let (folder, name) = (entry.folder.clone(), name.clone());
-        if title.starts_with("/dev/")
-            && name == debuggee_tab(entry)
-            && self.is_run_tab(id, &folder, &name)
-            && let Some((entry, _)) = self.debug.building.take()
+        if !pending.terminal || !title.starts_with("/dev/") {
+            return;
+        }
+        let (folder, name) = (pending.entry.folder.clone(), pending.name.clone());
+        if self.is_run_tab(id, &folder, &name)
+            && let Some(pending) = self.debug.building.take()
         {
-            self.open_debug_session(entry, false, Some(title));
+            self.open_debug_session(pending.entry, false, Some((title, &name)));
             // 会话没有开始时关闭终端。
             if !self.debugging() {
                 self.stop_run_tab(&folder, &name);
@@ -600,19 +612,19 @@ impl App {
         {
             return self.stop_debugging();
         }
-        let Some((entry, name)) = &self.debug.building else {
+        let Some(pending) = &self.debug.building else {
             return;
         };
-        let (folder, name) = (entry.folder.clone(), name.clone());
+        let (folder, name) = (pending.entry.folder.clone(), pending.name.clone());
         if !self.is_run_tab(id, &folder, &name) {
             return;
         }
-        if let Some((entry, _)) = self.debug.building.take()
+        if let Some(pending) = self.debug.building.take()
             && code == 0
-            && name != debuggee_tab(&entry)
+            && !pending.terminal
             && self.debug_enabled()
         {
-            self.open_debug_session(entry, false, None);
+            self.open_debug_session(pending.entry, false, None);
         }
     }
 
@@ -624,8 +636,8 @@ impl App {
         {
             self.stop_debugging();
         }
-        if let Some((entry, name)) = &self.debug.building
-            && !self.run_tab_pending(&entry.folder, name)
+        if let Some(pending) = &self.debug.building
+            && !self.run_tab_pending(&pending.entry.folder, &pending.name)
         {
             self.debug.building = None;
             self.request_redraw();
@@ -633,8 +645,13 @@ impl App {
     }
 
     /// 启动适配器，打开调试面板。没有适配器时等待或提示安装提供它的官方插件，`waited` 表示已经等过
-    /// 安装。适配器声明了终端参数时先为程序打开终端，`terminal` 是打开后得到的设备路径。
-    fn open_debug_session(&mut self, entry: DebugEntry, waited: bool, terminal: Option<&str>) {
+    /// 安装。启动参数需要设备路径时先打开终端，`terminal` 是打开后得到的设备路径和标签名。
+    fn open_debug_session(
+        &mut self,
+        entry: DebugEntry,
+        waited: bool,
+        terminal: Option<(&str, &str)>,
+    ) {
         if self.debugging() || self.debug_building() || !self.debug_enabled() {
             return;
         }
@@ -660,25 +677,29 @@ impl App {
             return;
         };
         adapter.interpreter = Arc::default();
-        let declared = Arc::clone(&adapter.declared);
-        let console =
-            (declared.terminal_on(host_platform(&entry.folder))).filter(|_| !entry.config.attach);
+        let console = adapter
+            .declared
+            .terminal_on(host_platform(&entry.folder))
+            .filter(|_| !entry.config.attach);
         let device = console
             .is_some_and(|console| console.values().any(|value| uses(value, &["${terminal}"])));
         // 参数不含设备路径时由适配器请求在终端中启动程序。
-        let path = terminal.or((!device).then_some(""));
+        let path = terminal.map(|(path, _)| path).or((!device).then_some(""));
         let used = console.zip(path);
         let Some(arguments) = launch_arguments(&adapter, &entry, used) else {
             self.notify(NoticeKind::Info, t!("debug-no-file"));
             return;
         };
-        if device
-            && terminal.is_none()
-            && self.hold_debug_terminal(&entry.folder, debuggee_tab(&entry))
-        {
+        if device && terminal.is_none() {
             let name = debuggee_tab(&entry);
-            self.debug.building = Some((entry, name));
-            return;
+            if self.hold_debug_terminal(&entry.folder, name.clone()) {
+                self.debug.building = Some(PendingLaunch {
+                    entry,
+                    name,
+                    terminal: true,
+                });
+                return;
+            }
         }
         match self.connect_debugger(&adapter, &entry) {
             Ok(client) => {
@@ -691,7 +712,7 @@ impl App {
                 let mut session = Session::new(client, entry, adapter, arguments);
                 session.plain = plain;
                 session.held = terminal.is_some();
-                session.terminal = session.held;
+                session.terminal = terminal.map(|(_, name)| name.to_owned());
                 self.debug.sessions = vec![session];
                 self.show_debug_tab();
             }

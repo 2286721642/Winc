@@ -1088,7 +1088,7 @@ impl App {
             self.code_log(plugin, &text);
             return;
         }
-        self.code_open_in(how, |app| {
+        self.code_open_in(plugin, how, |app| {
             let origin = super::super::file_pages::OpenOrigin::Plugin;
             if !how.text && app.open_in_file_page(&path, false, origin) {
                 return;

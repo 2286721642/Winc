@@ -77,7 +77,10 @@ impl App {
             .filter(|page| page.opens.is_empty() && page.preview.is_none())
             .cloned()
             .ok_or_else(|| failed(Failure::Params(BAD_PAGE)))?;
-        if self.page_covered() || page.sidebar && self.plugin_view_of(plugin, name).is_none() {
+        if self.page_covered()
+            || self.code_prompt_open()
+            || page.sidebar && self.plugin_view_of(plugin, name).is_none()
+        {
             return Err(failed(Failure::PageDenied));
         }
         if !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty() {

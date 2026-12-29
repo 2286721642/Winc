@@ -1060,6 +1060,7 @@ plugin-log-code-url-scheme = winc/openUrl 只接受不超过 2048 个字符的 h
 plugin-log-code-no-interaction = { $method } 只在点击插件、运行动作或打开其页面之后的 5 秒内有效，且只能用一次
 plugin-log-code-open-failed = 无法打开 { $target }：{ $error }
 plugin-log-code-open-unreachable = 已忽略 winc/openFile：{ $reason }
+plugin-log-code-open-input = 正在重命名或输入跳转位置，已忽略 winc/openFile
 plugin-log-code-not-local = { $target } 不是本机的绝对路径
 plugin-log-code-host-unavailable = { $host } 不是本窗口目录所在、已连接的主机
 plugin-log-code-busy = 插件已有 { $count } 个同类请求在进行

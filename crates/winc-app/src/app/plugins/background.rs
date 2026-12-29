@@ -565,13 +565,18 @@ impl App {
                     }
                     None => None,
                 };
-                self.new_file_with_text(text, language);
-                match split {
-                    Some(Split::Left) => self.move_to_split_at(Axis::Row, true),
-                    Some(Split::Right) => self.move_to_split_at(Axis::Row, false),
-                    Some(Split::Up) => self.move_to_split_at(Axis::Column, true),
-                    Some(Split::Down) => self.move_to_split_at(Axis::Column, false),
-                    None => {}
+                // 命令结束时用户可能正在改名，切换标签或分屏都会提交尚未输完的名字。
+                let opener = self.add_text_tab(text, language, !self.code_prompt_open());
+                if let (Some(side), Some(opener)) = (split, opener) {
+                    // 输出标签移出后，原窗格仍显示拆分前的标签。
+                    self.editor.set_tab_opener(opener);
+                    let (axis, before) = match side {
+                        Split::Left => (Axis::Row, true),
+                        Split::Right => (Axis::Row, false),
+                        Split::Up => (Axis::Column, true),
+                        Split::Down => (Axis::Column, false),
+                    };
+                    self.move_to_split_at(axis, before);
                 }
             }
             Effect::Clipboard(text) => {

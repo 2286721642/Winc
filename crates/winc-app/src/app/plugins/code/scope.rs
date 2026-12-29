@@ -436,7 +436,7 @@ impl App {
                     continue;
                 }
             };
-            self.code_open_in(open.how, |app| {
+            self.code_open_in(plugin, open.how, |app| {
                 let origin = super::super::file_pages::OpenOrigin::Checked;
                 if !open.how.text && app.open_in_file_page(&path, false, origin) {
                     return app.request_redraw();
@@ -449,7 +449,16 @@ impl App {
     }
 
     /// 在前台窗格执行 `open`，`how.beside` 为真时在旁边的窗格。
-    pub(super) fn code_open_in(&mut self, how: messages::Opens, open: impl FnOnce(&mut Self)) {
+    pub(super) fn code_open_in(
+        &mut self,
+        plugin: &str,
+        how: messages::Opens,
+        open: impl FnOnce(&mut Self),
+    ) {
+        // 工作区文件异步读完时，切走焦点可能提交尚未输完的名称。
+        if self.code_prompt_open() {
+            return self.code_log(plugin, t!("plugin-log-code-open-input"));
+        }
         if how.beside {
             self.in_side_pane(open);
         } else {

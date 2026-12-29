@@ -1079,6 +1079,7 @@ plugin-log-code-url-scheme = winc/openUrl only accepts http, https and mailto ad
 plugin-log-code-no-interaction = { $method } is only allowed once within 5 seconds after a click on the plugin, an action or a page you opened
 plugin-log-code-open-failed = Could not open { $target }: { $error }
 plugin-log-code-open-unreachable = Ignored winc/openFile: { $reason }
+plugin-log-code-open-input = Ignored winc/openFile while a rename or navigation field is active
 plugin-log-code-not-local = { $target } isn’t an absolute path on this machine
 plugin-log-code-host-unavailable = { $host } isn’t the connected host of this window’s folder
 plugin-log-code-busy = the plugin already has { $count } requests of this kind in progress

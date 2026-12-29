@@ -6,6 +6,7 @@
 use std::ops::Range;
 
 use winc_editor::DocumentId;
+use winc_editor::panes::PaneId;
 
 use super::editor::{Failure, offset, selection_fields, snapshot_bytes, text_document};
 use super::messages::{self, Inbound, Position, Reason, Request};
@@ -123,8 +124,7 @@ pub(super) fn watch_selection(params: &Json) -> Result<Inbound, Reason> {
 impl App {
     /// 开启或关闭插件 `plugin` 的 `winc/selectionChanged`。重复开启时再告知一次当前的状态。
     pub(super) fn code_watch_selection(&mut self, plugin: &str, enabled: bool) {
-        if let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
-        {
+        if let Some(process) = self.code_process_mut(plugin) {
             process.selection = enabled.then(Watch::default);
         }
     }
@@ -176,16 +176,7 @@ impl App {
                 }
             };
             let active = self.editor.active().is_some_and(|doc| doc.id == id);
-            let shown_in: Vec<_> = self
-                .background_panes()
-                .into_iter()
-                .filter(|&pane| {
-                    self.editor
-                        .panes
-                        .other(pane)
-                        .is_some_and(|tabs| tabs.active == Some(id))
-                })
-                .collect();
+            let shown_in = self.background_panes_showing(id);
             if active || shown_in.is_empty() {
                 select(self);
                 if active {
@@ -207,6 +198,18 @@ impl App {
             self.request_redraw();
         }
         Ok(Json::object([("applied", Json::Bool(ready))]))
+    }
+
+    /// 当前显示文档 `id` 的后台窗格，按布局顺序排列。
+    fn background_panes_showing(&self, id: DocumentId) -> Vec<PaneId> {
+        let mut panes = self.background_panes();
+        panes.retain(|&pane| {
+            self.editor
+                .panes
+                .other(pane)
+                .is_some_and(|tabs| tabs.active == Some(id))
+        });
+        panes
     }
 
     /// 用户没有在组字、拖动文本或逐处确认替换，且插件的命令现在可以执行。
@@ -235,22 +238,26 @@ impl App {
         if !shown || !receipt.valid() {
             return Err(Failure::Changed);
         }
-        let active = self.editor.active().is_some_and(|doc| doc.id == id);
-        let pane = (self.background_panes().into_iter()).find(|&pane| {
-            (self.editor.panes.other(pane)).is_some_and(|tabs| tabs.active == Some(id))
-        });
-        let applied = self.selection_ready() && (active || pane.is_some());
+        let applied = if !self.selection_ready() {
+            false
+        } else if self.editor.active().is_some_and(|doc| doc.id == id) {
+            self.scroll_line_to(request);
+            true
+        } else if let Some(&pane) = self.background_panes_showing(id).first()
+            && self.code_git_document(id).is_none()
+        {
+            self.with_pane(pane, |app| app.scroll_line_to(request));
+            true
+        } else {
+            false
+        };
         if applied {
-            match pane.filter(|_| !active) {
-                Some(pane) => self.with_pane(pane, |app| app.scroll_line_to(request)),
-                None => self.scroll_line_to(request),
-            }
             self.request_redraw();
         }
         Ok(Json::object([("applied", Json::Bool(applied))]))
     }
 
-    /// 把当前文档滚动到 `request` 指定的行，距离较远时平滑滚动。
+    /// 把当前文档滚动到 `request` 指定的行，前台窗格距离较远时平滑滚动。
     fn scroll_line_to(&mut self, request: &ScrollRequest) {
         let visible = self.visible_lines() as f64;
         let max = self.max_scroll_line();
@@ -265,7 +272,10 @@ impl App {
             false => row + 0.5 - visible / 2.0,
         };
         self.set_active_scroll(to.clamp(0.0, max));
-        self.glide_scroll(before);
+        // 切回前台窗格时会把动画停在当前帧，后台窗格直接到达目标行。
+        if !self.showing_background_pane() {
+            self.glide_scroll(before);
+        }
     }
 
     /// 当前文本文档的光标状态，当前标签不是文本文档时为 `None`。
