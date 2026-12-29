@@ -206,8 +206,8 @@ impl PageLayout {
                 y += row.y + pad;
                 if let Some(key) = key {
                     let max = (content.h - (row.h - 2.0 * pad)).max(0.0);
-                    if owner.as_ref() == Some(key) && !end {
-                        limit = Some(max);
+                    if owner.as_ref() == Some(key) {
+                        limit = Some((max, *end));
                         y = pos.y;
                     } else {
                         y -= page.view.offset(key, max, *end);
@@ -227,11 +227,11 @@ impl PageLayout {
                 y += top;
             }
             if let Some(key) = owner {
-                if let Some(max) = limit
-                    && page.view.offset(&key, max, false) > 0.0
+                if let Some((max, end)) = limit
+                    && page.view.offset(&key, max, end) > 0.0
                 {
                     page.view
-                        .set_offset(&key, (y - old).clamp(0.0, max), max, false);
+                        .set_offset(&key, (y - old).clamp(0.0, max), max, end);
                 }
             } else if page.scroll > 0.0 {
                 page.scroll = (y - old).clamp(0.0, self.max_scroll);
@@ -302,9 +302,10 @@ impl Visible<'_> {
                     self.rows(content, start - offset, lo, hi, &mut child);
                 }
                 if let Some(inner) = child {
+                    // 停在末尾的容器跟随新内容，不记录位置。
                     if let Some(key) = key
-                        && !end
                         && offset > 0.0
+                        && !(*end && offset >= max)
                     {
                         self.view.anchors.push((
                             Some(key.clone()),
