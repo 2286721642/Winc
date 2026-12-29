@@ -427,21 +427,10 @@ fn draw_edit_controls(
 
     // 第三行：操作说明、冲突提示或更窄范围内优先执行的命令。
     let third = line(KEYS_ROW + 38.0, KEYS_EDIT_H - KEYS_ROW - 38.0 - 4.0);
-    let conflicts = app.key_edit_conflict_names();
-    let priorities: Vec<_> = app
-        .key_edit_priorities()
-        .into_iter()
-        .filter_map(|(action, when)| {
-            let scope = when.note()?;
-            Some(t!(
-                "settings-keys-scoped-command",
-                name = action.title(),
-                scope = scope
-            ))
-        })
-        .collect();
+    let matched = edit.matches(&winc_keymap::current());
+    let conflicts = app.key_edit_conflict_names(&matched.conflicts);
     let (message, color) = match edit.recorded {
-        Some(keys) if app.key_edit_takes_typing() => {
+        Some(keys) if edit.takes_typing() => {
             let key = keys_label(keys);
             (t!("settings-keys-takes-typing", key = key), p.warning)
         }
@@ -456,9 +445,21 @@ fn draw_edit_controls(
                 p.warning,
             )
         }
-        Some(keys) if !priorities.is_empty() => {
+        Some(keys) if !matched.priorities.is_empty() => {
             let key = keys_label(keys);
-            let names = priorities.join(t!("workspace-list-separator"));
+            let names: Vec<_> = matched
+                .priorities
+                .into_iter()
+                .filter_map(|(action, when)| {
+                    let scope = when.note()?;
+                    Some(t!(
+                        "settings-keys-scoped-command",
+                        name = action.title(),
+                        scope = scope
+                    ))
+                })
+                .collect();
+            let names = names.join(t!("workspace-list-separator"));
             (
                 t!("settings-keys-priority", key = key, names = names),
                 p.warning,
