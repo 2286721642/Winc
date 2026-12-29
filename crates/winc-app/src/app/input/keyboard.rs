@@ -1005,7 +1005,7 @@ impl App {
                     self.set_focus(Focus::Tree);
                 } else {
                     self.close_prompt();
-                    self.set_focus(Focus::Editor);
+                    self.set_focus(self.prompt_home());
                 }
             }
             Key::Named(NamedKey::Enter) => self.submit_prompt(),

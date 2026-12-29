@@ -160,6 +160,8 @@ pub(super) enum Feature {
     },
     /// 查询代码框中名字的定义。
     BoxDefinition,
+    /// 重命名代码框中的符号，附带发出请求时服务器已收到的各文档的版本。
+    BoxRename(Vec<(DocumentId, u64)>),
     /// 切换 C/C++/Objective-C 头文件与源文件（`textDocument/switchSourceHeader`），无结果时回退到本地查找。
     SwitchSourceHeader,
     /// 代码插件经 `winc/lspRequest` 发出的请求，应答交还给该插件。
@@ -195,7 +197,7 @@ impl Feature {
             Self::Actions(_) => Lane::Actions,
             Self::CardActions(..) => Lane::CardActions,
             Self::ResolveAction(_) => Lane::ResolveAction,
-            Self::PrepareRename | Self::Rename => Lane::Rename,
+            Self::PrepareRename | Self::Rename | Self::BoxRename(_) => Lane::Rename,
             Self::Highlights { .. } => Lane::Highlights,
             Self::ExpandSelection => Lane::Expand,
             Self::LinkedEditing => Lane::Linked,
@@ -1041,6 +1043,15 @@ impl App {
                 self.lsp_rename_response(wake, pending.doc, edit);
                 return;
             }
+            Feature::BoxRename(synced) => {
+                match result {
+                    Ok(Response::Interactive(InteractiveResponse::Rename(Some(edit)))) => {
+                        self.apply_lsp_workspace(wake, edit, workspace::AfterEdit::Rename(synced));
+                    }
+                    _ => self.hint_at_name(t!("lsp-rename-unavailable")),
+                }
+                return;
+            }
             Feature::FormatTask { token, step } => {
                 self.lsp_format_task_answered(key, token, step, encoding, result);
                 return;
@@ -1106,6 +1117,7 @@ impl App {
             | Feature::PullDiagnostics
             | Feature::Plugin { .. }
             | Feature::FormatTask { .. }
+            | Feature::BoxRename(_)
             | Feature::Rename => unreachable!(),
             Feature::PrepareRename => {
                 let target = match result {

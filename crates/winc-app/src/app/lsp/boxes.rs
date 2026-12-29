@@ -9,17 +9,19 @@ use cpui_render::Rect;
 use winc_core::{LineEnding, Lines, Selection};
 use winc_i18n::t;
 use winc_keymap::{Action, Binding, Context, Lookup, Stroke};
-use winc_lsp::{Diagnostic, PositionEncoding, Request, RequestError, Response};
+use winc_lsp::{Diagnostic, InteractiveRequest, PositionEncoding, Request, RequestError, Response};
 
 use super::card::CardEntry;
 use super::features::Feature;
 use super::hover::{HoverLine, name_range};
 use super::*;
+use crate::app::PromptKind;
 use crate::app::plugins::page_input::HitKind;
 use crate::app::plugins::pages::{
     CodeDocument, NodeKind, PageField, PageState, PluginPage, Reveal,
 };
 use crate::app::vim::field::difference;
+use crate::field::TextField;
 
 /// 拼成文档的代码框。
 #[derive(Default)]
@@ -148,7 +150,7 @@ impl App {
         self.focus == crate::app::Focus::Editor || self.code_box_document().is_some()
     }
 
-    /// 焦点在属于某份文档的代码框中时，按编辑区的键位处理补全和跳转到定义的快捷键，返回是否已处理。
+    /// 焦点在属于某份文档的代码框中时，按编辑区的键位处理语言功能的快捷键，返回是否已处理。
     pub(in crate::app) fn code_box_shortcut(&mut self, table: &[Binding], stroke: Stroke) -> bool {
         if self.code_box_document().is_none() {
             return false;
@@ -157,7 +159,10 @@ impl App {
         let Lookup::Run(actions) = found else {
             return false;
         };
-        let own = |action: &&Action| matches!(action, Action::LspComplete | Action::GoToDefinition);
+        let own = |action: &&Action| {
+            use Action::{GoToDefinition, LspComplete, LspHover, LspRename};
+            matches!(action, LspComplete | GoToDefinition | LspHover | LspRename)
+        };
         self.suggest_shortcut(stroke, &actions)
             || (actions.iter().find(own)).is_some_and(|&action| self.run_action(action))
     }
@@ -181,8 +186,8 @@ impl App {
         self.editor.document(id).filter(|_| shown)
     }
 
-    /// 把直接作用于文档 `id` 的修改写回代码框，修改跨越两个代码框或代码框不接受时撤销这些修改。
-    /// 焦点所在的代码框沿用文档中的选区。`id` 不是代码框拼成的文档时不处理。
+    /// 把直接作用于文档 `id` 的修改写回代码框，修改跨越两个代码框或代码框不接受时
+    /// 撤销这些修改并提示。焦点所在的代码框沿用文档中的选区。`id` 不是代码框拼成的文档时不处理。
     pub(in crate::app) fn store_code_boxes(&mut self, id: DocumentId) {
         let Some(at) = self
             .lsp
@@ -199,6 +204,7 @@ impl App {
             let page = joined.page;
             self.lsp.boxes.seen.remove(&page);
             self.sync_code_boxes();
+            self.flash(t!("lsp-edit-failed"));
         }
         self.request_redraw();
     }
@@ -532,6 +538,57 @@ impl App {
             page.view.reveal = Some(Reveal::Node(input));
         }
         self.request_redraw();
+    }
+
+    /// 打开输入条，输入焦点所在代码框中光标处名字的新名称，返回焦点是否在属于某份文档的代码框中。
+    pub(super) fn code_box_rename(&mut self) -> bool {
+        self.sync_code_boxes();
+        let Some(doc) = (self.code_box_document()).and_then(|id| self.editor.document(id)) else {
+            return false;
+        };
+        let name = name_range(doc, doc.selection.head)
+            .and_then(|name| Some((name.start, doc.text_range(name.start, name.end)?)))
+            .filter(|_| self.typed_any(|caps| caps.interactive.rename));
+        let Some((at, old)) = name else {
+            self.flash(t!("lsp-rename-unavailable"));
+            return true;
+        };
+        let mut field = TextField::default();
+        field.set_text(&old);
+        let doc = doc.id;
+        self.open_prompt(PromptKind::RenameSymbol { doc, at, old }, field);
+        true
+    }
+
+    /// 把文档 `id` 中从 `at` 起的名字 `old` 改为 `input`，由第一个支持重命名的服务器给出修改。
+    pub(in crate::app) fn submit_code_box_rename(
+        &mut self,
+        id: DocumentId,
+        at: usize,
+        old: &str,
+        input: &str,
+    ) {
+        let name = input.trim().to_owned();
+        if name.is_empty() || name == old {
+            return;
+        }
+        self.sync_code_boxes();
+        let kept = (self.editor.document(id))
+            .and_then(|doc| doc.text_range(at, at + old.chars().count()))
+            .is_some_and(|text| text == old);
+        let server = self.lsp_find_in(id, |key, caps| caps.interactive.rename.then(|| key.clone()));
+        let sent = server.filter(|_| kept).is_some_and(|server| {
+            let feature = Feature::BoxRename(super::rename::synced(&self.lsp.sessions, &server));
+            self.request_lsp_to(id, server, feature, move |doc, caps| {
+                let position = caps.encoding.position(doc.text().rope()?, at)?;
+                let name = name.clone();
+                let rename = InteractiveRequest::Rename { position, name };
+                Some(Request::Interactive(rename))
+            })
+        });
+        if !sent {
+            self.flash(t!("lsp-rename-unavailable"));
+        }
     }
 
     /// 文档 `id` 的代码框声明的 Python 解释器，没有声明时为 `None`。

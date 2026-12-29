@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use winc_core::{EditKind, LineEnding, Selection, Transaction};
+use winc_core::{Change, EditKind, LineEnding, Selection, Transaction};
 use winc_lsp::{PositionEncoding, ServerCommand, TextEdit, WorkspaceEdit};
 
 use super::*;
@@ -25,7 +25,7 @@ struct OpenEdit {
     /// 准备工作开始时的编辑版本。
     revision: u64,
     /// 根据准备时的快照换算的修改。
-    changes: Vec<winc_core::Change>,
+    changes: Vec<Change>,
 }
 
 /// 在后台读取后才可以准备的文档。
@@ -55,7 +55,7 @@ struct LoadedEdit {
     /// 已加载的内容和编码。
     opened: winc_editor::Opened,
     /// 待应用的修改。
-    changes: Vec<winc_core::Change>,
+    changes: Vec<Change>,
 }
 
 /// 后台读取的结果及处理后要执行的操作。
@@ -192,11 +192,8 @@ impl App {
             if !seen.insert(path.clone()) {
                 return None;
             }
-            if let Some(doc) = self
-                .editor
-                .documents
-                .iter()
-                .find(|doc| doc.path.as_ref() == Some(&path))
+            if let Some(doc) = (self.editor.every())
+                .find(|doc| doc.path.as_ref().is_some_and(|p| *p == path || *p == given))
             {
                 // 处于临时编辑中（就地重命名）的文档在结束时撤回全部修改，不接受其他编辑。
                 if doc.readonly_reason().is_some() || doc.in_provisional() {
@@ -291,9 +288,13 @@ impl App {
             return false;
         }
         let active = self.editor.active().map(|doc| doc.id);
-        for job in edit.open {
+        for mut job in edit.open {
+            if self.code_box_owner(job.id) {
+                job.changes = job.changes.into_iter().flat_map(by_line).collect();
+            }
             if let Some(doc) = self.editor.document_mut(job.id) {
                 apply(doc, job.changes);
+                self.store_code_boxes(job.id);
             }
         }
         for job in edit.loaded {
@@ -318,8 +319,30 @@ impl App {
     }
 }
 
+/// 把行数不变的修改拆为各行的修改，从后向前排列，省略没有变化的行。行数有变化时原样返回。
+fn by_line(change: Change) -> Vec<Change> {
+    let lines = |text: &str| text.matches('\n').count();
+    if lines(&change.removed) != lines(&change.inserted) {
+        return vec![change];
+    }
+    let mut start = change.start;
+    let mut out = Vec::new();
+    for (removed, inserted) in change.removed.split('\n').zip(change.inserted.split('\n')) {
+        if removed != inserted {
+            out.push(Change {
+                start,
+                removed: removed.to_owned(),
+                inserted: inserted.to_owned(),
+            });
+        }
+        start += removed.chars().count() + 1;
+    }
+    out.reverse();
+    out
+}
+
 /// 应用以字符为单位的修改，让选区随原文本移动。
-pub(super) fn apply(doc: &mut Document, changes: Vec<winc_core::Change>) {
+pub(super) fn apply(doc: &mut Document, changes: Vec<Change>) {
     if !changes.is_empty() {
         let before = doc.selection;
         let mapped = winc_core::diff::map_positions(&changes, &[before.anchor, before.head]);
