@@ -178,6 +178,7 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/runCommand", commands::run_command),
     ("winc/sendKeys", commands::send_keys),
     ("winc/getKeymap", commands::get_keymap),
+    ("winc/getPageSelection", get_page_selection),
 ];
 
 mod capabilities;
@@ -987,6 +988,13 @@ pub(super) enum Request {
         /// 是否把键盘焦点交给页面。
         focus: bool,
     },
+    /// `winc/getPageSelection`：读取插件自己的页面中选中的文字。
+    PageSelection {
+        /// 页面的标识。
+        page: String,
+        /// 只读取这个编号的标签，`None` 时取有选中文字的一个。
+        tab: Option<u64>,
+    },
     /// `winc/getSecret`：读取这个标识的机密设置。
     Secret(String),
     /// `winc/watchFiles`：按这些模式告知文件变化，`None` 时停止。
@@ -1080,6 +1088,20 @@ fn navigate(params: &Json, focus: bool) -> Result<Request, Reason> {
         end,
         top,
     })
+}
+
+/// 读取 `winc/getPageSelection` 的参数。
+fn get_page_selection(params: &Json) -> Result<Request, Reason> {
+    let bad = |field| Reason::BadParams {
+        method: "winc/getPageSelection",
+        field,
+    };
+    let page = (params.get("page").and_then(Json::as_str))
+        .filter(|page| !page.is_empty())
+        .ok_or_else(|| bad("page"))?
+        .to_owned();
+    let tab = read_tab(params).ok_or_else(|| bad("tab"))?;
+    Ok(Request::PageSelection { page, tab })
 }
 
 /// 读取 `winc/getEditor` 的参数，可选的 `text` 为假时不返回全文。

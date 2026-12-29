@@ -103,6 +103,25 @@ impl App {
             || (self.window.handle.is_some() && !self.window.focused)
     }
 
+    /// 应答插件 `plugin` 的 `winc/getPageSelection`：页面 `name` 中选中的文字、所在的标签和节点，
+    /// 没有选中文字时 `text` 为 `null`。
+    pub(super) fn code_page_selection(&self, plugin: &str, name: &str, tab: Option<u64>) -> Json {
+        let found = self.plugins.as_ref().and_then(|plugins| {
+            (plugins.pages.iter())
+                .filter(|page| page.plugin == plugin && page.page == name)
+                .filter(|page| tab.is_none_or(|tab| tab == page.doc.0))
+                .find_map(|page| Some((page.doc, self.page_selection(page.doc)?)))
+        });
+        let Some((doc, (text, node))) = found else {
+            return Json::object([("text", Json::Null)]);
+        };
+        Json::object([
+            ("text", Json::String(text)),
+            ("tab", Json::Number(doc.0 as f64)),
+            ("node", node.map_or(Json::Null, Json::String)),
+        ])
+    }
+
     /// 插件 `plugin` 的收缩栏页面 `name` 正在显示时返回它的标识，给出的标签编号 `tab` 须相符。
     fn shown_section_page(&self, plugin: &str, name: &str, tab: Option<u64>) -> Option<DocumentId> {
         let doc = self.plugins.as_ref()?.pages.docked(plugin, name)?;

@@ -595,6 +595,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/openFile", "view line column readOnly origin beside"),
                 ("winc/openFolder", "path remote newWindow"),
                 ("winc/showPage", "page focus"),
+                ("winc/getPageSelection", "page tab text node"),
                 ("winc/worktreeCreated", "worktree repository branch"),
             ]),
         ),
