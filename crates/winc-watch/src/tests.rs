@@ -13,7 +13,7 @@ fn lost_notifications_and_errors_ask_for_a_rescan() {
 }
 
 #[cfg(not(windows))]
-type FailFn = Box<dyn FnMut(&Path) -> Option<Error>>;
+type FailFn = Box<dyn FnMut(&Path) -> Option<Error> + Send>;
 /// 记下监视和取消监视的路径，`fail` 决定监视哪些路径时出错。
 #[cfg(not(windows))]
 struct MockWatcher {
@@ -119,25 +119,56 @@ fn watch_subtree_validates_failed_paths_and_skips_failed_direct_child() {
 fn only_folders_that_are_not_ignored_are_watched_one_by_one() {
     let dir = std::env::temp_dir().join(format!("winc-watch-ignored-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    for folder in [".git/objects/ab", ".git/refs", "a/node_modules/x", "a/src"] {
+    for folder in [
+        ".git/objects/ab",
+        ".git/refs/heads",
+        ".git/worktrees/other",
+        "a/node_modules/x",
+        "a/src",
+        "vendor/cache",
+    ] {
         std::fs::create_dir_all(dir.join(folder)).unwrap();
     }
-    std::fs::write(dir.join(".gitignore"), "node_modules\n").unwrap();
-    let watched = |from: &Path| {
-        let watcher = Mutex::new(MockWatcher {
+    std::fs::write(dir.join(".gitignore"), ".git/\nnode_modules\n").unwrap();
+    // 打开的是目录链接：排除规则登记在链接下，监视的是它指向的真实目录。
+    let opened = dir.with_extension("link");
+    winc_search::set_exclude(&opened, Some(&[".git/**".into(), "/vendor".into()]));
+    let watched = |dirs| {
+        let watcher = Arc::new(Mutex::new(MockWatcher {
             watched: Vec::new(),
             unwatched: Vec::new(),
             fail: Box::new(|_| None),
-        });
-        watch_unignored(&watcher, &dir, from).unwrap();
-        let mut watched = watcher.into_inner().unwrap().watched;
+        }));
+        watch_unignored(&Arc::downgrade(&watcher), &dir, &opened, dirs).unwrap();
+        let mut watched = std::mem::take(&mut lock(&watcher).watched);
         watched.sort();
         watched
     };
-    let all = ["", ".git", ".git/refs", "a", "a/src"].map(|folder| dir.join(folder));
-    assert_eq!(watched(&dir), all);
+    let all = [
+        "",
+        ".git",
+        ".git/refs",
+        ".git/refs/heads",
+        ".git/worktrees",
+        ".git/worktrees/other",
+        "a",
+        "a/src",
+    ]
+    .map(|folder| dir.join(folder));
+    assert_eq!(watched(Registration::Initial), all);
     // 之后新建的目录同样按上级目录的忽略规则判断。
-    assert_eq!(watched(&dir.join("a/src")), [dir.join("a/src")]);
-    assert!(watched(&dir.join("a/node_modules")).is_empty());
+    let added = [
+        "a/src",
+        "a/node_modules",
+        "vendor/cache",
+        ".git/refs/heads",
+        ".git/objects/ab",
+    ]
+    .map(|path| dir.join(path));
+    assert_eq!(
+        watched(Registration::Added(added.into())),
+        [dir.join(".git/refs/heads"), dir.join("a/src")]
+    );
+    winc_search::set_exclude(&opened, None);
     let _ = std::fs::remove_dir_all(&dir);
 }
