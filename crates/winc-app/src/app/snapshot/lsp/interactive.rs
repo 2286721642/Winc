@@ -24,6 +24,45 @@ pub(super) fn count(trace: &Path, method: &str) -> usize {
     methods(trace).iter().filter(|m| *m == method).count()
 }
 
+/// 比较的文件均未单独打开。首次导航就应把请求发给对应侧的文档。
+#[test]
+fn diff_navigation_uses_the_selected_file_without_a_tab() {
+    use winc_editor::diff_view::{LEFT, RIGHT};
+
+    let (mut app, dir, trace) = ready("lsp-diff-navigation");
+    let left = dir.join("src/main.rs");
+    let right = dir.join("other.rs");
+    std::fs::write(&right, "fn other() {}\n").unwrap();
+    app.compare_files(&left, &right);
+
+    let check = |app: &mut App, method: &str, file: &Path| {
+        let uri = winc_lsp::file_uri(file).unwrap();
+        wait_for(app, |_| {
+            let frames = std::fs::read_to_string(&trace).unwrap();
+            let mut sent = frames
+                .lines()
+                .filter_map(winc_config::Json::parse)
+                .filter(|frame| {
+                    frame.get("method").and_then(winc_config::Json::as_str) == Some(method)
+                });
+            let Some(request) = sent.next() else {
+                return false;
+            };
+            assert_eq!(document_uri(&request), Some(uri.as_str()));
+            assert!(sent.next().is_none());
+            true
+        });
+    };
+    app.diff_select(LEFT, (0, 4), 0);
+    app.go_to_definition();
+    check(&mut app, "textDocument/definition", &left);
+
+    app.diff_select(RIGHT, (0, 4), 0);
+    app.find_references();
+    check(&mut app, "textDocument/references", &right);
+    finish_server_fixture(app, dir);
+}
+
 /// 保持快速打开和输入不变，重启时清掉旧符号，新进程就绪后自动补查。
 #[test]
 fn workspace_symbols_follow_a_restarted_server() {
