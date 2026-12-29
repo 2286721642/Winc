@@ -4,6 +4,7 @@ use super::*;
 use crate::app::diff::SelectUnit;
 use crate::app::editor::definition::PlacesKind;
 use winc_layout::PanelButton;
+use winit::keyboard::ModifiersState;
 
 impl App {
     /// 返回侧栏顶部切换按钮、搜索面板、大纲（含编辑区右侧的大纲）、调试面板和问题面板中的
@@ -800,7 +801,7 @@ impl App {
     /// 处理对编辑区窗口坐标 (`x`, `y`)（逻辑像素）处的点击：放置光标，双击选词，三击或点击行号栏
     /// 选中整行。
     ///
-    /// `⌘` 单击转到定义，其他平台上为 `Ctrl` 单击。
+    /// `⌘` 单击转到定义，其他平台上为 `Ctrl` 单击。macOS 的 IDEA 方案中 `⌘⌥` 单击转到实现。
     pub(super) fn click_editor(&mut self, x: f32, y: f32) {
         let l = self.layout;
 
@@ -860,15 +861,21 @@ impl App {
             return;
         }
         if jump && !l.gutter.contains(x, y) {
-            let beside = self.pointer.modifiers.alt_key();
             self.select(pos, pos);
-            // 链接先于名字：不在链接上时转到定义；按住 Alt/Option 时在旁边窗格打开定义。
-            if !self.open_link_at_caret() {
-                if beside {
-                    self.go_to_definition_beside();
-                } else {
-                    self.go_to_definition();
-                }
+            // 链接先于符号导航。仅在 macOS 的 IDEA 方案中将 ⌘⌥ 单击映射到与 ⌘⌥B 相同的请求。
+            if self.open_link_at_caret() {
+                return;
+            }
+            let modifiers = self.pointer.modifiers;
+            if cfg!(target_os = "macos")
+                && modifiers == (ModifiersState::SUPER | ModifiersState::ALT)
+                && winc_keymap::current_preset() == winc_keymap::Preset::Idea
+            {
+                self.go_to_lsp_symbol(winc_lsp::NavigationKind::Implementation);
+            } else if modifiers.alt_key() {
+                self.go_to_definition_beside();
+            } else {
+                self.go_to_definition();
             }
             return;
         }
