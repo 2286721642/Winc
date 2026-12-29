@@ -5,7 +5,7 @@
 
 use super::{Shared, Vim};
 use crate::command::Mode;
-use crate::host::{AppCommand, Host, Input, Message};
+use crate::host::{AppCommand, Host, Message};
 use crate::key::Key;
 
 /// 映射的右侧。
@@ -80,7 +80,7 @@ impl Vim {
                 return self.key_raw(shared, host, key);
             }
         }
-        self.mapped.push((key, false));
+        self.mapped.push(key);
         self.map_resolve(shared, host, false);
         true
     }
@@ -100,7 +100,7 @@ impl Vim {
                 self.map_pass(shared, host);
                 continue;
             };
-            let typed: Vec<Key> = self.mapped.iter().map(|(key, _)| *key).collect();
+            let typed = self.mapped.clone();
             let of_mode = || {
                 shared
                     .mappings
@@ -111,15 +111,6 @@ impl Vim {
                 mapping.keys.len() > typed.len() && mapping.keys.starts_with(&typed)
             });
             if longer && !expired {
-                // 插入模式下等待中的字符先显示出来。
-                if let Some((key, shown)) = self.mapped.last_mut()
-                    && mode == Mode::Insert
-                    && !*shown
-                    && let Some(c) = key.as_char()
-                {
-                    *shown = true;
-                    self.play(host, &Input::Text(c.to_string()));
-                }
                 return;
             }
             let best = of_mode()
@@ -130,11 +121,7 @@ impl Vim {
                 self.map_pass(shared, host);
                 continue;
             };
-            // 撤回已显示的字符。
-            let used: Vec<(Key, bool)> = self.mapped.drain(..mapping.keys.len()).collect();
-            for _ in used.iter().filter(|(_, shown)| *shown) {
-                self.play(host, &Input::Backspace { word: false });
-            }
+            self.mapped.drain(..mapping.keys.len());
             match mapping.to {
                 Mapped::Keys(keys) => {
                     host.begin_group();
@@ -150,11 +137,9 @@ impl Vim {
         }
     }
 
-    /// 把保存的第一个按键按原样处理；已显示在文本里的字符不再输入。
+    /// 把保存的第一个按键按原样处理。
     fn map_pass(&mut self, shared: &mut Shared, host: &mut impl Host) {
-        let (key, shown) = self.mapped.remove(0);
-        if !shown {
-            self.type_key(shared, host, key, false);
-        }
+        let key = self.mapped.remove(0);
+        self.type_key(shared, host, key, false);
     }
 }

@@ -1,6 +1,7 @@
 //! Vim 模式的界面测试：开关、模式与光标形状、状态栏、各模式下是否接受文字输入、撤销分组，
 //! 以及与鼠标、应用命令、标签切换的配合。
 
+use winc_config::{VimMapMode, VimMapping};
 use winc_editor::Command;
 use winc_vim::{Code, Mode, Named, notation};
 use winit::keyboard::{Key, NamedKey};
@@ -75,6 +76,33 @@ fn a_change_and_its_typed_text_undo_together_and_repeat() {
     assert_eq!(text(&app), "    one two three\nfour\n");
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn insert_mapping_that_leaves_text_unchanged_keeps_the_file_clean() {
+    let (mut app, dir) = vim_app("vim-insert-mapping-clean", "one\n");
+    app.config.vim_keys = vec![VimMapping {
+        mode: VimMapMode::Insert,
+        keys: "jk".into(),
+        to: "<Esc>".into(),
+    }];
+    app.vim_apply_config();
+
+    keys(&mut app, "ij");
+    assert_eq!(text(&app), "one\n");
+    keys(&mut app, "k");
+    assert_eq!(
+        (text(&app).as_str(), app.vim_mode()),
+        ("one\n", Some(Mode::Normal))
+    );
+    assert!(!app.editor.active().unwrap().is_dirty());
+
+    // 等待中的 `j` 没有留下可以撤销或重做的记录。
+    keys(&mut app, "u");
+    assert_eq!(text(&app), "one\n");
+    assert!(!app.editor.active().unwrap().is_dirty());
+
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
