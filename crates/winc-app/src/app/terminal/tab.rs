@@ -27,7 +27,7 @@ pub(crate) struct Point {
     pub col: usize,
 }
 
-/// 选区按什么单位扩大：单击拖动按字，双击按词，三击按行。
+/// 选区按什么单位扩大：单击拖动按字，双击按词，三击按行，⌥（Alt）拖动选矩形区域。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unit {
     /// 按字。
@@ -36,6 +36,8 @@ pub(crate) enum Unit {
     Word,
     /// 按整行。
     Line,
+    /// 矩形区域：各行选同样的几列。
+    Block,
 }
 
 /// 选区。

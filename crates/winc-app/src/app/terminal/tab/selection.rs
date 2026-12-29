@@ -6,6 +6,8 @@ use super::*;
 
 impl TermTab {
     /// 选区按单位扩好的（起点，终点），终点那一格不含；空选区返回 `None`。
+    ///
+    /// 矩形选区的两点是它的左上角和右下角。
     pub fn selection_range(&self) -> Option<(Point, Point)> {
         let s = self.selection?;
         let (from, to) = if s.anchor <= s.head {
@@ -15,6 +17,13 @@ impl TermTab {
         };
         let range = match s.unit {
             Unit::Char => (from, to),
+            Unit::Block => {
+                let (left, right) = (from.col.min(to.col), from.col.max(to.col));
+                if left == right {
+                    return None;
+                }
+                (Point { col: left, ..from }, Point { col: right, ..to })
+            }
             Unit::Word => {
                 let start = self.word_at(from).map_or_else(
                     || Point {
@@ -53,9 +62,22 @@ impl TermTab {
 
     /// 第 `line` 行上选中的格子范围（画选区用）。
     pub fn selected_cols(&self, line: u64) -> Option<(usize, usize)> {
-        let (from, to) = self.selection_range()?;
+        self.cols_within(self.selection_range()?, line)
+    }
+
+    /// 选区的范围为 `(from, to)` 时第 `line` 行上选中的格子，矩形选区的两边不切开宽字符。
+    fn cols_within(&self, (from, to): (Point, Point), line: u64) -> Option<(usize, usize)> {
         if line < from.line || line > to.line {
             return None;
+        }
+        if self.selection.is_some_and(|s| s.unit == Unit::Block) {
+            let start = self
+                .char_span(line, from.col)
+                .map_or(from.col, |(start, _)| start);
+            let end = self
+                .char_span(line, to.col - 1)
+                .map_or(to.col, |(_, end)| end);
+            return Some((start, end));
         }
         let start = if line == from.line { from.col } else { 0 };
         let end = if line == to.line { to.col } else { usize::MAX };
@@ -87,7 +109,7 @@ impl TermTab {
         Some((start, start + width))
     }
 
-    /// 选中的文字：软换行的行接起来不加换行，其余行去掉行尾空格、用换行分开。
+    /// 选中的文字：软换行的行接起来不加换行，其余行去掉行尾空格、用换行分开。矩形选区每行都分开。
     ///
     /// 没有选区时返回 `Ok(None)`。
     ///
@@ -106,32 +128,28 @@ impl TermTab {
     }
 
     fn text_of_selection(&self, lossy: bool) -> Result<Option<String>, (u64, u64)> {
-        let Some((mut from, to)) = self.selection_range() else {
+        let Some(range) = self.selection_range() else {
             return Ok(None);
         };
+        let (from, to) = range;
+        let block = self.selection.is_some_and(|s| s.unit == Unit::Block);
         if to.line < self.history.0 {
             return Ok(None);
         }
-        if from.line < self.history.0 {
-            from = Point {
-                line: self.history.0,
-                col: 0,
-            };
-        }
+        let top = from.line.max(self.history.0);
         if !lossy {
-            let mut missing = (from.line..=to.line).filter(|&l| self.line(l).is_none());
+            let mut missing = (top..=to.line).filter(|&l| self.line(l).is_none());
             if let Some(first) = missing.next() {
                 let last = missing.next_back().unwrap_or(first);
                 return Err((first, last + 1));
             }
         }
         let mut text = String::new();
-        for l in from.line..=to.line {
+        for l in top..=to.line {
             let Some(line) = self.line(l) else { continue };
-            let start = if l == from.line { from.col } else { 0 };
-            let end = if l == to.line { to.col } else { usize::MAX };
+            let (start, end) = self.cols_within(range, l).unwrap_or_default();
             let part = cells_text(line, start, end);
-            if line.wrapped && l != to.line {
+            if line.wrapped && l != to.line && !block {
                 // 宽字符放不下最后一格而折到下一行时，行末留下的占位空格不属于文字。
                 let filler = line
                     .runs
