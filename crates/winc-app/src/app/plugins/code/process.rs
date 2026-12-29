@@ -1088,13 +1088,15 @@ impl App {
             self.code_log(plugin, &text);
             return;
         }
-        let page = !how.text
-            && self.open_in_file_page(&path, false, super::super::file_pages::OpenOrigin::Plugin);
-        if !page {
-            let before = self.code_text_opening(&path, how);
-            self.open_file_text(&path, false, false, None, before.origin());
-            self.code_text_opened(&before, (line, column));
-        }
+        self.code_open_in(how, |app| {
+            let origin = super::super::file_pages::OpenOrigin::Plugin;
+            if !how.text && app.open_in_file_page(&path, false, origin) {
+                return;
+            }
+            let before = app.code_text_opening(&path, how);
+            app.open_file_text(&path, false, false, None, before.origin());
+            app.code_text_opened(&before, (line, column));
+        });
         self.request_redraw();
     }
 

@@ -912,6 +912,7 @@ fn open_file(params: &Json) -> Result<Inbound, Reason> {
         how: Opens {
             text,
             read_only: optional_bool(params, "winc/openFile", "readOnly")?.unwrap_or(false),
+            beside: optional_bool(params, "winc/openFile", "beside")?.unwrap_or(false),
             workspace: match params.get("origin") {
                 None | Some(Json::Null) => false,
                 Some(Json::String(origin)) if origin == "workspace" => true,
@@ -928,6 +929,8 @@ pub(super) struct Opens {
     pub(super) text: bool,
     /// 新开的文本标签是否设为只读。
     pub(super) read_only: bool,
+    /// 是否在旁边的窗格中打开，只有一个窗格时向右拆分。
+    pub(super) beside: bool,
     /// 项目外的文件是否使用当前项目的语言服务器，并且不记入最近打开的文件。
     pub(super) workspace: bool,
 }

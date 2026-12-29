@@ -428,19 +428,24 @@ impl App {
                     continue;
                 }
             };
-            if !open.how.text
-                && self.open_in_file_page(
-                    &path,
-                    false,
-                    super::super::file_pages::OpenOrigin::Checked,
-                )
-            {
-                self.request_redraw();
-                continue;
-            }
-            let before = self.code_text_opening(&path, open.how);
-            self.open_checked_text(&path, opened, before.origin());
-            self.code_text_opened(&before, open.position);
+            self.code_open_in(open.how, |app| {
+                let origin = super::super::file_pages::OpenOrigin::Checked;
+                if !open.how.text && app.open_in_file_page(&path, false, origin) {
+                    return app.request_redraw();
+                }
+                let before = app.code_text_opening(&path, open.how);
+                app.open_checked_text(&path, opened, before.origin());
+                app.code_text_opened(&before, open.position);
+            });
+        }
+    }
+
+    /// 在前台窗格执行 `open`，`how.beside` 为真时在旁边的窗格。
+    pub(super) fn code_open_in(&mut self, how: messages::Opens, open: impl FnOnce(&mut Self)) {
+        if how.beside {
+            self.in_side_pane(open);
+        } else {
+            open(self);
         }
     }
 
