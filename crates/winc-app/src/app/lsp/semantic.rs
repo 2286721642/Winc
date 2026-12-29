@@ -183,7 +183,7 @@ pub(super) struct Semantic {
     visible: Range<usize>,
     /// 下一次范围请求的时间。
     range_due: Option<Instant>,
-    /// 已收到的语义标记。
+    /// 各文档的语义标记和刷新状态。
     entries: HashMap<DocumentId, DocumentTokens>,
 }
 
@@ -220,18 +220,20 @@ impl App {
         let visible = top..bottom + 1;
         let state = &mut self.lsp.semantic;
         let changed = state.source != Some(source);
-        let entry = state.entries.get(&source.0);
-        let has_full = (entry.and_then(|entry| entry.full.as_ref()))
+        // 首次请求发出后、结果到达前，服务器也可能连续要求刷新。提前记录文档，使这些刷新
+        // 同样能标记为过期并合并请求。
+        let entry = state.entries.entry(source.0).or_default();
+        let has_full = entry
+            .full
+            .as_ref()
             .is_some_and(|cache| cache.revision == source.1);
-        let stale = entry.is_some_and(|entry| entry.stale);
-        // 服务器可能连续要求刷新，已过期的标记仍要等待。
-        let shown = !stale && state.source.is_none_or(|(id, _)| id != source.0);
+        let shown = !entry.stale && state.source.is_none_or(|(id, _)| id != source.0);
         let after = |delay| if shown { now } else { now + delay };
         let viewport_changed = state.visible != visible || changed;
         if changed {
             state.source = Some(source);
             state.full_failures = 0;
-            state.full_due = (full && (!has_full || stale)).then_some(after(FULL_DELAY));
+            state.full_due = (full && (!has_full || entry.stale)).then_some(after(FULL_DELAY));
             self.cancel_lsp(Lane::SemanticFull);
         }
         if viewport_changed {
