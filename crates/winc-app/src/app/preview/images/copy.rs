@@ -80,7 +80,7 @@ impl App {
 
     /// 在后台线程取出 `origin` 的像素并写入剪贴板，完成后由 [`Self::poll_copied_images`] 收下。
     fn copy_image(&mut self, origin: Origin) {
-        let ticket = self.clipboard.image_ticket();
+        let ticket = self.clipboard.write_ticket();
         let at = ticket.at();
         let (sender, proxy) = (
             self.preview.images.copied_sender.clone(),
