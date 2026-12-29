@@ -352,7 +352,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("checkbox", "id label tooltip disabled value toggle"),
                 (
                     "select",
-                    "id label tooltip disabled kind options options.label options.group value compact icon opens",
+                    "id label tooltip disabled kind options options.label options.group options.note value compact icon opens",
                 ),
                 (
                     "slider",
