@@ -357,7 +357,28 @@ fn file_picture(
 /// 同 [`load`]。
 pub fn load_full(path: &Path) -> Result<Pixels, String> {
     let (format, bytes, _) = read(path)?;
-    decode(format, &bytes, FULL)
+    decode_full(format, &bytes)
+}
+
+/// 按原尺寸解码内存中的位图，用于复制文档和插件页面中的图片。
+///
+/// 像素数上限与 [`load_full`] 相同。插件页面另传 `max_pixels`，在解码前按
+/// [`load_bytes_within`] 的规则校验图片头。
+///
+/// # Errors
+///
+/// 图片过大、无法识别格式或解码失败时返回原因。
+pub fn load_full_bytes(bytes: &[u8], max_pixels: Option<u64>) -> Result<Pixels, String> {
+    if let Some(limit) = max_pixels {
+        check_header(bytes, limit)?;
+    }
+    let format = sniff(bytes).ok_or(winc_i18n::t!("preview-image-format-unknown"))?;
+    decode_full(format, bytes)
+}
+
+/// 文件和内嵌位图共用的原尺寸解码。
+fn decode_full(format: &str, bytes: &[u8]) -> Result<Pixels, String> {
+    decode(format, bytes, FULL)
         .map(|(pixels, _)| pixels)
         .map_err(|e| winc_i18n::t!("preview-image-decode-failed", error = e.to_string()))
 }
@@ -495,7 +516,7 @@ fn decode(format: &str, bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), 
         "WebP" => return decode_webp(bytes, max),
         "TIFF" => return tiff::decode(bytes, max),
         "BMP" => decode_bmp(bytes),
-        _ => decode_ico(bytes),
+        _ => decode_ico(bytes, max),
     }?;
     let size = (pixels.width, pixels.height);
     Ok((shrink(pixels, max), size))
@@ -1205,7 +1226,7 @@ fn decode_dib(dib: &[u8], pixels_at: Option<usize>, icon: bool) -> Result<Pixels
 
 /// 解码 ICO、CUR：文件内含多种尺寸，取面积最大的一张（面积相同时取颜色位数多的）；
 /// 每张是 PNG 或 DIB 位图。
-fn decode_ico(bytes: &[u8]) -> Result<Pixels, String> {
+fn decode_ico(bytes: &[u8], max: u32) -> Result<Pixels, String> {
     let count = usize::from(u16_at(bytes, 4)?);
     if count == 0 {
         return Err(winc_i18n::t!("preview-image-icon-empty").to_owned());
@@ -1229,7 +1250,7 @@ fn decode_ico(bytes: &[u8]) -> Result<Pixels, String> {
         .get(offset..offset.saturating_add(size).min(bytes.len()))
         .ok_or(winc_i18n::t!("preview-image-truncated"))?;
     if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        decode_png(data, KEEP_MAX).map(|(pixels, _)| pixels)
+        decode_png(data, max).map(|(pixels, _)| pixels)
     } else {
         decode_dib(data, None, true)
     }

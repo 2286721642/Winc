@@ -152,7 +152,7 @@ fn pixels_of(origin: Origin) -> Result<Pixels, String> {
             let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
             Ok(render(&Drawing::parse(text, None, Some(system_glyphs()))?))
         }
-        Origin::Embedded(bytes, false) => bitmap_of(&bytes),
+        Origin::Embedded(bytes, false) => image::load_full_bytes(&bytes, None),
         Origin::Blob(blob, tint) if blob.mime == "image/svg+xml" => {
             let text = std::str::from_utf8(&blob.bytes).map_err(|e| e.to_string())?;
             let picture = svg::load_tinted(text, None, Some(system_glyphs()), tint)?;
@@ -161,16 +161,9 @@ fn pixels_of(origin: Origin) -> Result<Pixels, String> {
                 Source::Raster(pixels) => Ok(pixels.clone()),
             }
         }
-        Origin::Blob(blob, _) => bitmap_of(&blob.bytes),
-    }
-}
-
-/// 解码内存中的一张位图，取得全部像素。
-fn bitmap_of(bytes: &[u8]) -> Result<Pixels, String> {
-    let picture = image::load_bytes_within(bytes, crate::app::plugins::pages::MAX_PIXELS)?;
-    match &picture.source {
-        Source::Raster(pixels) => Ok(pixels.clone()),
-        Source::Vector(drawing) => Ok(render(drawing)),
+        Origin::Blob(blob, _) => {
+            image::load_full_bytes(&blob.bytes, Some(crate::app::plugins::pages::MAX_PIXELS))
+        }
     }
 }
 
