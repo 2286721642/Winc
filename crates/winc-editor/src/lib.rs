@@ -121,6 +121,8 @@ pub struct Editor {
     pub bookmarks: BookmarkMap,
     /// 未打开文件中折叠的块，键为文件的规范路径；打开文件时移入文档，关闭标签时取回。
     pub folds: FoldMap,
+    /// 已关闭文件的撤销历史，同一个文件再次打开时交还给文档。
+    closed: document::closed::ClosedHistories,
     /// 各类文档打开或新建时采用的显示方式（[`Editor::apply_default_preview`]），按
     /// [`PreviewKind::ALL`] 的顺序；默认为源代码。
     pub preview_defaults: [PreviewMode; PreviewKind::ALL.len()],
@@ -156,6 +158,7 @@ impl Default for Editor {
             diff_indent_heuristic: true,
             bookmarks: BookmarkMap::new(),
             folds: FoldMap::new(),
+            closed: Default::default(),
             preview_defaults: [PreviewMode::Source; PreviewKind::ALL.len()],
             plugin_events: None,
             retiring_plugins: None,
@@ -390,6 +393,7 @@ impl Editor {
         }
         adopt_bookmarks(&mut self.bookmarks, &mut fresh);
         adopt_folds(&mut self.folds, &mut fresh, self.tab_width);
+        self.closed.restore(&mut fresh);
         replace_document(doc, fresh, self.file_associations.as_deref());
         // 先还原文件的语言，再按最终识别的文档类型选取视图。
         self.apply_default_preview(index);
@@ -1086,6 +1090,11 @@ impl Editor {
         Some(self.forget(index))
     }
 
+    /// 留下已关闭的 `document` 的撤销历史：同一个文件再次打开且内容没有变化时接着使用。
+    pub fn keep_history(&mut self, document: &mut Document) {
+        self.closed.keep(document);
+    }
+
     /// 从 `documents` 去掉第 `index` 个文档，书签存入 [`Self::bookmarks`]，折叠的块存入
     /// [`Self::folds`]。
     fn forget(&mut self, index: usize) -> Document {
@@ -1174,6 +1183,7 @@ impl Editor {
                 self.folds.insert(new, folds);
             }
         }
+        self.closed.rename(|old| rebase(old, &from, &to));
     }
 
     /// 返回所有文件的书签（键为路径）：未打开文件的书签加上已打开文档的书签。

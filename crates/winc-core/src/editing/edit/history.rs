@@ -38,6 +38,8 @@ pub struct History {
     noted: Option<(Selection, Vec<Selection>, bool)>,
     /// 临时编辑开始时保存的状态；不在临时编辑中时为 `None`（见 [`History::begin_provisional`]）。
     provisional: Option<Box<Provisional>>,
+    /// 文件重新打开时的版本号，历史来自关闭之前（见 [`History::reopened`]）。
+    reopened: Option<u64>,
 }
 
 /// 临时编辑开始时保存的状态，结束时据此撤回期间的事务，恢复重做栈和合并状态。
@@ -85,6 +87,7 @@ impl Default for History {
             grouped: false,
             noted: None,
             provisional: None,
+            reopened: None,
         }
     }
 }
@@ -96,9 +99,25 @@ impl History {
     }
 
     /// 是否有过修改：存在可撤销或可重做的事务。撤销至原始内容后仍为真，清空（[`History::clear`]）
-    /// 后为假。
+    /// 后为假。文件重新打开之后内容仍是打开时的版本时也为假。
     pub fn has_changes(&self) -> bool {
-        !self.undo.is_empty() || !self.redo.is_empty()
+        self.reopened != Some(self.version()) && !self.is_empty()
+    }
+
+    /// 是否没有可撤销和可重做的事务。
+    pub fn is_empty(&self) -> bool {
+        self.undo.is_empty() && self.redo.is_empty()
+    }
+
+    /// 文件重新打开时接着使用关闭之前的历史：下一次键入另起一个撤销单元，当前内容视为没有
+    /// 修改过。
+    pub fn reopened(&mut self) {
+        self.reopened = Some(self.seal());
+    }
+
+    /// 撤销栈和重做栈占用内存之和（字节）。
+    pub fn bytes(&self) -> usize {
+        self.undo_bytes + self.redo.iter().map(|t| t.bytes).sum::<usize>()
     }
 
     /// 是否有未保存的修改，即当前版本号与保存时的版本号不一致。

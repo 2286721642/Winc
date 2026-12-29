@@ -1293,12 +1293,15 @@ impl App {
         }
         self.animate_tab_close(index);
         // 不是前台窗格的标签：已经从各窗格去掉了，文档直接关掉。
-        let closed = match self.editor.documents.get(index) {
+        let mut closed = match self.editor.documents.get(index) {
             Some(doc) if index >= self.editor.tab_count() => self.editor.close_everywhere(doc.id),
             _ => self.editor.close(index),
         };
-        if let Some(doc) = &closed {
+        if let Some(doc) = &mut closed {
             self.forget_closed_document(doc);
+            if closing {
+                self.editor.keep_history(doc);
+            }
         }
         self.check_waiting();
 
