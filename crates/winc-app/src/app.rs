@@ -832,6 +832,10 @@ enum Drag {
         start_x: f32,
         start_left: f32,
     },
+    /// 拖动调用树与预览之间的分隔线，保留按下点相对分隔线的横向偏移。
+    CallDivider {
+        grab: f32,
+    },
     /// 拖动日志列表里作者一列的左边缘：按下时的横坐标、作者一列当时的宽度。
     LogColumn {
         start_x: f32,

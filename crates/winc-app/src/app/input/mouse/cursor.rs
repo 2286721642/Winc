@@ -28,7 +28,10 @@ impl App {
             self.set_cursor_icon(CursorIcon::Text);
             return;
         }
-        if matches!(self.pointer.drag, Drag::DiffSplit { .. }) {
+        if matches!(
+            self.pointer.drag,
+            Drag::DiffSplit { .. } | Drag::CallDivider { .. }
+        ) {
             self.set_cursor_icon(CursorIcon::ColResize);
             return;
         }
@@ -155,6 +158,7 @@ impl App {
         if let Some(part) = part {
             let icon = match part {
                 DialogPart::Title => CursorIcon::Grab,
+                DialogPart::CallDivider => CursorIcon::ColResize,
                 DialogPart::Edge(0, _) => CursorIcon::NsResize,
                 DialogPart::Edge(_, 0) => CursorIcon::EwResize,
                 DialogPart::Edge(h, v) if h == v => CursorIcon::NwseResize,

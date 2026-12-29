@@ -425,6 +425,7 @@ impl App {
                 start_x,
                 start_left,
             } => self.drag_diff_split(x, start_x, start_left),
+            Drag::CallDivider { grab } => self.drag_call_divider(x - grab),
             Drag::LogBranches {
                 start_x,
                 start_width,

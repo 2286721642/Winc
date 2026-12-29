@@ -296,6 +296,11 @@ impl App {
                 return Hover::MarkdownToc(crate::app::preview::markdown::TocTarget::Divider);
             }
             Drag::DiffSplit { .. } => return Hover::None,
+            Drag::CallDivider { .. } => {
+                return Hover::SearchDock(
+                    crate::app::workspace::search_dialog::DialogPart::CallDivider,
+                );
+            }
             _ if self.tree_dragging().is_some()
                 || self.commit_dragging().is_some()
                 || self.tab_dragging() =>

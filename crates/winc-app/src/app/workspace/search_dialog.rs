@@ -88,6 +88,10 @@ pub enum DialogPart {
     Scope(usize),
     /// 搜索选项开关：0 区分大小写，1 全字匹配，2 正则。
     Option(usize),
+    /// 调用层级的方向：调用者或被调用者。
+    CallDirection(bool),
+    /// 调用树与代码预览之间的分隔线。
+    CallDivider,
     /// 结果列表中的一行。
     Row(usize),
     /// 其余部分（预览区）。
@@ -209,6 +213,8 @@ pub struct SearchDialog {
     /// 列出的不是查找结果，而是从位置浮窗放进面板的书签、用法或定义（见
     /// [`App::pin_places`]）；再次查找时换回查找结果。
     pub(crate) pinned: Option<PlacesKind>,
+    /// 当前窗口内手动调整过的调用树宽度比例，切换方向和标签时保留。
+    call_share: Option<f32>,
     /// 列出的是书签时，排在最前的文档和列出时书签的摘要：书签增删或文档修改后重新列出（见
     /// [`App::refresh_pinned_bookmarks`]）。
     pinned_bookmarks: Option<PinnedBookmarks>,
@@ -670,7 +676,9 @@ impl App {
             self.run_search_dialog();
         }
         let d = &mut self.search_dialog;
-        if let Some(due) = d.due {
+        if d.pinned.is_none()
+            && let Some(due) = d.due
+        {
             if now < due {
                 return Some(due);
             }
@@ -692,7 +700,10 @@ impl App {
                 .open
                 .then(|| self.search_dialog_body_parts().list.list),
         };
-        if let Some(list) = list {
+        // 调用层级只画符号名和位置，无需为各行读取源文件做语法高亮。
+        if self.search_dialog.pinned != Some(PlacesKind::Calls)
+            && let Some(list) = list
+        {
             self.advance_row_states(list.h);
         }
         running.then_some(now + crate::app::GLOBAL_POLL)
@@ -778,12 +789,19 @@ impl App {
     pub(in crate::app) fn search_dialog_accept(&mut self) {
         let d = &self.search_dialog;
         // 列出的还是上一次的结果，不打开。
-        if d.stale || d.due.is_some() {
+        if d.stale || (d.pinned.is_none() && d.due.is_some()) {
             return;
         }
         let Some(place) = d.places.as_ref().and_then(|p| p.items.get(d.selected)) else {
             return;
         };
+        if d.pinned == Some(PlacesKind::Calls) {
+            if !self.calls_current() {
+                return self.hint_at_name(winc_i18n::t!("editor-call-expired"));
+            }
+            let target = place.clone();
+            return self.open_place(&target, "");
+        }
         let (path, line, col) = (place.path.clone(), place.line, place.col.unwrap_or(0));
         let len = d.lens.get(d.selected).copied().unwrap_or(0);
         if let Some(pinned) = d.pinned_bookmarks {
@@ -827,7 +845,10 @@ impl App {
         let index = index.min(count - 1);
         let list = self.shown_list();
         let d = &mut self.search_dialog;
-        d.picked |= index != d.selected;
+        if index != d.selected {
+            d.picked = true;
+            d.preview.x = None;
+        }
         d.selected = index;
         let top = index as f32 * PICKER_ROW;
         if top < d.scroll {
@@ -1223,7 +1244,7 @@ impl App {
                     self.search_dialog_changed(true);
                 }
             }
-            DialogPart::Body => {}
+            DialogPart::Body | DialogPart::CallDirection(_) | DialogPart::CallDivider => {}
         }
         // 焦点已在三个输入框之一中时留在原处。
         if !matches!(
@@ -1247,6 +1268,27 @@ impl App {
         let count = self.search_dialog_preview_lines();
         let mut preview = std::mem::take(&mut self.search_dialog.preview);
         self.load_preview(&mut preview, at, first, count);
-        self.search_dialog.preview = preview;
+        let d = &mut self.search_dialog;
+        // 调用点可能来自尚未打开的文件。首次读到预览行后按服务器的列编码换算，避免
+        // 同一行的多个调用点都只标亮整行。跳转仍按原始协议范围定位。
+        if d.pinned == Some(PlacesKind::Calls)
+            && let Some(place) = d.places.as_mut().and_then(|p| p.items.get_mut(d.selected))
+            && place.col.is_none()
+            && let Some(target) = &place.protocol_range
+            && let Some(lines) = preview.lines()
+            && let Some(text) = lines.lines.get(lines.at - lines.first)
+        {
+            let mut range = target.range;
+            range.end.line = range.end.line.saturating_sub(range.start.line);
+            range.start.line = 0;
+            if let Some(chars) = target
+                .encoding
+                .char_range(&ropey::Rope::from_str(text), range)
+            {
+                place.col = Some(chars.start);
+                d.lens[d.selected] = chars.len();
+            }
+        }
+        d.preview = preview;
     }
 }
