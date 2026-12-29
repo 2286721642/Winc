@@ -68,11 +68,20 @@ struct DocumentTokens {
     range: Option<Cache>,
     /// 最近一次换算的修改。绘制每行时复用，不重复查询改动日志。
     shift: Cell<Option<ShiftMemo>>,
-    /// 服务器要求重新请求后尚未收到新的全文标记；期间仍显示旧标记。
+    /// 服务器要求刷新后尚未收到新的标记；期间仍显示旧标记。
     stale: bool,
+    /// 文本版本不变时，区分服务器要求刷新前后的标记。
+    refresh: u64,
 }
 
 impl DocumentTokens {
+    /// 是否已有对应版本的全文标记。
+    fn has_full(&self, revision: u64) -> bool {
+        self.full
+            .as_ref()
+            .is_some_and(|cache| cache.revision == revision)
+    }
+
     /// 返回与文档版本 `revision` 一致的标记，没有时返回较新的旧版本标记。
     fn latest(&self, revision: u64) -> Option<&Cache> {
         let caches = [&self.full, &self.range].into_iter().flatten();
@@ -196,6 +205,8 @@ pub(crate) struct SemanticResult {
     doc: DocumentId,
     /// 发出请求时的文本版本。
     revision: u64,
+    /// 开始换算时的刷新序号。
+    refresh: u64,
     /// 可见范围请求所覆盖的行。全文请求为 `None`。
     range: Option<Range<usize>>,
     /// 校验通过的标记。
@@ -220,26 +231,20 @@ impl App {
         let visible = top..bottom + 1;
         let state = &mut self.lsp.semantic;
         let changed = state.source != Some(source);
-        // 首次请求发出后、结果到达前，服务器也可能连续要求刷新。提前记录文档，使这些刷新
-        // 同样能标记为过期并合并请求。
-        let entry = state.entries.entry(source.0).or_default();
-        let has_full = entry
-            .full
-            .as_ref()
-            .is_some_and(|cache| cache.revision == source.1);
-        let shown = !entry.stale && state.source.is_none_or(|(id, _)| id != source.0);
-        let after = |delay| if shown { now } else { now + delay };
-        let viewport_changed = state.visible != visible || changed;
-        if changed {
-            state.source = Some(source);
-            state.full_failures = 0;
-            state.full_due = (full && (!has_full || entry.stale)).then_some(after(FULL_DELAY));
-            self.cancel_lsp(Lane::SemanticFull);
-        }
-        if viewport_changed {
-            self.lsp.semantic.visible = visible.clone();
-            self.lsp.semantic.range_due =
-                (supports_range && !has_full).then_some(after(RANGE_DELAY));
+        if changed || state.visible != visible {
+            // 首次请求尚未返回时也可能收到刷新通知，提前记录文档以合并连续的刷新请求。
+            let entry = state.entries.entry(source.0).or_default();
+            let has_full = entry.has_full(source.1);
+            let shown = !entry.stale && state.source.is_none_or(|(id, _)| id != source.0);
+            let after = |delay| if shown { now } else { now + delay };
+            state.visible = visible.clone();
+            state.range_due = (supports_range && !has_full).then_some(after(RANGE_DELAY));
+            if changed {
+                state.source = Some(source);
+                state.full_failures = 0;
+                state.full_due = (full && (!has_full || entry.stale)).then_some(after(FULL_DELAY));
+                self.cancel_lsp(Lane::SemanticFull);
+            }
             self.cancel_lsp(Lane::SemanticRange);
         }
         if self.lsp.semantic.range_due.is_some_and(|due| now >= due) {
@@ -297,6 +302,15 @@ impl App {
         tokens: SemanticTokens,
         range: Option<Range<usize>>,
     ) {
+        let state = &self.lsp.semantic;
+        // 同一批消息中可能既有刷新通知又有旧请求的响应。
+        if state.source != Some((pending.doc, pending.revision)) {
+            return;
+        }
+        let Some(entry) = state.entries.get(&pending.doc) else {
+            return;
+        };
+        let refresh = entry.refresh;
         let Some(rope) = self
             .editor
             .document(pending.doc)
@@ -312,18 +326,11 @@ impl App {
         let Some(options) = options else {
             return;
         };
-        let previous = range
-            .is_none()
-            .then(|| {
-                self.lsp
-                    .semantic
-                    .entries
-                    .get(&pending.doc)
-                    .and_then(|entry| entry.full.as_ref())
-                    .and_then(|cache| cache.raw.as_ref())
-                    .map(Arc::clone)
-            })
-            .flatten();
+        let previous = entry
+            .full
+            .as_ref()
+            .filter(|_| range.is_none())
+            .and_then(|cache| cache.raw.clone());
         let (doc, revision, encoding) = (pending.doc, pending.revision, pending.encoding);
         let work = move || {
             let delta = matches!(tokens, SemanticTokens::Delta { .. });
@@ -341,6 +348,7 @@ impl App {
                 wake,
                 doc,
                 revision,
+                refresh,
                 range,
                 cache,
                 delta,
@@ -369,35 +377,36 @@ impl App {
             return;
         }
         let state = &mut self.lsp.semantic;
-        let entry = state.entries.entry(result.doc).or_default();
+        let Some(entry) = state.entries.get_mut(&result.doc) else {
+            return;
+        };
+        let current = state.source == Some((result.doc, result.revision));
+        // 后台换算期间即使文档版本未变，服务器也可能已要求重新刷新。
+        if entry.refresh != result.refresh {
+            return;
+        }
         let Some(cache) = result.cache else {
             if result.delta {
                 entry.full = None;
-                if state.source == Some((result.doc, result.revision)) {
+                if current {
                     state.full_due = Some(Instant::now());
                 }
             }
             return;
         };
-        if let Some(range) = result.range {
-            if state.source != Some((result.doc, result.revision))
-                || range != state.visible
-                || entry
-                    .full
-                    .as_ref()
-                    .is_some_and(|full| full.revision == result.revision)
-            {
+        if let Some(range) = &result.range {
+            if !current || *range != state.visible || entry.has_full(result.revision) {
                 return;
             }
             entry.range = Some(cache);
         } else {
             entry.full = Some(cache);
             entry.range = None;
-            entry.stale = false;
-            if state.source == Some((result.doc, result.revision)) {
-                state.range_due = None;
-                self.cancel_lsp(Lane::SemanticRange);
-            }
+        }
+        entry.stale = false;
+        if current && result.range.is_none() {
+            state.range_due = None;
+            self.cancel_lsp(Lane::SemanticRange);
         }
 
         if self.editor.active().is_some_and(|doc| doc.id == result.doc)
@@ -425,12 +434,13 @@ impl App {
         state.full_due = Some(Instant::now() + FULL_DELAY * (1 << state.full_failures));
     }
 
-    /// 把 `docs` 的标记记为过期并重新请求当前文档的全文标记；新标记到达前仍显示旧标记。
+    /// 把 `docs` 的标记记为过期并重新请求当前文档的语义标记；新标记到达前仍显示旧标记。
     pub(super) fn refresh_semantic(&mut self, docs: &[DocumentId]) {
         let state = &mut self.lsp.semantic;
         for doc in docs {
             if let Some(entry) = state.entries.get_mut(doc) {
                 entry.stale = true;
+                entry.refresh = entry.refresh.wrapping_add(1);
             }
             // 清除记录的来源后，下一次计时按文档已切换处理，取消进行中的请求并重新排定。
             if state.source.is_some_and(|(id, _)| id == *doc) {
@@ -560,13 +570,10 @@ fn decode(
         };
         // 条件编译中未启用的代码按注释着色，不论类别是否认识。标准库来源不改变函数、命名空间等
         // 类别。
-        let kind = match kinds.get(*kind as usize) {
-            Some(_) if bits & inactive != 0 => Some(TokenKind::Comment),
-            Some(kind) => *kind,
-            None => None,
-        };
-        let Some(mut kind) = kind else {
-            continue;
+        let mut kind = match kinds.get(*kind as usize) {
+            Some(_) if bits & inactive != 0 => TokenKind::Comment,
+            Some(Some(kind)) => *kind,
+            _ => continue,
         };
         if bits & readonly != 0 && matches!(kind, TokenKind::Variable | TokenKind::Property) {
             kind = TokenKind::Constant;
