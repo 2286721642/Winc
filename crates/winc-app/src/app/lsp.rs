@@ -33,7 +33,7 @@ mod semantic;
 mod settings;
 mod show;
 mod signature;
-mod symbols;
+pub(in crate::app) mod symbols;
 pub(crate) mod tip;
 mod tree_marks;
 pub(crate) use tree_marks::DiagSummary;
@@ -308,7 +308,7 @@ pub(crate) struct Manager {
     /// 拉取诊断的请求状态和各文档的结果标识。
     pull: pull::PullState,
     /// 供符号列表、大纲与粘滞滚动共用的缓存。
-    symbols: symbols::Symbols,
+    pub(in crate::app) symbols: symbols::Symbols,
     /// 折叠范围的请求计时。
     folding: folding::Folding,
     /// 快速打开中 `#` 模式的工作区符号。

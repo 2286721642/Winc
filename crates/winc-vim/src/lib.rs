@@ -22,7 +22,7 @@ mod vim;
 pub use command::TextObject;
 pub use command::{Action, Entry, Focusing, Force, Kind, Mode, Modes, Motion, Operator, Support};
 pub use host::{AppCommand, Fold, Host, HostOption, Indentation, Input, Listing, Message, Place};
-pub use host::{Query, Scroll};
+pub use host::{Query, Scroll, Symbols};
 pub use key::{Code, Key, Mods, Named, notation};
 pub use parser::{Body, Command, Movement, Outcome, Parser, Target};
 pub use register::{Clipboard, Registers};

@@ -626,6 +626,7 @@ impl App {
                     matched: None,
                     deferred: Vec::new(),
                     preview: None,
+                    symbols: None,
                 };
                 state.vim.reset(&mut host);
             }
@@ -676,9 +677,13 @@ impl App {
                 row: preview_row(laid, head),
                 goal: std::cell::Cell::new(markdown.goal),
             });
-        let doc = match &mut state.side {
-            Some(held) => &mut held.doc,
-            None => self.editor.documents.get_mut(index?)?,
+        let (doc, symbols) = match &mut state.side {
+            Some(held) => (&mut held.doc, None),
+            None => {
+                let doc = self.editor.documents.get_mut(index?)?;
+                let symbols = self.lsp.symbols.of(doc.id).filter(|_| doc.lsp_attached());
+                (doc, symbols)
+            }
         };
         let mut host = DocHost {
             doc,
@@ -689,6 +694,7 @@ impl App {
             matched: None,
             deferred: Vec::new(),
             preview,
+            symbols,
         };
         let result = if allow_clip {
             f(&mut state.vim, &mut shared(), &mut host)
@@ -1202,6 +1208,7 @@ impl App {
             Message::BadPattern(at) => {
                 t!("editor-vim-bad-pattern", column = (at + 1).to_string())
             }
+            Message::NoSymbols => t!("editor-vim-no-symbols").to_owned(),
             Message::NoSearch => t!("editor-vim-no-search").to_owned(),
             Message::NoMark(name) => t!("editor-vim-no-mark", name = name.to_string()),
             Message::BadCommand => t!("editor-vim-bad-command").to_owned(),

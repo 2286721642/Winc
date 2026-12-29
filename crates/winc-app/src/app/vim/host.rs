@@ -5,8 +5,8 @@ use std::ops::Range;
 
 use winc_core::{Change, Indent, Lines, Selection};
 use winc_editor::{Command, Content, Document, FoldCommand, ModalLine, ModalPattern};
-use winc_vim::Scroll;
 use winc_vim::{AppCommand, Fold, Host, HostOption, Indentation, Input, Message, Place, Query};
+use winc_vim::{Scroll, Symbols};
 
 use super::preview::PreviewView;
 
@@ -99,6 +99,8 @@ pub(super) struct DocHost<'a> {
     pub(super) deferred: Vec<Deferred>,
     /// 在可编辑的 Markdown 预览中时为预览的排版，显示行与滚动按排版计算。
     pub(super) preview: Option<PreviewView<'a>>,
+    /// 语言服务器给出的符号。
+    pub(super) symbols: Option<&'a crate::app::lsp::symbols::Entry>,
 }
 
 /// 返回文档 `doc` 在可以容纳 `rows` 个显示行的窗口中，光标可以停留的文本行。
@@ -241,6 +243,10 @@ impl Host for DocHost<'_> {
     fn note_selections(&mut self) {
         let extra = self.doc.extra_selections().to_vec();
         (self.doc.history).note_selections(self.doc.selection, extra);
+    }
+
+    fn symbols(&self, kind: Symbols) -> Option<Vec<(usize, usize)>> {
+        self.symbols?.ranges_in(self.doc, kind)
     }
 
     fn read_only(&self) -> bool {

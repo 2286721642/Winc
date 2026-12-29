@@ -4,7 +4,7 @@ use winc_core::{Lines, Selection, movement as grapheme};
 
 use super::{Cmd, cursor, directed, line_start, lines_of, put, widened};
 use crate::command::{Shape, TextObject};
-use crate::host::Host;
+use crate::host::{Host, Message, Symbols};
 use crate::motion::MAX_STEPS;
 use crate::object::{self, At};
 use crate::text;
@@ -212,6 +212,17 @@ impl Vim {
         around: bool,
         count: usize,
     ) {
+        let kind = match name {
+            'f' => Some(Symbols::Function),
+            't' => Some(Symbols::Type),
+            _ => None,
+        };
+        let symbols = kind.map(|kind| host.symbols(kind));
+        if symbols == Some(None) {
+            self.error(host, Message::NoSymbols);
+            return;
+        }
+        let symbols = symbols.flatten();
         let shape = match name {
             'w' => Some(Shape::Word),
             'W' => Some(Shape::BigWord),
@@ -224,6 +235,20 @@ impl Vim {
             let text = host.text();
             let at = cursor(text, *range);
             let selected = match shape {
+                _ if let Some(symbols) = &symbols => (symbols.iter())
+                    .filter(|(from, to)| (*from..*to).contains(&at))
+                    .min_by_key(|(from, to)| to - from)
+                    .and_then(|&(from, to)| {
+                        if around {
+                            return Some((from, to));
+                        }
+                        // 主体是末尾的大括号及其中的文本。
+                        let end = grapheme::prev_grapheme(text, to);
+                        let body = (text.char_at(end) == Some('}'))
+                            .then(|| self.helix_pair(host, end, '}'))?;
+                        body.map(|pair| (pair.open.0, pair.close.1))
+                            .filter(|body| body.0 >= from)
+                    }),
                 Some(shape) => {
                     let at = At {
                         cursor: at,
@@ -260,6 +285,52 @@ impl Vim {
         }
         self.failed |= !found;
         self.set_ranges(host, ranges, primary);
+    }
+
+    /// 移到之后（`forward` 为真）或之前的第 `count` 个 `kind` 并选中，选择模式下扩大选区。
+    pub(super) fn goto_symbol(
+        &mut self,
+        host: &mut impl Host,
+        kind: Symbols,
+        forward: bool,
+        count: usize,
+    ) {
+        let Some(mut all) = host.symbols(kind) else {
+            self.error(host, Message::NoSymbols);
+            return;
+        };
+        // 起点或终点相同时外层的在先。
+        all.sort_unstable_by_key(|&(from, to)| {
+            if forward {
+                (from, usize::MAX - to)
+            } else {
+                (to, usize::MAX - from)
+            }
+        });
+        let extend = self.extends();
+        let mut found = false;
+        self.each_range(host, |text, s| {
+            let mut at = cursor(text, s);
+            let mut target = None;
+            for _ in 0..count.min(all.len()) {
+                let next = if forward {
+                    all.get(all.partition_point(|symbol| symbol.0 <= at))
+                } else {
+                    all[..all.partition_point(|symbol| symbol.1 < at)].last()
+                };
+                let Some(&(from, to)) = next else {
+                    break;
+                };
+                at = grapheme::prev_grapheme(text, to);
+                target = Some(if forward { (from, to) } else { (to, from) });
+            }
+            let Some((anchor, head)) = target else {
+                return s;
+            };
+            found = true;
+            Selection::new(if extend { s.anchor } else { anchor }, head)
+        });
+        self.failed |= !found;
     }
 
     /// 返回位置 `at` 两侧成对的符号 `name`。`m` 表示最近的一对。

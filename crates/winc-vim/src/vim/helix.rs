@@ -18,7 +18,7 @@ use winc_core::{Lines, Selection, movement as grapheme};
 
 use super::{Shared, Vim, edit, swallowed};
 use crate::command::{Focusing, Mode, Motion, Operator, Scrolling};
-use crate::host::{AppCommand, Host, Input, Listing, Message};
+use crate::host::{AppCommand, Host, Input, Listing, Message, Symbols};
 use crate::key::{Key, Named, notation};
 use crate::motion::{Find, Want};
 use crate::operator;
@@ -136,6 +136,8 @@ enum Cmd {
     Filter(Filter),
     /// 选中文本对象。真为连同两侧。
     Object(bool),
+    /// 移到函数或类型并选中。真为向后文。
+    Symbol(Symbols, bool),
 
     /// 输入模式并查找。真为向后文。
     Search(bool),
@@ -300,6 +302,8 @@ static KEYS: &[(&str, Cmd)] = &[
     ("z/", Cmd::Search(true)), ("z?", Cmd::Search(false)),
     ("zn", Cmd::SearchAgain(true)), ("zN", Cmd::SearchAgain(false)),
 
+    ("]f", Cmd::Symbol(Symbols::Function, true)), ("[f", Cmd::Symbol(Symbols::Function, false)),
+    ("]t", Cmd::Symbol(Symbols::Type, true)), ("[t", Cmd::Symbol(Symbols::Type, false)),
     ("]p", Cmd::Paragraph(true)), ("[p", Cmd::Paragraph(false)),
     ("]d", Cmd::Run("Go to Next Problem")), ("[d", Cmd::Run("Go to Previous Problem")),
     ("]g", Cmd::Run("Go to Next Difference")), ("[g", Cmd::Run("Go to Previous Difference")),
@@ -704,6 +708,7 @@ impl Vim {
                 Some(pos) => self.goto_pos(host, pos),
                 None => self.failed = true,
             },
+            Cmd::Symbol(kind, forward) => self.goto_symbol(host, kind, forward, times(count)),
             Cmd::Paragraph(forward) => self.move_paragraphs(host, forward, times(count)),
             Cmd::MatchPair => self.match_pair(host),
             Cmd::Scroll(scrolling) => self.scroll_helix(host, scrolling, count),

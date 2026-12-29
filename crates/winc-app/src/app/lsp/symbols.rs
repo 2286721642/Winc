@@ -28,7 +28,7 @@ struct Block {
 }
 
 /// 某一文档版本的符号结果。
-struct Entry {
+pub(in crate::app) struct Entry {
     /// 最近一次请求的版本，请求未得到应答时为 `None`。
     requested: Option<u64>,
     /// 下列结果所属的版本；新结果到达之前保留上一版本的结果。
@@ -39,9 +39,42 @@ struct Entry {
     symbols: Vec<Symbol>,
     /// 按起点排序的块。
     blocks: Vec<Block>,
+    /// 各函数与类型的种类和完整范围（字节偏移）。
+    ranges: Vec<(winc_vim::Symbols, usize, usize)>,
 }
 
 impl Entry {
+    /// 返回 `doc` 当前版本中各个 `kind` 的起止位置（字符偏移），改动涉及其端点的略去。没有符号，或
+    /// 改动日志不足以确定改动位置时返回 `None`。
+    pub(in crate::app) fn ranges_in(
+        &self,
+        doc: &Document,
+        kind: winc_vim::Symbols,
+    ) -> Option<Vec<(usize, usize)>> {
+        if self.symbols.is_empty() {
+            return None;
+        }
+        let rope = doc.text().rope()?;
+        let edit = if self.revision == doc.revision {
+            None
+        } else {
+            Some(doc.byte_span_since(self.revision)?)
+        };
+        let place = |byte: usize| {
+            let byte = match &edit {
+                Some(edit) if byte >= edit.old.end => byte - edit.old.end + edit.new.end,
+                Some(edit) if byte > edit.old.start => return None,
+                _ => byte,
+            };
+            rope.try_byte_to_char(byte).ok()
+        };
+        let ranges = (self.ranges.iter())
+            .filter(|(of, ..)| *of == kind)
+            .filter_map(|&(_, from, to)| Some((place(from)?, place(to)?)))
+            .filter(|(from, to)| from < to);
+        Some(ranges.collect())
+    }
+
     /// 返回平移到 `doc` 当前版本的范围；改动日志不足以确定改动位置，或某次改动有多处且行数有
     /// 变化时返回 `None`。
     ///
@@ -96,7 +129,7 @@ fn index(blocks: &mut [Block]) {
 
 /// 各文档缓存以及当前文档的查询计时。
 #[derive(Default)]
-pub(super) struct Symbols {
+pub(in crate::app) struct Symbols {
     /// 最近观察到的文档和版本。
     source: Option<(DocumentId, u64)>,
     /// 重新查询的时间。
@@ -108,6 +141,11 @@ pub(super) struct Symbols {
 }
 
 impl Symbols {
+    /// 返回文档 `id` 的符号结果。
+    pub(in crate::app) fn of(&self, id: DocumentId) -> Option<&Entry> {
+        self.cache.get(&id)
+    }
+
     /// 重新查询 `docs` 中没有符号的文档。服务器加载项目期间可能以空列表应答。
     pub(super) fn retry_empty(&mut self, docs: &[DocumentId]) {
         for id in docs {
@@ -124,9 +162,10 @@ impl Symbols {
 }
 
 impl App {
-    /// 粘滞滚动或大纲可见时，停稳后查询当前文档的符号。
+    /// 粘滞滚动、大纲或 Helix 键位用到符号时，停稳后查询当前文档的符号。
     pub(super) fn lsp_symbols_tick(&mut self, now: Instant) -> Option<Instant> {
-        if self.config.sticky_scroll == Some(false) && !self.outline_shown() {
+        let helix = self.config.vim_enabled == Some(true) && self.config.vim_helix == Some(true);
+        if self.config.sticky_scroll == Some(false) && !self.outline_shown() && !helix {
             return None;
         }
         let doc = self.editor.active()?;
@@ -189,6 +228,7 @@ impl App {
                 lines: 0,
                 symbols: Vec::new(),
                 blocks: Vec::new(),
+                ranges: Vec::new(),
             });
             entry.requested = Some(revision);
         }
@@ -242,6 +282,7 @@ impl App {
             lines: rope.len_lines(),
             symbols: Vec::new(),
             blocks: Vec::new(),
+            ranges: Vec::new(),
         };
         collect(&mut entry, rope, encoding, symbols, 0, None);
         entry
@@ -360,6 +401,18 @@ fn collect(
                 end,
                 max_end: end,
             });
+        }
+        let named = match item.kind {
+            6 | 9 | 12 => Some(winc_vim::Symbols::Function),
+            5 | 10 | 11 | 19 | 23 => Some(winc_vim::Symbols::Type),
+            _ => None,
+        };
+        if let Some(named) = named
+            && let Some(from) = encoding.offset(rope, item.range.start)
+            && let Some(to) = encoding.offset(rope, item.range.end)
+        {
+            let ends = (rope.char_to_byte(from), rope.char_to_byte(to));
+            entry.ranges.push((named, ends.0, ends.1));
         }
         entry.symbols.push(Symbol {
             name: item.name.clone(),

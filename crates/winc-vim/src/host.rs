@@ -55,6 +55,8 @@ pub enum Message {
     NotFound,
     /// 模式中有无法转换的写法；值为该写法在模式中的字符偏移。
     BadPattern(usize),
+    /// 宿主没有当前文本中函数与类型的范围。
+    NoSymbols,
     /// 还没有查找过，无法重复上一次查找。
     NoSearch,
     /// 标记没有设置；值为标记名。
@@ -216,6 +218,15 @@ pub enum AppCommand {
     Help,
 }
 
+/// 由宿主给出范围的代码结构。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Symbols {
+    /// 函数与方法。
+    Function,
+    /// 类、结构体、接口等类型，以及 Rust 的 `impl` 块。
+    Type,
+}
+
 /// 滚动之后一行在窗口中的位置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
@@ -337,6 +348,12 @@ pub trait Host {
     /// 记下分组期间此刻的各选区：当前撤销单元已有修改时重做之后回到这些选区，否则撤销下一个
     /// 撤销单元之后回到这些选区。
     fn note_selections(&mut self);
+
+    /// 返回文本中各个 `kind` 的起止位置，次序不限。没有可用的结果时返回 `None`。
+    fn symbols(&self, kind: Symbols) -> Option<Vec<(usize, usize)>> {
+        let _ = kind;
+        None
+    }
 
     /// 是否不能修改文本。
     fn read_only(&self) -> bool {
