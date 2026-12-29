@@ -243,7 +243,7 @@ impl App {
         ))
     }
 
-    /// 用鼠标或光标作为弹出菜单的定位基准。
+    /// 用鼠标或光标作为弹出菜单的定位基准，停在第一项上。
     fn open_action_menu(&mut self) {
         if self
             .lsp
@@ -266,6 +266,7 @@ impl App {
             },
         );
         self.open_context_menu(MenuTarget::LspActions, at);
+        self.select_first_in_popup();
         if let Some((_, y)) = anchor {
             self.align_popup(column, Some((y, y + self.fonts.line_height)));
         }

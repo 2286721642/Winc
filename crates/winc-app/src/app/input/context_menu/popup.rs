@@ -687,6 +687,13 @@ impl App {
         }
     }
 
+    /// 停在窗口内菜单第一个能选的行上，回车即可执行。
+    pub(in crate::app) fn select_first_in_popup(&mut self) {
+        if let Some(level) = self.popup_mut().and_then(|popup| popup.levels.first_mut()) {
+            level.hover = level.rows.iter().position(PopupRow::selectable);
+        }
+    }
+
     /// 关掉窗口内的菜单，不执行任何命令。
     ///
     /// 菜单打开期间指针一律为箭头：关掉后按鼠标下方的部件重新选择，鼠标不动仍然恢复。

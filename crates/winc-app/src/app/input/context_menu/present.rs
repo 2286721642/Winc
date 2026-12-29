@@ -1411,8 +1411,12 @@ impl App {
             }
             _ => None,
         };
-        // 日期菜单和其余日志筛选面板一样在窗口内绘制。
-        let in_window = matches!(target, MenuTarget::MarkdownBlock(..) | MenuTarget::LogDate);
+        // 日期菜单和其余日志筛选面板一样在窗口内绘制。系统菜单不能预先选中一项，代码操作因此也在
+        // 窗口内绘制。
+        let in_window = matches!(
+            target,
+            MenuTarget::MarkdownBlock(..) | MenuTarget::LogDate | MenuTarget::LspActions
+        );
         // 右键不一定移动焦点，菜单关闭后不能继续等待之前组合键的第二段。
         self.cancel_chord();
         self.overlays.context_menu = Some(ContextMenu {
