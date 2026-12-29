@@ -393,6 +393,8 @@ impl App {
     ) -> impl Iterator<Item = (Range<usize>, &'a Diagnostic)> {
         let doc = self.editor.document(joined.doc);
         doc.into_iter().flat_map(move |doc| {
+            // 文档不在磁盘上，提到其文件名的诊断说明的是读取文件失败，与代码无关。
+            let file = (doc.path.as_deref()).and_then(|path| path.file_name()?.to_str());
             let line = |at: usize| doc.text().pos_to_line_col(at.min(doc.text().end_pos())).0;
             let range = range.clone();
             doc.lsp_diagnostics(line(range.start)..line(range.end) + 1)
@@ -401,6 +403,7 @@ impl App {
                     found.start <= range.end
                         && found.end >= range.start
                         && !code.is_some_and(|code| part.spec.ignore.contains(&code))
+                        && !file.is_some_and(|file| diagnostic.message.contains(file))
                 })
         })
     }
