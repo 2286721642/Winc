@@ -466,6 +466,8 @@ pub enum UserEvent {
     GitSwitchBranch(winc_editor::git::Branch, bool),
     /// 确认框中确认强制推送当前分支。
     GitForcePush,
+    /// 推送被拒绝的提示框中选好了拉取的方式，`true` 为变基：拉取后重新推送。
+    GitPullAndPush(bool),
     /// 确认框中确认推送对话框的强制推送。
     GitForcePushDialog,
     /// 新增 TODO 的确认框：仍然提交（`true`）或取消。

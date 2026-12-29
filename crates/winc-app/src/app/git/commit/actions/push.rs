@@ -114,16 +114,21 @@ impl App {
 
     /// 在后台同步（[`winc_editor::git::Git::sync`]）；需要强制推送而 `force` 为假时转为询问。
     pub(in crate::app) fn run_git_sync(&mut self, force: bool) {
-        self.run_git_sync_with(Vec::new(), force);
+        self.run_git_sync_with(Vec::new(), force, self.pull_mode());
     }
 
     /// 同步当前分支，之后把一并提交了的其他仓库 `others` 推送出去（见 [`push_with_others`]）。
-    /// 当前分支需要先确认强制推送时，`others` 不等确认，失败的原因随询问一起交回。
-    pub(super) fn run_git_sync_with(&mut self, others: Vec<PathBuf>, force: bool) {
+    /// 当前分支需要先确认强制推送时，`others` 不等确认，失败的原因随询问一起交回。拉取的方式
+    /// `rebase` 同 [`App::pull_mode`]。
+    pub(super) fn run_git_sync_with(
+        &mut self,
+        others: Vec<PathBuf>,
+        force: bool,
+        rebase: Option<bool>,
+    ) {
         let Some(root) = self.git.root.clone() else {
             return;
         };
-        let rebase = self.pull_mode();
         self.git_operate_declinable(
             root,
             t!("git-op-sync").into(),
@@ -316,16 +321,25 @@ impl App {
             PushSource::Branch(name) => t!("git-op-push-branch", name = name.as_str()),
             _ => t!("git-op-push").into(),
         };
+        let pulls = source == PushSource::Head
+            && expected.is_none()
+            && self.current_upstream() == Some(&format!("{remote}/{target}"));
         self.git_operate_then(what, move |git, root| {
-            git.push_to(
+            let pushed = git.push_to(
                 root,
                 (&source.rev(), &remote, &target),
                 tags,
                 publish,
                 expected.as_deref(),
-            )
-            .map(|summary| (summary, Then::Pushed))
+            );
+            push_outcome(git, root, pushed, pulls)
         });
+    }
+
+    /// 当前分支的上游，写作 `<远程>/<分支>`。
+    fn current_upstream(&self) -> Option<&String> {
+        let current = self.git.branches.iter().find(|b| b.current && !b.remote);
+        current.and_then(|b| b.upstream.as_ref())
     }
 
     /// 多仓库「推送提交」对话框按了主按钮：依次推送所有勾选的仓库，单个失败不中断其余仓库。
@@ -375,8 +389,7 @@ impl App {
 
     /// 同步的确认框内容：（标题，说明，确认按钮的文字）。
     fn sync_prompt(&self) -> (String, String, String) {
-        let current = self.git.branches.iter().find(|b| b.current && !b.remote);
-        let upstream = current.and_then(|b| b.upstream.as_deref()).unwrap_or("");
+        let upstream = self.current_upstream().map_or("", String::as_str);
         let (ahead, behind) = (self.git.status.as_ref()).map_or((0, 0), |s| (s.ahead, s.behind));
         // 拉取的来源写远程的地址；取不到地址时写远程名。
         let remote = split_upstream(upstream, &self.git.remotes).map_or(upstream, |(r, _)| r);
@@ -412,11 +425,15 @@ impl App {
         let remote = match intent {
             PushIntent::Publish(remote) => Some(remote),
             PushIntent::Push => None,
-            PushIntent::Sync => return self.run_git_sync_with(others, false),
+            PushIntent::Sync => return self.run_git_sync_with(others, false, self.pull_mode()),
         };
         let Some(root) = self.git.root.clone() else {
             return;
         };
+        let target = self.git.push_target.as_ref();
+        let pulls = remote.is_none()
+            && others.is_empty()
+            && target.is_none_or(|to| Some(to) == self.current_upstream());
         self.git_operate_declinable(
             root,
             t!("git-op-push").into(),
@@ -426,9 +443,30 @@ impl App {
                     None => git.push(root, true),
                 };
                 let pushed = push_with_others(git, root, own, &others, declined);
-                pushed.map(|summary| (summary, Then::Pushed))
+                push_outcome(git, root, pushed, pulls)
             },
         );
+    }
+
+    /// 上游有 `count` 个本地没有的提交，推送被拒绝：用提示框选择变基或合并，之后拉取并重新推送。
+    pub(in crate::app) fn choose_pull_mode(&mut self, count: usize) {
+        let buttons = vec![
+            AlertButton::new(t!("git-push-rejected-rebase")),
+            AlertButton::new(t!("git-push-rejected-merge")),
+            AlertButton::cancel(t!("common-cancel")),
+        ];
+        self.show_alert(
+            &t!("git-push-rejected", count = count),
+            t!("git-push-rejected-detail"),
+            buttons,
+            None,
+            |choice, _| (choice < 2).then_some(UserEvent::GitPullAndPush(choice == 0)),
+        );
+    }
+
+    /// 提示框中选好了拉取的方式：拉取上游的提交，再重新推送。
+    pub(in crate::app) fn pull_and_push(&mut self, rebase: bool) {
+        self.run_git_sync_with(Vec::new(), false, Some(rebase));
     }
 
     /// 提示没有推送成功的其他仓库，`warning` 为空时不提示。
@@ -451,6 +489,25 @@ impl App {
         self.show_confirm(&message, &detail, button, |ok| {
             ok.then_some(UserEvent::GitForcePush)
         });
+    }
+}
+
+/// 推送的结果 `pushed` 对应的后续动作。`pulls` 表示推送的是当前分支、目标是它的上游：上游有本地
+/// 没有的提交时转为选择拉取的方式，失败的原因随询问一起交回。
+fn push_outcome(
+    git: &Git,
+    root: &Path,
+    pushed: Result<String, String>,
+    pulls: bool,
+) -> Result<(String, Then), String> {
+    let error = match pushed {
+        Ok(summary) => return Ok((summary, Then::Pushed)),
+        Err(error) => error,
+    };
+    let missing = pulls.then(|| git.missing_after_rejection(root, &error));
+    match missing.flatten() {
+        Some(count) => Ok((error, Then::ChoosePull(count))),
+        None => Err(error),
     }
 }
 

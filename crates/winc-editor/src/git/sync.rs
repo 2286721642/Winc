@@ -151,6 +151,20 @@ impl Git {
         Ok(Synced::Done(summary))
     }
 
+    /// 推送以 `error` 失败后获取上游，返回上游有而本地从未有过的提交数。
+    ///
+    /// 失败的原因不是拒绝更新引用，上游没有这样的提交，或获取失败时为 `None`。判断依据是获取后的
+    /// 提交，不是 `error` 括号中的原因：它随 `git` 的语言变化。
+    pub fn missing_after_rejection(&self, root: &Path, error: &str) -> Option<usize> {
+        if !error.starts_with("! [") {
+            return None;
+        }
+        self.operate(root, &["fetch"]).ok()?;
+        let cancel = Cancel::default();
+        let behind = self.count(root, &["HEAD..@{upstream}"], &cancel).ok()?;
+        (behind > 0 && !self.rewritten(root, &cancel).ok()?).then_some(behind)
+    }
+
     /// 从上游拉取：`rebase` 为真时变基，为假时合并，为 `None` 时按配置（[`Git::pull_rebases`]）。
     ///
     /// 未配置 `pull.rebase` 时 `git` 拒绝拉取分叉的分支，因此这时显式按合并方式拉取。未提交的更改

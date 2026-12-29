@@ -744,7 +744,7 @@ impl App {
                             if push_after {
                                 match self.push_intent() {
                                     Some(PushIntent::Push) if sync => {
-                                        self.run_git_sync_with(others, false)
+                                        self.run_git_sync_with(others, false, self.pull_mode())
                                     }
                                     Some(intent) => self.run_push_with(intent, others),
                                     // 当前仓库没有远程，已经说明：只推送其他仓库。
