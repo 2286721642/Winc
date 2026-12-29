@@ -409,6 +409,23 @@ impl App {
         self.restore_session_extras(session.as_ref());
     }
 
+<<<<<<< ours
+||||||| base
+    /// 启动时随无目录窗口的标签恢复侧栏及「已打开的编辑器」面板开关。
+    pub(crate) fn restore_standalone_panels(&mut self, session: &Session) {
+        self.panels.sidebar.visible = !session.sidebar_hidden;
+        self.panels.open_editors.visible = session.open_editors;
+    }
+
+=======
+    /// 启动时随无目录窗口的标签恢复侧栏及「已打开的编辑器」面板开关。
+    pub(crate) fn restore_standalone_panels(&mut self, session: &Session) {
+        self.panels.sidebar.visible = !session.sidebar_hidden;
+        self.panels.open_editors.visible = session.open_editors;
+        self.restore_panel_session(session.panel.clone());
+    }
+
+>>>>>>> theirs
     /// 恢复会话里的附加状态：LSP 来源映射、工作区最近文件与「已打开的编辑器」面板开关。
     fn restore_session_extras(&mut self, session: Option<&winc_config::Session>) {
         let Some(session) = session else {
@@ -469,6 +486,7 @@ impl App {
         (self.panels.outline).restore(session.as_ref().is_some_and(|s| s.outline_open));
         let sections = session.as_ref().map(|s| s.sections.as_slice());
         self.panels.sections.restore(sections.unwrap_or_default());
+        self.restore_panel_session(session.as_ref().and_then(|s| s.panel.clone()));
         self.restore_aux_session(session.as_ref().and_then(|s| s.aux.as_ref()));
         let run = session
             .as_ref()
@@ -722,6 +740,15 @@ impl App {
             languages: tabs.languages,
             encodings: tabs.encodings,
             page_tabs: tabs.pages,
+<<<<<<< ours
+||||||| base
+            sidebar_hidden: !self.panels.sidebar.visible,
+            open_editors: self.panels.open_editors.visible,
+=======
+            sidebar_hidden: !self.panels.sidebar.visible,
+            open_editors: self.panels.open_editors.visible,
+            panel: self.panel_session(),
+>>>>>>> theirs
             ..Session::default()
         })
     }
@@ -830,6 +857,7 @@ impl App {
         let outline_open = self.panels.outline.open;
         let open_editors = self.panels.open_editors.visible;
         let sections = self.panels.sections.session();
+        let panel = self.panel_session();
         let locked = (self.editor.documents.iter()).filter(|doc| doc.is_locked());
         let readonly = locked.filter_map(|doc| doc.path.clone()).collect();
         let readonly_all = self.editor.all_locked();
@@ -904,6 +932,7 @@ impl App {
                 outline_open,
                 open_editors,
                 sections,
+                panel,
                 window,
                 panes,
                 repositories,
