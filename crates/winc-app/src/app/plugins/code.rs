@@ -784,6 +784,12 @@ impl App {
                 let params = with_tab(&[("page", page), ("url", &url)]);
                 self.code_send(plugin, "winc/click", params);
             }
+            PageEvent::SelectionMenu { id, text, node } => {
+                self.code_interacted(plugin);
+                let mut pairs = vec![("page", page), ("id", &id), ("text", &text)];
+                pairs.extend(node.as_deref().map(|node| ("node", node)));
+                self.code_send(plugin, "winc/selectionMenu", with_tab(&pairs));
+            }
             PageEvent::Drop { id, paths, folders } => {
                 self.code_interacted(plugin);
                 let paths = self.code_grant_files(plugin, &paths);

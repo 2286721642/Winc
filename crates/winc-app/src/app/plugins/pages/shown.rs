@@ -833,6 +833,14 @@ impl PluginPage {
         ))
     }
 
+    /// 选中文字的右键菜单中附加的菜单项，页面脱离进程后没有。
+    pub(in crate::app::plugins) fn selection_menu(&self) -> Arc<[(String, String)]> {
+        match &self.state {
+            PageState::Ready(tree) if !self.detached() => tree.selection_menu.clone(),
+            _ => Arc::default(),
+        }
+    }
+
     /// 等待附件期间节点可能被替换、隐藏或禁用。富文本链接和图片热点没有独立的节点。
     pub(in crate::app::plugins) fn accepts_action(&self, event: &PageEvent) -> bool {
         let PageState::Ready(tree) = &self.state else {

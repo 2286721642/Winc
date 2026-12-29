@@ -147,6 +147,7 @@ impl UserFiles {
                 | PageEvent::ViewClick(..)
                 | PageEvent::Activate(_)
                 | PageEvent::ClickUrl(_)
+                | PageEvent::SelectionMenu { .. }
                 | PageEvent::Submit { .. }
                 | PageEvent::Key { .. }
                 | PageEvent::Input { .. }

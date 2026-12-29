@@ -67,6 +67,8 @@ pub(super) const MAX_INTEGER: f64 = 9_007_199_254_740_991.0;
 pub(super) const MAX_TITLE: usize = 80;
 /// `winc/setColors` 中最多的颜色段数。
 const MAX_COLORS: usize = 100_000;
+/// 页面为选中文字的右键菜单添加的菜单项的最大数量。
+const MAX_SELECTION_ITEMS: usize = 8;
 /// `winc/setColors` 中最多的种类数。
 const MAX_COLOR_KINDS: usize = 64;
 
@@ -630,6 +632,20 @@ fn render(params: &Json, icons: &PageIcons) -> Result<Inbound, Reason> {
         return Err(bad("nodes"));
     }
     tree.wide = params.get("width").and_then(Json::as_str) == Some("wide");
+    tree.selection_menu = match params.get("selectionMenu") {
+        None | Some(Json::Null) => Arc::default(),
+        Some(items) => (items.as_array())
+            .filter(|items| items.len() <= MAX_SELECTION_ITEMS)
+            .and_then(|items| {
+                let item = |item: &Json| {
+                    let id = item.get("id")?.as_str().filter(|id| valid_id(id))?;
+                    let text = plain(item.get("text")?.as_str()?, MAX_TITLE, false);
+                    Some((id.to_owned(), text))
+                };
+                items.iter().map(item).collect()
+            })
+            .ok_or_else(|| bad("selectionMenu"))?,
+    };
     Ok(Inbound::Render {
         page: page.to_owned(),
         tab,
