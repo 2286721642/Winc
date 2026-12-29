@@ -695,6 +695,9 @@ impl App {
             self.reload_state();
             self.refresh_plugin_secrets();
         } else {
+            if self.editing_stepper() {
+                self.settings_leave_field();
+            }
             self.cancel_chord();
             self.dismiss_command_popup();
             // 离开窗口时关掉窗口内画出来的菜单：回来时它已经不对应当前看到的位置。
@@ -738,9 +741,6 @@ impl App {
             UserEvent::BrowserOpened(result, dirty) => self.browser_opened(result, dirty),
             UserEvent::TerminalLinkResolved(path, is_dir) => {
                 self.open_terminal_resolved(path, is_dir);
-            }
-            UserEvent::ProjectConfigReady(path, result) => {
-                self.project_config_ready(path, result);
             }
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),

@@ -52,6 +52,16 @@ impl App {
             .map(|(_, adapter)| adapter)
     }
 
+    /// 返回不考虑用户设置时，已安装的插件在目录 `folder` 中为语言 `language` 提供的适配器类型。
+    pub(in crate::app) fn default_debugger_name(
+        &self,
+        folder: &Path,
+        language: &str,
+    ) -> Option<&str> {
+        self.default_debugger(folder, language)
+            .map(|a| a.declared.name.as_str())
+    }
+
     /// 选择目录 `folder` 中语言为 `language` 的文件使用的适配器。指定类型后不再回退到其他插件。
     pub(super) fn file_debugger(&self, folder: &Path, language: &str) -> FileDebugger<'_> {
         let choice = self

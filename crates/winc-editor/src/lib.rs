@@ -149,7 +149,7 @@ impl Default for Editor {
             align_columns: true,
             render_controls: true,
             advance: winc_core::text::Advance::GRID,
-            tab_width: 4,
+            tab_width: Self::DEFAULT_TAB_WIDTH,
             diff_unified: false,
             diff_aligned: false,
             diff_collapse: true,
@@ -170,6 +170,9 @@ impl Default for Editor {
 }
 
 impl Editor {
+    /// 未指定缩进宽度时，一个 Tab 字符占用的列数。
+    pub const DEFAULT_TAB_WIDTH: usize = 4;
+
     /// 当前标签对应的文档；没有打开任何标签时返回 `None`。
     pub fn active(&self) -> Option<&Document> {
         self.active.and_then(|i| self.documents.get(i))

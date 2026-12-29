@@ -122,7 +122,7 @@ impl App {
             )
         } else {
             let (area, max) = self.settings_scroll_area();
-            (Scrollbar::Settings, area, self.settings.scroll, max)
+            (Scrollbar::Settings, area, layout.scroll, max)
         };
         let thumb = settings_thumb(area, scroll, max)?;
         if !area.contains(x, y) || x < area.right() - SCROLLBAR_HIT {
@@ -138,6 +138,9 @@ impl App {
 
     /// 拖动设置页滚动条的滑块到纵坐标 `y`；`grab` 为按下点相对滑块上沿的距离。
     pub(super) fn drag_settings_scrollbar(&mut self, bar: Scrollbar, y: f32, grab: f32) {
+        if bar == Scrollbar::Settings {
+            self.settings.fold = None;
+        }
         let (area, max) = if bar == Scrollbar::SettingsNav {
             let layout = self.settings_layout();
             (layout.nav_body, layout.nav_max_scroll)
@@ -162,8 +165,7 @@ impl App {
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
         let icon = match part {
             Some(SettingsPart::Field(s))
-                if s.control() == SettingControl::Font
-                    || s.is_font_weight()
+                if matches!(s.control(), SettingControl::Font | SettingControl::Stepper)
                     || editing == Some(s) =>
             {
                 CursorIcon::Text
@@ -171,8 +173,14 @@ impl App {
             Some(
                 SettingsPart::KeySearch | SettingsPart::PluginSearch | SettingsPart::SearchField,
             ) => CursorIcon::Text,
+            Some(SettingsPart::Issue(_)) => CursorIcon::Help,
             Some(
                 SettingsPart::Link(_)
+                | SettingsPart::Reset(_)
+                | SettingsPart::Install(_)
+                | SettingsPart::KeyEdit(_)
+                | SettingsPart::KeyReset(_)
+                | SettingsPart::KeyVim(..)
                 | SettingsPart::RequiredInstall(_)
                 | SettingsPart::Switch(_)
                 | SettingsPart::Action(_)
@@ -224,8 +232,17 @@ impl App {
             self.cancel_key_edit();
         }
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
-        if editing.is_some() && part != editing.map(SettingsPart::Field) {
-            self.settings_leave_field();
+        if let Some(edited) = editing
+            && part != Some(SettingsPart::Field(edited))
+            && part != Some(SettingsPart::Reset(edited))
+            && !matches!(part, Some(SettingsPart::Issue(_)))
+        {
+            // 无效草稿回退时，不将这次点击再作用于恢复后的数值。
+            if !self.settings_leave_field()
+                && matches!(part, Some(SettingsPart::Decrease(s) | SettingsPart::Increase(s)) if s == edited)
+            {
+                return;
+            }
         }
 
         // 鼠标点击之后不再显示键盘选中的底色。
@@ -244,6 +261,8 @@ impl App {
 
         match part {
             Some(SettingsPart::Close) => self.close_settings(),
+            // 点击感叹号只查看原因，不提交或丢弃正在修改的内容。
+            Some(SettingsPart::Issue(_)) => self.settings.hover = part,
             Some(SettingsPart::Page(page)) => self.settings_show_page(page),
             Some(SettingsPart::Reset(setting)) => self.settings_reset(setting),
             Some(SettingsPart::Field(setting)) => {
@@ -390,7 +409,11 @@ impl App {
             }
             None => {
                 // 点在卡片内的空白处：落在某一行上时选中该行，焦点回到浮层。
-                if let Some(row) = layout.rows.iter().find(|r| r.row.contains(x, y)) {
+                if let Some(row) = layout
+                    .rows
+                    .iter()
+                    .find(|r| r.row.contains(x, y) && !layout.revealing(r.row.y))
+                {
                     self.settings.selected = row.setting;
                 }
                 if self.focus == Focus::Setting {
