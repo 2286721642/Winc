@@ -241,6 +241,12 @@ impl App {
         let startup = self.startup_file_index().and(self.startup_file);
         for MovedTab { document, wait } in documents {
             let index = self.editor.adopt_document(document);
+            if let Some(view) = self.editor.documents[index].hex.as_deref()
+                && let Some(key) = self.link.key
+            {
+                view.move_to_window(key.number());
+                self.wake_hex(index);
+            }
             self.resume_wait(self.editor.documents[index].id, wait);
         }
         if let Some(startup) = startup {

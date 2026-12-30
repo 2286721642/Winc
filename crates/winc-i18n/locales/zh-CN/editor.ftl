@@ -231,7 +231,7 @@ editor-unsupported-pptx = PowerPoint 演示文稿
 editor-unsupported-epub = EPUB 电子书
 editor-unsupported-pdf = PDF 文档
 editor-unsupported-binary = 二进制文件或不支持的文本编码（{ $size }），无法显示预览
-editor-unsupported-too-large = 文件过大（{ $size } GB，上限 { $limit } GB），无法显示预览
+editor-unsupported-too-large = 文件大小（{ $size } GiB）超过文本打开上限（{ $limit } GiB），可按需查看字节
 editor-unsupported-unreadable = { $reason }，无法显示预览
 editor-size-bytes = { $count } 字节
 
@@ -331,9 +331,20 @@ editor-paste-copy-name = { $stem } 副本{ $ext }
 editor-paste-copy-name-numbered = { $stem } 副本 { $number }{ $ext }
 
 editor-show-hex = 以十六进制打开
+editor-browse-hex = 以只读十六进制查看
+hex-session-changed = 远端连接已断开或更换，请重新打开文件
+hex-version-unknown = 无法核对远端文件的修改时间，已暂停读取
 editor-search-marketplace = 在插件市场中搜索
 editor-encoding-hex = 十六进制
 hex-offset = 偏移
+hex-page-open = 分页查看 UTF-8
+hex-page-label = UTF-8 分页
+hex-page-previous = 上一页
+hex-page-next = 下一页
+hex-page-range = 只读 UTF-8 · 字节 { $start }–{ $end } / { $size }
+hex-page-loading = 正在读取本页…
+hex-page-selected = 已选中当前页，复制范围仅限本页
+hex-page-invalid = 本页包含无效的 UTF-8 或空字节，请切换到十六进制查看
 hex-status-offset = 偏移 { $offset }
 hex-status-selected = 偏移 { $offset } · 已选 { $count } 字节
 hex-copy-too-large = 选中的内容超过 { $limit }，没有复制
@@ -341,7 +352,7 @@ hex-copy-failed = 无法读取选中的字节：{ $error }
 hex-goto-title = 转到偏移
 hex-goto-placeholder = 0x4E、78 或 0x10+8
 hex-goto-total = 共 { $size }
-editor-readonly-hex = 十六进制视图只能查看
+editor-readonly-hex = 当前视图只读，无法编辑文件
 editor-definition-in-dependencies = 项目中没有「{ $name }」的定义，正在依赖目录中查找…
 
 ## HTTP 请求文件。

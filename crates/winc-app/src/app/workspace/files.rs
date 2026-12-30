@@ -44,6 +44,11 @@ pub enum PlaceholderAction {
     OpenAsText,
     /// 按十六进制查看文件的字节。
     ShowHex,
+    /// 按页浏览远端 UTF-8 文本及切换页面。
+    BrowseText,
+    PreviousPage,
+    NextPage,
+    GoToOffset,
     /// 读取失败时重试。
     Retry,
     /// 用系统默认应用打开。
@@ -444,7 +449,7 @@ impl App {
         });
     }
 
-    fn open_text_tab(
+    pub(in crate::app) fn open_text_tab(
         &mut self,
         preview: bool,
         opened: Option<winc_editor::Opened>,
@@ -752,6 +757,10 @@ impl App {
         match action {
             PlaceholderAction::ShowSource => self.toggle_preview(),
             PlaceholderAction::ShowHex => self.show_hex(),
+            PlaceholderAction::BrowseText => self.browse_text(),
+            PlaceholderAction::PreviousPage => self.turn_text_page(false),
+            PlaceholderAction::NextPage => self.turn_text_page(true),
+            PlaceholderAction::GoToOffset => self.open_goto_offset(),
             PlaceholderAction::OpenAsText | PlaceholderAction::Retry => {
                 let as_text = action == PlaceholderAction::OpenAsText;
                 // 读好后由 `poll_loads` 换入标签并提示只读的原因。

@@ -344,8 +344,21 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
                 (Reveal, system::reveal_label()),
                 (SearchMarketplace, t!("editor-search-marketplace")),
             ],
+            Unsupported::TooLarge(_)
+                if app.editor.documents[index]
+                    .path
+                    .as_deref()
+                    .is_some_and(winc_backend::is_remote) =>
+            {
+                &[
+                    (BrowseText, t!("hex-page-open")),
+                    (ShowHex, t!("editor-browse-hex")),
+                    (OpenWithDefaultApp, t!("common-open-with-default-app")),
+                    (Reveal, system::reveal_label()),
+                ]
+            }
             Unsupported::TooLarge(_) => &[
-                (ShowHex, t!("editor-show-hex")),
+                (ShowHex, t!("editor-browse-hex")),
                 (OpenWithDefaultApp, t!("common-open-with-default-app")),
                 (Reveal, system::reveal_label()),
             ],

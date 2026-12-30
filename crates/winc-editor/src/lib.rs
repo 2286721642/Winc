@@ -468,9 +468,13 @@ impl Editor {
     }
 
     /// 把第 `index` 个标签换成它的文件的十六进制视图（尚未读取，读取见 [`Editor::begin_load`]），
-    /// 返回是否换了；没有对应的文件、已经是十六进制视图时不换。
+    /// 返回是否换了。没有对应文件时不换，已有十六进制视图仅在读取失败后允许重试。
     pub fn show_hex(&mut self, index: usize) -> bool {
-        let Some(doc) = self.documents.get_mut(index).filter(|d| d.hex.is_none()) else {
+        let Some(doc) = self
+            .documents
+            .get_mut(index)
+            .filter(|d| d.hex.as_ref().is_none_or(|v| v.failure().is_some()))
+        else {
             return false;
         };
         let Some(path) = doc

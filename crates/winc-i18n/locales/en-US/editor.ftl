@@ -270,7 +270,7 @@ editor-unsupported-pptx = PowerPoint presentation
 editor-unsupported-epub = EPUB book
 editor-unsupported-pdf = PDF document
 editor-unsupported-binary = Binary file or unsupported text encoding ({ $size }); can’t show a preview
-editor-unsupported-too-large = The file is too large ({ $size } GB, limit { $limit } GB) to show a preview
+editor-unsupported-too-large = This file ({ $size } GiB) exceeds the { $limit } GiB text limit. You can browse its bytes on demand.
 editor-unsupported-unreadable = { $reason }; can’t show a preview
 editor-size-bytes = { $count ->
         [one] { $count } byte
@@ -396,9 +396,20 @@ editor-paste-copy-name = { $stem } copy{ $ext }
 editor-paste-copy-name-numbered = { $stem } copy { $number }{ $ext }
 
 editor-show-hex = Open as Hex
+editor-browse-hex = Browse Hex (Read-Only)
+hex-session-changed = The remote connection was lost or replaced. Reopen the file to continue.
+hex-version-unknown = Reading paused because the remote file’s modification time is unavailable
 editor-search-marketplace = Search for Plugins
 editor-encoding-hex = Hexadecimal
 hex-offset = Offset
+hex-page-open = Browse UTF-8 Pages
+hex-page-label = Paged UTF-8
+hex-page-previous = Previous
+hex-page-next = Next
+hex-page-range = Read-only UTF-8 · Bytes { $start }–{ $end } / { $size }
+hex-page-loading = Loading page…
+hex-page-selected = Current page selected. Copy includes only this page.
+hex-page-invalid = This page contains invalid UTF-8 or null bytes. Switch to hex to view it.
 hex-status-offset = Offset { $offset }
 hex-status-selected = Offset { $offset } · { $count } bytes selected
 hex-copy-too-large = The selection is larger than { $limit }, so it wasn't copied
@@ -406,7 +417,7 @@ hex-copy-failed = Couldn’t read the selected bytes: { $error }
 hex-goto-title = Go to Offset
 hex-goto-placeholder = 0x4E, 78, or 0x10+8
 hex-goto-total = { $size } in total
-editor-readonly-hex = The hex view is read-only
+editor-readonly-hex = This view is read-only
 editor-definition-in-dependencies = “{ $name }” isn’t defined in the project; searching dependencies…
 
 ## HTTP request files.
