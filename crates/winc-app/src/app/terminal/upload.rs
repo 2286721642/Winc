@@ -93,7 +93,7 @@ pub(crate) fn upload(target: &Target, payload: Payload) -> io::Result<Vec<String
 }
 
 /// 说明 `size` 字节超过了 [`MAX_UPLOAD`]、没有传的提示。
-fn too_large(size: u64) -> String {
+pub(super) fn too_large(size: u64) -> String {
     use winc_preview::image::size_label;
     t!(
         "terminal-upload-too-large",

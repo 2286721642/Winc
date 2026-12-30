@@ -17,6 +17,9 @@ mod project;
 
 static CONNECTIONS: RwLock<()> = RwLock::new(());
 
+/// 串行化改动全局 `terminal::upload::CACHE` 的测试（`remote_test` 只持读锁，测试之间可并行）。
+static UPLOAD_CACHE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(super) fn remote_test() -> RwLockReadGuard<'static, ()> {
     let guard = CONNECTIONS
         .read()
@@ -503,6 +506,9 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
 /// 路径（那里的程序读不到本机的剪贴板）。
 #[test]
 fn clipboard_images_pasted_into_a_remote_terminal_are_sent_there_first() {
+    let _cache = UPLOAD_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let _connections = remote_test();
     let dir = sample_folder("remote-terminal-paste")
         .canonicalize()
@@ -605,6 +611,118 @@ fn clipboard_images_pasted_into_a_remote_terminal_are_sent_there_first() {
         .unwrap();
     app.clipboard.copied_files = vec![large];
     app.terminal_paste();
+    assert_eq!(app.input_sent_to(&log, id).len(), before);
+    let notice = app.notices.take_text().unwrap();
+    assert!(notice.contains("太大"), "{notice}");
+
+    *crate::app::terminal::upload::CACHE.lock().unwrap() = None;
+    remote::disconnect(&target);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 本机文件拖进远端终端：先传到那台主机上的缓存目录，再把每个远端路径各作为一次独立的括号
+/// 粘贴发给程序（dsh-tui 等终端程序只把单次括号粘贴中的单个图片路径识别为图片附件）；目标主机
+/// 已有的文件直接插入它的路径，目录跳过并说明原因。
+#[test]
+fn files_dropped_into_a_remote_terminal_are_sent_there_first() {
+    use crate::app::DropZone;
+
+    fn bracketed_pastes(bytes: &[u8]) -> Vec<String> {
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        let mut rest = text.as_str();
+        let mut out = Vec::new();
+        while let Some(start) = rest.find("\x1b[200~") {
+            assert!(
+                !rest[..start].contains('\x1b'),
+                "unexpected bytes before paste: {rest:?}"
+            );
+            let after = &rest[start + 6..];
+            let end = after.find("\x1b[201~").expect("unterminated paste");
+            out.push(after[..end].trim().to_owned());
+            rest = &after[end + 6..];
+        }
+        assert!(rest.trim().is_empty(), "trailing bytes: {rest:?}");
+        out
+    }
+
+    let _cache = UPLOAD_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _connections = remote_test();
+    let dir = sample_folder("remote-terminal-drop")
+        .canonicalize()
+        .unwrap();
+    let cache = dir.join("cache");
+    *crate::app::terminal::upload::CACHE.lock().unwrap() = Some(cache.clone());
+    let target = loopback("app-remote-terminal-drop");
+    let root = winc_backend::virtual_path(&target, dir.as_os_str().as_bytes());
+    let mut app = blank_app(false);
+    app.config.remote_enabled = Some(true);
+    app.open_folder(&root);
+    super::terminal::show_terminal(&mut app, "\x1b[?2004h");
+    let id = app.terminal.tab().unwrap().id;
+    app.terminal.tab_mut().unwrap().cwd = root.as_os_str().as_bytes().to_vec();
+    app.terminal
+        .tab_mut()
+        .unwrap()
+        .set_remote_target(Some(target.clone()));
+    let log = app.attach_recording_helper(&dir);
+    paint(&mut app);
+    let card = app.terminal_content_card();
+    let (x, y) = (card.x + card.w / 2.0, card.y + card.h / 2.0);
+    let DropZone::Terminal(group) = app.drop_zone(x, y) else {
+        panic!("expected drop on the terminal card to target the terminal");
+    };
+    let folder = cache.join("winc/paste");
+
+    // 外部拖入一张本机截图（名字带空格）：上传到缓存目录，把远端路径包在一次括号粘贴里发出，
+    // 不再把 Mac/Windows 本机路径发给远端程序。
+    let png = winc_editor::paste::encode_png(1, 1, &[255, 0, 0, 255]).unwrap();
+    let shot = dir.join("my shot.png");
+    std::fs::write(&shot, &png).unwrap();
+    app.drop_file_at(&shot, x, y);
+    let sent = bracketed_pastes(&app.input_sent_to(&log, id));
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].starts_with(folder.to_str().unwrap()), "{sent:?}");
+    assert!(sent[0].ends_with("-my_shot.png"), "{sent:?}");
+    assert_eq!(std::fs::read(&sent[0]).unwrap(), png);
+    assert!(app.notices.is_empty(), "{:?}", app.notices.text());
+
+    // 一次拖入多张本机图片、一个已在目标主机上的远端图片、一个目录：
+    // 两张本机图片分别上传、各自一次括号粘贴；远端已有图片直接引用远端路径（不重复上传）；
+    // 目录不传，给出提示。
+    let shot2 = dir.join("second.png");
+    std::fs::write(&shot2, &png).unwrap();
+    let remote_shot_name = "already remote.png";
+    std::fs::write(dir.join(remote_shot_name), &png).unwrap();
+    let remote_shot_virtual = root.join(remote_shot_name);
+    let before = app.input_sent_to(&log, id).len();
+    app.drop_paths_on_terminal(
+        group,
+        x,
+        y,
+        &[shot2, remote_shot_virtual, dir.join("cache")],
+    );
+    let after = app.input_sent_to(&log, id);
+    let sent = bracketed_pastes(&after[before..]);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(sent[0].ends_with("-second.png"), "{sent:?}");
+    assert_eq!(std::fs::read(&sent[0]).unwrap(), png);
+    assert_eq!(
+        sent[1],
+        format!("'{}'", dir.join(remote_shot_name).to_string_lossy()),
+        "a file already on the target host should be referenced directly"
+    );
+    let notice = app.notices.take_text().unwrap();
+    assert!(notice.contains("不能把文件夹拖到远端终端"), "{notice}");
+
+    // 超过单次大小上限的文件不传，也不向终端输入。
+    let large = dir.join("large.bin");
+    let file = std::fs::File::create(&large).unwrap();
+    file.set_len(crate::app::terminal::upload::MAX_UPLOAD + 1)
+        .unwrap();
+    let before = app.input_sent_to(&log, id).len();
+    app.drop_paths_on_terminal(group, x, y, &[large]);
     assert_eq!(app.input_sent_to(&log, id).len(), before);
     let notice = app.notices.take_text().unwrap();
     assert!(notice.contains("太大"), "{notice}");

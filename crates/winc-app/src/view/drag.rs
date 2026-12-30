@@ -11,7 +11,17 @@ pub(super) fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
         .or(app.tabs.page_into.as_ref())
         .or_else(|| app.tree_dragging().and_then(|drag| drag.open.as_ref()));
     let area = match target {
-        Some(DropZone::Terminal(group)) => app.terminal_dock_card(app.terminal.group_dock(*group)),
+        Some(DropZone::Terminal(group)) => match app.terminal.editor_at(*group) {
+            Some(document) => app
+                .editor_terminal_pane(document)
+                .map_or_else(|| app.editor_terminal_card(document), |pane| pane.editor),
+            None => app
+                .terminal_group_cards()
+                .get(*group)
+                .copied()
+                .filter(|card| card.w > 0.0 && card.h > 0.0)
+                .unwrap_or_else(|| app.terminal_dock_card(app.terminal.group_dock(*group))),
+        },
         Some(DropZone::Open(Some(drop))) => {
             let Some(area) = app.drop_area(drop.pane, drop.edge) else {
                 return;

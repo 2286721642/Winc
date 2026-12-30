@@ -128,3 +128,34 @@ fn double_clicking_an_editor_terminal_tab_renames_it() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// 外部文件拖到编辑器标签里的终端上：落点是该终端（与文件树拖入一致），输入路径给终端，
+/// 而不是在编辑区打开图片或文件预览。
+#[test]
+fn external_drops_on_an_editor_terminal_go_to_the_terminal() {
+    let (mut app, dir, _) = terminal_app("editor-terminal-external-drop");
+    app.move_terminal_to_editor();
+    let log = app.attach_recording_helper(&dir);
+    paint(&mut app);
+    let document = app.editor.active().unwrap().id;
+    let pane = app.editor_terminal_pane(document).unwrap();
+    let (x, y) = (
+        pane.editor.x + pane.editor.w / 2.0,
+        pane.editor.y + pane.editor.h / 2.0,
+    );
+    assert!(matches!(
+        app.drop_zone(x, y),
+        crate::app::DropZone::Terminal(_)
+    ));
+
+    let png = dir.join("shot.png");
+    std::fs::write(&png, b"png").unwrap();
+    let tabs_before = app.editor.tabs().len();
+    app.drop_file_at(&png, x, y);
+    assert_eq!(app.editor.tabs().len(), tabs_before);
+    assert_eq!(
+        app.input_sent_to(&log, 1),
+        format!("{} ", png.display()).as_bytes()
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

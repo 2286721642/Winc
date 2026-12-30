@@ -4,12 +4,15 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use winc_backend::remote;
+use winc_backend::{Target, remote};
 use winc_core::Lines;
+use winc_i18n::t;
 use winc_pty::input;
 use winc_pty::protocol::Modes;
 
-use super::{App, Focus, HeldInput, TermTab, os_bytes};
+use super::upload::{MAX_UPLOAD, Payload, paste_text, too_large, upload};
+use super::{App, Focus, HeldInput, TermTab, UserEvent, bytes_path, os_bytes};
+use crate::app::NoticeKind;
 
 /// 向终端写入括号粘贴的代码后，延后写入回车的间隔（30 ms，取自调参；见
 /// [`statement::PythonInput`]）。
@@ -60,6 +63,26 @@ fn dropped_path(path: &Path, tab: &TermTab) -> Option<String> {
         (None, _) => path_text(path),
     };
     Some(quoted)
+}
+
+/// 拖到远端终端的一项内容：目标主机上已有的路径文本（加好引号），或要先传到目标主机的文件。
+enum DropItem {
+    Text(String),
+    Upload(PathBuf),
+}
+
+/// 编码拖到终端的各个路径（已加引号）：每个路径后跟一个空格；程序开启括号粘贴时，每个路径
+/// 各作为一次独立的括号粘贴（空格在括号内末尾：shell 拼接后路径之间仍有空格分隔，而按单个路径
+/// 解析一次粘贴的程序会忽略首尾空白，能把多张图片各自识别为一张附件）。
+fn drop_input_bytes(texts: &[String], modes: Modes) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for text in texts {
+        let mut item = String::with_capacity(text.len() + 1);
+        item.push_str(text);
+        item.push(' ');
+        input::paste(&item, modes, &mut bytes);
+    }
+    bytes
 }
 
 /// 给 Windows 命令行用的路径：只有字母、数字和 `\ / : . _ -` 时原样，否则用双引号包起来。
@@ -113,8 +136,13 @@ impl App {
     }
 
     /// 文件拖到了第 `group` 个终端栏（见 [`Self::terminal_drop_group`]）的 `(x, y)` 处：改用该处的
-    /// 窗格，在光标处一次插入加好引号的各个路径，每个路径后面跟一个空格。远端的文件插入在远端
-    /// 主机上的路径。任一路径含控制字符时不插入。
+    /// 窗格，在光标处插入加好引号的各个路径，每个路径后面跟一个空格（程序开启了括号粘贴时，
+    /// 每个路径各作为一次独立的括号粘贴发送，支持把单张图片识别为附件的终端程序）。
+    ///
+    /// 程序在本机或在 WSL 中时，路径按程序所在的环境换算（[`dropped_path`]）；在非 WSL 的远端
+    /// 主机上时，目标主机上的文件直接插入其远端路径，本机或其他主机上的文件先传到目标主机的
+    /// 缓存目录（[`upload`]），传好后再把那里的路径发给程序（与粘贴文件相同）。任一路径含控制
+    /// 字符时不插入。
     pub(in crate::app) fn drop_paths_on_terminal(
         &mut self,
         group: usize,
@@ -128,22 +156,159 @@ impl App {
             return;
         }
         self.focus_terminal_pane_at(x, y);
-        let Some(tab) = self.terminal.tab() else {
-            return;
-        };
-        let mut text = String::new();
-        for path in paths {
-            let Some(quoted) = dropped_path(path, tab) else {
+
+        let mut items = Vec::new();
+        let mut folders = Vec::new();
+        let upload_target = {
+            let Some(tab) = self.terminal.tab() else {
                 return;
             };
-            text.push_str(&quoted);
-            text.push(' ');
+            // WSL 能经共享路径直接读取本机文件（见 dropped_path），无需上传；其余远端标签
+            // 优先取当前目录所在的主机，与粘贴时的目标（见 paste::Destination）一致。
+            let remote: Option<Target> = if tab.wsl_distro().is_some() {
+                None
+            } else {
+                winc_backend::locate(&bytes_path(&tab.cwd))
+                    .map(|at| at.target)
+                    .or_else(|| tab.remote_target.clone())
+                    .filter(|target| target.distro().is_none())
+            };
+            for path in paths {
+                match &remote {
+                    None => {
+                        let Some(quoted) = dropped_path(path, tab) else {
+                            return;
+                        };
+                        items.push(DropItem::Text(quoted));
+                    }
+                    Some(target) => {
+                        if winc_backend::locate(path).is_some_and(|at| &at.target == target) {
+                            items.push(DropItem::Text(path_text(path)));
+                        } else if winc_backend::fs::is_dir(path) {
+                            folders.push(winc_editor::display_name(path).into_owned());
+                        } else {
+                            items.push(DropItem::Upload(path.clone()));
+                        }
+                    }
+                }
+            }
+            remote
+        };
+        if items
+            .iter()
+            .any(|item| matches!(item, DropItem::Text(text) if text.contains(char::is_control)))
+        {
+            return;
+        };
+        if !folders.is_empty() {
+            self.notify(
+                NoticeKind::Warning,
+                t!("terminal-drop-folder", name = folders.join(", ")),
+            );
         }
-        if text.contains(char::is_control) {
+        if items.is_empty() {
             return;
         }
-        self.terminal_input(text.into_bytes());
-        self.set_focus(Focus::Terminal);
+
+        let needs_upload = items.iter().any(|item| matches!(item, DropItem::Upload(_)));
+        let Some(target) = upload_target.filter(|_| needs_upload) else {
+            let texts: Vec<String> = items
+                .into_iter()
+                .filter_map(|item| match item {
+                    DropItem::Text(text) => Some(text),
+                    DropItem::Upload(_) => None,
+                })
+                .collect();
+            self.send_terminal_drop(&texts);
+            return;
+        };
+
+        let total = items
+            .iter()
+            .map(|item| match item {
+                DropItem::Upload(path) => {
+                    winc_backend::fs::metadata(path).map_or(0, |meta| meta.len)
+                }
+                DropItem::Text(_) => 0,
+            })
+            .sum::<u64>();
+        if total > MAX_UPLOAD {
+            self.notify(NoticeKind::Warning, too_large(total));
+            return;
+        }
+
+        let Some(id) = self.terminal.tab().map(|tab| tab.id) else {
+            return;
+        };
+        let host = target.as_str().to_owned();
+        let task = move || -> Result<Vec<String>, String> {
+            let files: Vec<PathBuf> = (items.iter())
+                .filter_map(|item| match item {
+                    DropItem::Upload(path) => Some(path.clone()),
+                    DropItem::Text(_) => None,
+                })
+                .collect();
+            let mut uploaded =
+                (upload(&target, Payload::Files(files)).map_err(|e| e.to_string())?).into_iter();
+            let texts = (items.into_iter())
+                .map(|item| match item {
+                    DropItem::Text(text) => text,
+                    DropItem::Upload(_) => (uploaded.next())
+                        .map(|path| paste_text(std::slice::from_ref(&path)))
+                        .unwrap_or_default(),
+                })
+                .collect();
+            Ok(texts)
+        };
+        match self.link.proxy.clone() {
+            Some(proxy) => {
+                self.flash(t!("terminal-drop-upload-started", host = host));
+                winc_editor::background::spawn_blocking(move || {
+                    let _ = proxy.send_event(UserEvent::TerminalDropUploaded(id, task()));
+                });
+            }
+            None => {
+                let result = winc_backend::remote::allow_blocking(task);
+                self.terminal_drop_uploaded(id, result);
+            }
+        }
+    }
+
+    /// 拖到远端终端的文件已传到目标主机（[`App::drop_paths_on_terminal`]）：该标签仍是正在看的
+    /// 标签时，把每个远端路径作为一次括号粘贴发给它；否则提示文件已传到了哪里。失败时说明原因。
+    pub(crate) fn terminal_drop_uploaded(&mut self, id: u16, result: Result<Vec<String>, String>) {
+        let texts = match result {
+            Ok(texts) => texts,
+            Err(error) => {
+                self.notify(
+                    NoticeKind::Error,
+                    t!("terminal-drop-upload-failed", error = error),
+                );
+                return;
+            }
+        };
+        if self.terminal.tab().is_some_and(|tab| tab.id == id) {
+            self.send_terminal_drop(&texts);
+        } else {
+            self.notify(
+                NoticeKind::Done,
+                t!("terminal-upload-elsewhere", path = texts.join(" ")),
+            );
+        }
+    }
+
+    /// 把拖入得到的各个路径文本（已加引号）写入正在看的终端：每个路径后跟一个空格，程序开启
+    /// 括号粘贴时各包成一次括号粘贴（内部末尾带空格：连续多次粘贴之间在 shell 里仍有空格分隔，
+    /// 而按单路径解析粘贴内容的程序会忽略首尾空白）。
+    fn send_terminal_drop(&mut self, texts: &[String]) {
+        let Some(id) = self.terminal.tab().map(|tab| tab.id) else {
+            return;
+        };
+        let modes = self.terminal.tab().map_or_else(Modes::default, |t| t.modes);
+        let bytes = drop_input_bytes(texts, modes);
+        if self.terminal_input_to(id, &bytes) {
+            self.set_focus(Focus::Terminal);
+        }
         self.request_redraw();
     }
 
