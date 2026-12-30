@@ -729,7 +729,7 @@ impl Document {
     /// 和 [`Document::check_disk`] 一样，但用调用方读好的文件元数据 `metadata`（文件不存在或
     /// 无法访问时为 `None`），自身不访问磁盘。
     pub fn check_disk_with(&mut self, metadata: Option<&Metadata>) -> DiskSync {
-        let Some(path) = self.path.clone() else {
+        let Some(path) = self.path.as_ref() else {
             return DiskSync::Done(DiskChange::Unchanged);
         };
         if metadata.is_some() {
@@ -797,7 +797,7 @@ impl Document {
         }
 
         DiskSync::Reread(Reread {
-            path,
+            path: path.clone(),
             allow_binary: self.encoding == Encoding::Binary,
             encoding: self.encoding,
             chosen: self.chosen,

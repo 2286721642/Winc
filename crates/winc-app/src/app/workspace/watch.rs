@@ -30,6 +30,19 @@ const SETTLE: Duration = Duration::from_millis(100);
 /// 取 1 秒：每次只在后台读一次元数据，日志等持续写入的文件看起来仍然连续更新。
 const VISIBLE_POLL: Duration = Duration::from_secs(1);
 
+/// 交给后台的一次文件信息检查：文档、读取代号和路径。
+type DiskCheck = (DocumentId, u64, PathBuf);
+
+impl DiskState {
+    /// 保存完成后会另行核对磁盘，不在写入过程中发起检查。
+    fn disk_check(&mut self, id: DocumentId, path: &Path) -> Option<DiskCheck> {
+        if self.saves.running.contains(&id) {
+            return None;
+        }
+        Some((id, self.rereads.tickets.issue(id), path.to_path_buf()))
+    }
+}
+
 /// 后台返回的一次结果：文档、读取代号、结果。
 type ReadBack = (DocumentId, u64, DiskBack);
 
@@ -667,18 +680,20 @@ impl App {
     /// `conflict.rs`），其余标签在右上角提示一次。窗口重新获得焦点时，文件可能在未被监视的位置
     /// 被修改，因此对所有文档调用。
     pub(in crate::app) fn sync_documents(&mut self, touched: impl Fn(&Path) -> bool) {
-        let mut checks = Vec::new();
-        for doc in &self.editor.documents {
-            // 正在后台保存的文档不同步：写出的文件来自本程序，保存完成后再检查
-            // （见 `background_save.rs`）。
-            let Some(path) = doc.path.as_deref().filter(|p| touched(p)) else {
-                continue;
-            };
-            if !self.disk.saves.running.contains(&doc.id) {
-                let ticket = self.disk.rereads.tickets.issue(doc.id);
-                checks.push((doc.id, ticket, path.to_path_buf()));
-            }
-        }
+        let checks = self
+            .editor
+            .documents
+            .iter()
+            .filter_map(|doc| {
+                let path = doc.path.as_deref().filter(|path| touched(path))?;
+                self.disk.disk_check(doc.id, path)
+            })
+            .collect();
+        self.check_document_files(checks);
+    }
+
+    /// 目录监视和可见文件轮询共用后台读取与回包处理。
+    fn check_document_files(&mut self, checks: Vec<DiskCheck>) {
         if checks.is_empty() {
             return;
         }
@@ -708,19 +723,21 @@ impl App {
         let shown = (self.editor.panes.others.iter())
             .filter_map(|pane| self.editor.document(pane.active?))
             .chain(self.editor.active());
-        let mut files: Vec<(DocumentId, PathBuf)> = shown
-            .filter(|doc| !doc.is_pending())
-            .filter_map(|doc| Some((doc.id, doc.path.clone()?)))
-            .filter(|(_, path)| !winc_backend::is_remote(path))
-            .collect();
-        if files.is_empty() {
-            return None;
+        let mut checks = Vec::new();
+        let mut next = None;
+        for doc in shown.filter(|doc| !doc.is_pending()) {
+            let Some(path) = doc.path.as_deref().filter(|p| !winc_backend::is_remote(p)) else {
+                continue;
+            };
+            next = Some(now + VISIBLE_POLL);
+            // 同一文档可在多个窗格显示，读过一次后其余窗格共用结果。
+            if !self.disk.rereads.tickets.is_waiting(&doc.id) {
+                checks.extend(self.disk.disk_check(doc.id, path));
+            }
         }
-        files.retain(|(id, _)| !self.disk.rereads.tickets.is_waiting(id));
-        let next = now + VISIBLE_POLL;
-        self.disk.rereads.poll_due = Some(next);
-        self.sync_documents(|path| files.iter().any(|(_, shown)| shown == path));
-        Some(next)
+        self.disk.rereads.poll_due = next;
+        self.check_document_files(checks);
+        next
     }
 
     /// 按 `paths` 在后台重读文件树中受影响的已缓存目录；没有受影响的目录时不做任何事。
@@ -1033,9 +1050,13 @@ impl App {
                 self.run_problems_opened(index);
             }
         }
-        self.sync_lsp_documents();
-        // 插件在文件变化时读到的可能还是标签中原来的文本，换上新内容后再告知一次。
-        self.code_files_changed(false, &current, None);
+        // 仅核对元数据时无需遍历语言服务器会话或通知插件。
+        if report.changed || !report.reloaded.is_empty() {
+            self.sync_lsp_documents();
+        }
+        if !current.is_empty() {
+            self.code_files_changed(false, &current, None);
+        }
         self.report_disk(report);
         if !recheck.is_empty() {
             self.sync_documents(|path| recheck.iter().any(|p| p == path));
