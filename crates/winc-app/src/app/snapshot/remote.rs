@@ -551,7 +551,7 @@ fn clipboard_images_pasted_into_a_remote_terminal_are_sent_there_first() {
     std::fs::write(&shot, &png).unwrap();
     app.clipboard.copied_image = None;
     app.clipboard.copied = Some("my shot.png".into());
-    app.clipboard.copied_files = vec![shot];
+    app.clipboard.copied_files = vec![shot.clone()];
     let before = app.input_sent_to(&log, id).len();
     app.terminal_paste();
     let path = pasted(&app, before);
@@ -609,11 +609,85 @@ fn clipboard_images_pasted_into_a_remote_terminal_are_sent_there_first() {
     let file = std::fs::File::create(&large).unwrap();
     file.set_len(crate::app::terminal::upload::MAX_UPLOAD + 1)
         .unwrap();
-    app.clipboard.copied_files = vec![large];
+    app.clipboard.copied_files = vec![large.clone()];
     app.terminal_paste();
     assert_eq!(app.input_sent_to(&log, id).len(), before);
     let notice = app.notices.take_text().unwrap();
     assert!(notice.contains("太大"), "{notice}");
+
+    // Finder 同批拖放的文件名转义后重名，仍按原顺序分别粘贴，不能覆盖前一个附件。
+    app.terminal
+        .tab_mut()
+        .unwrap()
+        .set_remote_target(Some(target.clone()));
+    paint(&mut app);
+    let card = app.terminal_content_card();
+    let before = app.input_sent_to(&log, id).len();
+    let (x, y) = (card.x + card.w / 2.0, card.y + card.h / 2.0);
+    let same_name = dir.join("my_shot.png");
+    std::fs::write(&same_name, b"other").unwrap();
+    app.drop_file_at(&shot, x, y);
+    app.drop_file_at(&same_name, x, y);
+    app.flush_terminal_drop();
+    let sent = pasted(&app, before);
+    let (first, second) = sent.split_once("\x1b[201~ \x1b[200~").unwrap();
+    assert_eq!(std::fs::read(first).unwrap(), png);
+    assert_eq!(std::fs::read(second).unwrap(), b"other");
+
+    app.move_terminal_to_editor();
+    paint(&mut app);
+    let document = app.editor.active().unwrap().id;
+    let pane = app.editor_terminal_pane(document).unwrap();
+    let (x, y) = (
+        pane.editor.x + pane.editor.w / 2.0,
+        pane.editor.y + pane.editor.h / 2.0,
+    );
+    // 文件超过一帧的容量，仍可完整传到同一台主机。
+    let data = vec![42; (1 << 20) + 1];
+    std::fs::write(&shot, &data).unwrap();
+    let before = app.input_sent_to(&log, id).len();
+    app.drop_file_at(&shot, x, y);
+    app.flush_terminal_drop();
+    let path = pasted(&app, before);
+    assert!(path.starts_with(folder.to_str().unwrap()));
+    assert!(std::fs::read(&path).unwrap() == data);
+    assert_eq!(app.editor.active().unwrap().id, document);
+
+    let foreign = winc_backend::Target::new("other-terminal-host").unwrap();
+    let before = app.input_sent_to(&log, id).len();
+    let requests = remote::requests(&target);
+    // 同一次拖放里各个文件都没超限，合计超限时连第一个也不传。
+    file.set_len(crate::app::terminal::upload::MAX_UPLOAD)
+        .unwrap();
+    app.drop_file_at(&shot, x, y);
+    app.drop_file_at(&large, x, y);
+    app.flush_terminal_drop();
+    assert!(app.notices.take_text().unwrap().contains("太大"));
+    assert_eq!(remote::requests(&target), requests);
+    assert_eq!(app.input_sent_to(&log, id).len(), before);
+
+    // 系统送完文件后若落点终端已换主机，不能把附件投递给新主机。
+    app.drop_file_at(&shot, x, y);
+    app.terminal
+        .tab_mut()
+        .unwrap()
+        .set_remote_target(Some(foreign.clone()));
+    app.flush_terminal_drop();
+    assert_eq!(remote::requests(&target), requests);
+    assert_eq!(app.input_sent_to(&log, id).len(), before);
+    app.terminal
+        .tab_mut()
+        .unwrap()
+        .set_remote_target(Some(target.clone()));
+
+    // 另一远端的文件不经过本机中转，有本机文件混在同一批时也不发。
+    let other = winc_backend::virtual_path(&foreign, b"/file.png");
+    let group = app.terminal.group_at;
+    app.drop_paths_on_terminal(group, x, y, &[shot, other]);
+    app.flush_terminal_drop();
+    assert!(app.notices.take_text().unwrap().contains("其他主机"));
+    assert_eq!(remote::requests(&target), requests);
+    assert_eq!(app.input_sent_to(&log, id).len(), before);
 
     *crate::app::terminal::upload::CACHE.lock().unwrap() = None;
     remote::disconnect(&target);
