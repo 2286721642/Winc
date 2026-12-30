@@ -1133,6 +1133,15 @@ pub struct App {
 }
 
 impl App {
+    /// 窗口共用连接和工作线程，按提交任务时的窗口排队；后台不查询当前焦点。
+    fn window_job<F: FnOnce()>(&self, job: F) -> impl FnOnce() + use<F> {
+        let window = self
+            .link
+            .key
+            .or_else(|| self.link.proxy.as_ref()?.window_key());
+        move || winc_backend::remote::with_read_window(window.map(|key| key.number()), job)
+    }
+
     /// 请求在下一帧重绘本窗口。
     ///
     /// 文件树的可见行变化后都会请求重绘：其中尚未读取的目录在此交给后台（[`App::fetch_tree`]）。
@@ -1152,6 +1161,7 @@ impl App {
         if self.editor.root().is_some_and(winc_backend::is_remote) {
             return self.spawn_blocking_then(done, job);
         }
+        let job = self.window_job(job);
         match self.link.proxy.clone() {
             Some(proxy) => winc_editor::background::spawn(move || {
                 job();
@@ -1171,6 +1181,7 @@ impl App {
     ///
     /// 测试中没有事件循环：在当前线程上执行 `job`，之后直接调用 [`App::finished`] 处理结果。
     fn spawn_blocking_then(&mut self, done: UserEvent, job: impl FnOnce() + Send + 'static) {
+        let job = self.window_job(job);
         match self.link.proxy.clone() {
             Some(proxy) => winc_editor::background::spawn_blocking(move || {
                 job();
@@ -1189,6 +1200,7 @@ impl App {
     /// 这个线程按提交的顺序逐个执行：保存与改名、移动、删除不会交错，先发起的保存一定在随后
     /// 的改名之前写完。线程在第一次使用时创建，窗口关闭时结束。
     fn spawn_ordered_then(&mut self, done: UserEvent, job: impl FnOnce() + Send + 'static) {
+        let job = self.window_job(job);
         let Some(proxy) = self.link.proxy.clone() else {
             winc_backend::remote::allow_blocking(job);
             self.finished(done);

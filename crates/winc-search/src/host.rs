@@ -18,7 +18,7 @@ use crate::walk::Probe;
 /// 服务进程搜索时的参数：`winc-server search`。
 pub const SEARCH: &str = "search";
 /// 服务进程列出文件时的参数：`winc-server files`。
-pub const FILES: &str = "files";
+pub const FILES: &str = winc_backend::remote::FILES;
 /// 服务进程找出递归展开的目录时的参数：`winc-server dirs`。
 pub const DIRS: &str = "dirs";
 /// 服务进程找出工作区全部根目录下要展开的目录时的参数。
