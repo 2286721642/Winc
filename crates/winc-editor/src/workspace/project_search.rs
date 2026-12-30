@@ -29,7 +29,7 @@ use crate::document::{Document, DocumentId};
 use crate::editing::search::Search;
 use crate::workspace::tree::natural_cmp;
 
-/// 最多记录的匹配数（处）；达到后停止搜索，并提示结果不全。
+/// 最多记录的匹配数（处），确认还有更多匹配后停止搜索，并提示结果不全。
 ///
 /// 取自调参：每处匹配只保存行号、列和一段有长度上限的预览（按实际长度分配），该上限使结果
 /// 占用的内存保持在数 MB 以内。
@@ -164,6 +164,8 @@ pub struct ProjectSearch {
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
     total: usize,
     truncated: bool,
+    /// 见 [`Self::skipped_files`]。
+    skipped_files: bool,
     /// 见 [`Self::remote_failed`]。
     remote_failed: bool,
     error: Option<SearchError>,
@@ -348,6 +350,7 @@ impl ProjectSearch {
         self.wake = None;
         self.total = 0;
         self.truncated = false;
+        self.skipped_files = false;
         self.remote_failed = false;
         self.error = None;
     }
@@ -408,6 +411,7 @@ impl ProjectSearch {
                 queued,
             } = job.refresh.take().expect("刚刚检查过");
             self.truncated |= job.run.budget.truncated();
+            self.skipped_files |= job.run.budget.skipped();
             self.remote_failed |= job.run.remote_failed.load(Relaxed);
             self.job = None;
             // 已单独重搜或已排入下一批的文件不在 `files` 中，丢弃本批读到的旧结果。
@@ -423,12 +427,13 @@ impl ProjectSearch {
 
         let mut changed = !batch.is_empty();
         if changed {
-            merge_sorted(&mut self.results, &mut self.total, batch);
+            self.truncated |= merge_sorted(&mut self.results, &mut self.total, batch);
             self.version += 1;
         }
 
         if done && let Some(job) = self.job.take() {
             self.truncated |= job.run.budget.truncated();
+            self.skipped_files |= job.run.budget.skipped();
             self.remote_failed = job.run.remote_failed.load(Relaxed);
             self.version += 1;
             changed = true;
@@ -473,9 +478,19 @@ impl ProjectSearch {
         self.total
     }
 
-    /// 是否因结果达到 [`MAX_RESULTS`] 或调用了 [`Self::stop`] 而停止搜索，即结果不全。
+    /// 是否因结果超过 [`MAX_RESULTS`] 或调用了 [`Self::stop`] 而停止搜索，即结果不全。
     pub fn is_truncated(&self) -> bool {
         self.truncated
+    }
+
+    /// 是否因文件太大而跳过了部分文件。局部重搜无法证明其他文件都搜过，整体重搜才清除标记。
+    pub fn skipped_files(&self) -> bool {
+        self.skipped_files
+    }
+
+    /// 搜索是否已有遗漏。判断能否全部替换时还要确认搜索已经结束。
+    pub fn is_incomplete(&self) -> bool {
+        self.truncated || self.skipped_files || self.remote_failed || self.gave_up()
     }
 
     /// 是否有远端主机上的搜索没能完成（连接中断、远端出错），其中的文件没有全部搜索到。
@@ -608,6 +623,7 @@ impl ProjectSearch {
             Some(rope) => searcher.text(rope).map(|matches| (matches, false)),
             None => searcher.file(path),
         };
+        self.skipped_files |= budget.skipped();
         if let Some((matches, _)) = &mut found {
             self.truncated |= budget.take(matches).is_break();
         }
@@ -639,7 +655,7 @@ impl ProjectSearch {
     ///
     /// 切换分支等情况下可能一次有上千个文件变化，因此在后台搜索，结果由 [`Self::poll`] 收取。整体
     /// 搜索进行中时不处理。上一批还没搜完时把变化合并到下一批，等上一批搜完再开始。
-    /// 每批文件合计最多收 [`MAX_RESULTS`] 处。返回是否已安排搜索。
+    /// 每批文件与保留的结果合计最多收 [`MAX_RESULTS`] 处。返回是否已安排搜索。
     pub fn refresh_files(
         &mut self,
         files: impl IntoIterator<Item = (PathBuf, Option<Rope>)>,
@@ -694,7 +710,7 @@ impl ProjectSearch {
         });
 
         if self.results.len() != before || !fresh.is_empty() {
-            merge_sorted(&mut self.results, &mut self.total, fresh);
+            self.truncated |= merge_sorted(&mut self.results, &mut self.total, fresh);
             self.version += 1;
         }
     }
@@ -705,13 +721,34 @@ fn is_under(path: &Path, paths: &HashSet<&Path>) -> bool {
     path.ancestors().any(|path| paths.contains(path))
 }
 
-/// 把一批文件的结果按路径合并进 `results`；与已有结果路径相同时，新结果排在前面。
+/// 把一批文件的结果按路径合并进 `results`，返回是否截去了超过总上限的匹配。
 ///
 /// 逐个插入时每次都要移动后面的元素，总的移动次数与文件数的平方成正比，一次搜出上万个文件时
 /// 会占用界面线程。归并只遍历一遍。
-fn merge_sorted(results: &mut Vec<FileResult>, total: &mut usize, mut batch: Vec<FileResult>) {
+fn merge_sorted(
+    results: &mut Vec<FileResult>,
+    total: &mut usize,
+    mut batch: Vec<FileResult>,
+) -> bool {
     batch.sort_by(|a, b| path_cmp(&a.relative, &b.relative));
-    *total += batch.iter().map(|f| f.matches.len()).sum::<usize>();
+    // 每批重搜有自己的预算，合并时还要扣除没有重搜的文件占用的名额。
+    let mut truncated = false;
+    batch.retain_mut(|file| {
+        let left = MAX_RESULTS.saturating_sub(*total);
+        if file.matches.len() > left {
+            truncated = true;
+            if left == 0 {
+                return false;
+            }
+            file.matches.truncate(left);
+            file.matches.shrink_to_fit();
+        }
+        *total += file.matches.len();
+        true
+    });
+    if batch.is_empty() {
+        return truncated;
+    }
     let capacity = results.len() + batch.len();
     let mut old = std::mem::replace(results, Vec::with_capacity(capacity))
         .into_iter()
@@ -725,6 +762,7 @@ fn merge_sorted(results: &mut Vec<FileResult>, total: &mut usize, mut batch: Vec
         results.push(file);
     }
     results.extend(old);
+    truncated
 }
 
 /// 按路径排序：逐级比较，每一级用自然排序。

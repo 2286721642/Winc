@@ -196,7 +196,7 @@ impl Walk {
                     }
                 }
             });
-            // 本机的部分达到上限而停止时，远端的部分也不必再找。
+            // 本机的部分超过上限而停止时，远端的部分也不必再找。
             if self.run.budget.stopped() {
                 self.run.stop();
             }
@@ -221,7 +221,7 @@ impl Walk {
             .find_map(|(p, rope)| (*p == real).then_some(rope))
     }
 
-    /// 按内存中的内容搜索未命名的文档，结果以 [`untitled_key`] 为键、以名字为相对路径；达到
+    /// 按内存中的内容搜索未命名的文档，结果以 [`untitled_key`] 为键、以名字为相对路径；超过
     /// 上限、或界面线程已不再接收时返回 `Break`。
     fn search_untitled(&self, untitled: &[Untitled], sender: &Sender<Message>) -> ControlFlow<()> {
         let searcher = Searcher::new(&self.matcher, &self.run.budget);
@@ -237,7 +237,7 @@ impl Walk {
         ControlFlow::Continue(())
     }
 
-    /// 记入一个文件的匹配并送给界面线程；达到上限、或界面线程已不再接收时返回 `Break`。
+    /// 记入一个文件的匹配并送给界面线程；超过上限、或界面线程已不再接收时返回 `Break`。
     pub(super) fn emit(
         &self,
         path: PathBuf,

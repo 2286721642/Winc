@@ -105,11 +105,120 @@ fn unsaved_documents_are_searched_in_memory_and_results_are_capped() {
     assert_eq!(found.results[0].matches[0].line, 1);
     assert!(search(&dir, &query("old")).results.len() == 1);
 
-    // 结果达到上限即停止，并标记结果不全。
+    // 结果超出上限时停止，并标记结果不全。
     let found = search(&dir, &query("hit"));
     assert_eq!(found.total(), MAX_RESULTS);
     assert!(found.is_truncated());
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_full_result_list_is_complete_until_another_match_is_found() {
+    let dir = scratch("search-limit");
+    let path = dir.join("many.txt");
+    let q = query("hit");
+    write(&dir, "many.txt", &b"hit\n".repeat(MAX_RESULTS));
+    let mut found = search(&dir, &q);
+    assert_eq!(found.total(), MAX_RESULTS);
+    assert!(!found.is_truncated());
+
+    // 重搜单个文件与异步重搜一批文件共用展示上限，原有匹配也要计入。
+    let fewer = Rope::from_str(&"hit\n".repeat(MAX_RESULTS - 1));
+    found.refresh_file(&path, Some(&fewer));
+    let extra = dir.join("extra.txt");
+    found.refresh_file(&extra, Some(&Rope::from_str("hit")));
+    assert_eq!(found.total(), MAX_RESULTS);
+    assert!(!found.is_truncated());
+    assert!(found.refresh_files([(extra.clone(), Some(Rope::from_str("hit hit")))]));
+    found.wait();
+    assert_eq!(found.total(), MAX_RESULTS);
+    assert!(found.is_truncated());
+    assert_eq!(found.results[0].matches.len(), 1);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_full_untitled_result_list_still_checks_the_remote_files() {
+    let dir = scratch("search-remote-limit");
+    let target = crate::test_util::loopback("search-remote-limit");
+    let root = winc_backend::virtual_path(&target, &winc_backend::host_path::wire(&dir));
+    let untitled = Untitled {
+        id: DocumentId(1),
+        name: "new".into(),
+        text: Rope::from_str(&"hit\n".repeat(MAX_RESULTS)),
+    };
+    for (content, extra) in [("none", false), ("hit", true)] {
+        write(&dir, "last.txt", content.as_bytes());
+        let mut found = ProjectSearch::default();
+        let before = winc_backend::remote::requests(&target);
+        found.start_in_open(
+            Some(&root),
+            &query("hit"),
+            vec![(root.join("last.txt"), None)],
+            vec![untitled.clone()],
+            || {},
+        );
+        found.wait();
+        assert_eq!(winc_backend::remote::requests(&target) - before, 1);
+        assert!(!found.remote_failed());
+        assert_eq!(found.total(), MAX_RESULTS);
+        assert_eq!(found.is_truncated(), extra);
+        assert_eq!(found.results.len(), 1);
+    }
+    winc_backend::remote::disconnect(&target);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn skipped_text_files_make_local_and_remote_results_incomplete() {
+    let dir = scratch("search-skipped");
+    let target = crate::test_util::loopback("search-skipped");
+    let remote = winc_backend::virtual_path(&target, &winc_backend::host_path::wire(&dir));
+    let large = dir.join("large.txt");
+    let q = query("first\nsecond");
+    write(&dir, "small.txt", b"first\nsecond");
+    for root in [&dir, &remote] {
+        // 二进制文件不在文本搜索范围内，大小本身不应阻止其他文件的全部替换。
+        fs::File::create(&large)
+            .unwrap()
+            .set_len(LARGE_FILE + 1)
+            .unwrap();
+        let mut found = search(root, &q);
+        assert_eq!(found.total(), 1);
+        assert!(!found.is_incomplete());
+
+        // 同样大小的文本文件需要跨行搜索，尽管只命中小文件，结果也不能视为完整。
+        write(&dir, "large.txt", &vec![b'a'; winc_search::BINARY_SNIFF]);
+        fs::File::options()
+            .write(true)
+            .open(&large)
+            .unwrap()
+            .set_len(LARGE_FILE + 1)
+            .unwrap();
+        found.refresh_file(&root.join("large.txt"), None);
+        found.wait();
+        assert!(found.skipped_files());
+        assert!(found.is_incomplete());
+        assert!(!found.is_truncated());
+        assert_eq!(found.total(), 1);
+        let none = search(root, &query("absent\ntext"));
+        assert_eq!(none.total(), 0);
+        assert!(none.skipped_files());
+        assert!(!none.remote_failed());
+
+        // 收窄搜索范围后重新搜索，清除上次的遗漏标志。
+        let filtered = Query {
+            include: "small.txt".into(),
+            ..q.clone()
+        };
+        found.start(root, &filtered, Vec::new(), || {});
+        found.wait();
+        assert_eq!(found.total(), 1);
+        assert!(!found.is_incomplete());
+    }
+    winc_backend::remote::disconnect(&target);
     let _ = fs::remove_dir_all(&dir);
 }
 

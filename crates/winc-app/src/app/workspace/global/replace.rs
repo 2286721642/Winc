@@ -69,6 +69,8 @@ impl App {
             self.flash(t!("editor-replace-all-gave-up"));
         } else if g.engine.remote_failed() {
             self.flash(t!("workspace-replace-all-remote-failed"));
+        } else if g.engine.skipped_files() {
+            self.flash(t!("workspace-replace-all-skipped-files"));
         } else if g.engine.total() == 0 {
             self.flash(t!("workspace-replace-all-nothing"));
         } else {
@@ -131,6 +133,7 @@ impl App {
         }
         if g.engine.version() != version
             || g.engine.is_running()
+            || g.engine.is_incomplete()
             || g.replace.text() != replacement
             || self.global_stale()
         {

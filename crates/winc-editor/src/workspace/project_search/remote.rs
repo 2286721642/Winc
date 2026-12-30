@@ -104,7 +104,7 @@ impl Walk {
 
     /// 在远端搜索并把结果送给界面线程；远端没能搜完时记下结果不全。
     pub(super) fn search_remote(&self, remote: &Remote, sender: &Sender<Message>) {
-        let Some(limit) = self.run.budget.remaining() else {
+        let Some(limit) = self.run.budget.scan_limit() else {
             return;
         };
         if self.run.budget.stopped() {
@@ -138,7 +138,9 @@ impl Walk {
                 None => return Err(io::ErrorKind::UnexpectedEof.into()),
                 Some(Record::End { truncated, gave_up }) => {
                     if truncated {
-                        self.run.budget.mark_truncated();
+                        // 请求比剩余名额多一处。实际超限时 emit 已停止接收，能读到结束记录
+                        // 且结果不全，说明远端有文件未能搜索。
+                        self.run.budget.mark_skipped();
                     }
                     if gave_up {
                         self.matcher.mark_gave_up();

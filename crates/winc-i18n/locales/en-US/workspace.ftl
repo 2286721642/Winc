@@ -183,6 +183,7 @@ workspace-search-no-results-hint-ignored = Try other keywords or match options. 
 workspace-search-no-results-hint-open = Try other keywords or match options. Only open files are searched; turn this off next to Include.
 workspace-search-no-results-hint-no-folder = Try other keywords or match options. Without a folder, only open files are searched.
 workspace-search-remote-failed = The search on the remote host didn’t finish
+workspace-search-skipped-files = Some files were too large to search
 workspace-search-remote-failed-hint = The results are incomplete; search again
 workspace-search-not-utf8 = Not UTF-8 encoded; can’t replace
 workspace-search-tool-refresh = Search again
@@ -210,6 +211,7 @@ workspace-replace-all-busy = The previous Replace All hasn’t finished; try aga
 workspace-replace-all-searching = The search hasn’t finished; try Replace All again later
 workspace-replace-all-too-many = More than { $max } results; narrow the search before replacing all
 workspace-replace-all-remote-failed = The search on the remote host didn’t finish, so the results are incomplete; can’t replace all
+workspace-replace-all-skipped-files = Some files were too large to search. Narrow the search before replacing all
 workspace-replace-all-nothing = No results to replace
 workspace-replace-all-confirm-delete = Delete { $total ->
         [one] { $total } match
