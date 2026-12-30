@@ -117,9 +117,9 @@ impl ReplaceTarget {
 /// 真实文件的标识，经符号链接或硬链接指向同一个文件的路径得到相同的值。
 #[derive(PartialEq, Eq, Hash)]
 enum RealFile {
-    /// 设备和 inode 编号。
-    Inode(u64, u64),
-    /// 没有 inode 编号时使用规范化后的路径。
+    /// 设备或卷的编号与文件编号。
+    Identity((u64, u64)),
+    /// 没有文件标识时使用规范化后的路径。
     Path(PathBuf),
 }
 
@@ -127,8 +127,8 @@ enum RealFile {
 fn real_files(paths: &[&Path]) -> Vec<RealFile> {
     let found = winc_backend::fs::metadata_many(paths);
     (paths.iter().zip(found))
-        .map(|(path, found)| match found.ok().and_then(|m| m.unix) {
-            Some(unix) => RealFile::Inode(unix.dev, unix.ino),
+        .map(|(path, found)| match found.ok().and_then(|m| m.identity) {
+            Some(id) => RealFile::Identity(id),
             None => RealFile::Path(crate::canonical_path(path)),
         })
         .collect()
@@ -167,7 +167,7 @@ impl ReplacedFiles {
 /// 指向它们的结果不再写盘。因 `earlier` 中的替换而过时的结果不替换，其处数随返回值给出。
 ///
 /// 在后台线程上调用，等待 `earlier` 中的替换结束。须在写入其中任何文件之前调用：保存可能更换
-/// 文件的 inode。
+/// 文件的标识。
 pub fn replace_targets(
     files: Vec<(PathBuf, Vec<LineMatch>)>,
     open: &[PathBuf],

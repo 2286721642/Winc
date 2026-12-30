@@ -57,9 +57,8 @@ impl Append {
             Append::Large(mut text) => {
                 let (_, metadata) = text.grow()?;
                 // 路径上已换成另一个文件（日志轮转）时，追加的内容属于被改名的旧文件，要整个重读。
-                let inode = |m: &Metadata| m.unix.map(|unix| (unix.dev, unix.ino));
                 let replaced = winc_backend::fs::metadata(path)
-                    .is_ok_and(|now| inode(&now) != inode(&metadata));
+                    .is_ok_and(|now| now.identity != metadata.identity);
                 if replaced || text.has_overlong_lines() {
                     return None;
                 }

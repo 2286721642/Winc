@@ -40,7 +40,7 @@ impl Source {
     pub(super) fn new(remote: Option<Arc<Path>>, metadata: &winc_backend::fs::Metadata) -> Self {
         Self {
             remote,
-            inode: metadata.unix.map(|u| (u.dev, u.ino)),
+            inode: metadata.identity,
         }
     }
 }
@@ -102,9 +102,7 @@ impl Document {
                     if let Some(base) = source_dir {
                         source.moved(base, real);
                     }
-                } else if rest.as_os_str().is_empty()
-                    && source.inode == metadata.unix.map(|u| (u.dev, u.ino))
-                {
+                } else if rest.as_os_str().is_empty() && source.inode == metadata.identity {
                     source.remote = Some(Arc::from(real.as_path()));
                 }
             } else {

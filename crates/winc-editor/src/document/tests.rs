@@ -570,11 +570,8 @@ fn growing_files_only_read_what_was_added() {
 }
 
 /// 文件被重命名替换且新内容只是在原内容后追加时，文档记录的文件来源随之更新。
-#[cfg(unix)]
 #[test]
 fn appended_replacement_file_updates_the_recorded_source() {
-    use std::os::unix::fs::MetadataExt;
-
     let dir = scratch("append-replaced");
     let path = dir.join("a.txt");
     fs::write(&path, "first\n").unwrap();
@@ -590,11 +587,8 @@ fn appended_replacement_file_updates_the_recorded_source() {
     fs::rename(&temporary, &path).unwrap();
     assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Appended);
     assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "first\nsecond\n");
-    let current = fs::metadata(&path).unwrap();
-    assert_eq!(
-        doc.file_source(),
-        Some((path.as_path(), Some((current.dev(), current.ino()))))
-    );
+    let current = winc_backend::fs::metadata(&path).unwrap();
+    assert_eq!(doc.file_source(), Some((path.as_path(), current.identity)));
     fs::remove_dir_all(&dir).unwrap();
 }
 
