@@ -3395,6 +3395,7 @@ name = "winc-core"
 version = "0.0.0"
 dependencies = [
  "ropey",
+ "unicode-bidi",
  "unicode-segmentation",
  "unicode-width",
  "winc-emoji",
