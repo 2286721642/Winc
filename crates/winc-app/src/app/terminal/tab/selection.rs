@@ -1,21 +1,48 @@
 //! 终端选区覆盖的范围和其中的文字。
 
-use winc_pty::protocol::Attrs;
-
 use super::*;
+
+impl SelectionRange {
+    /// 线性选区在中间行覆盖整行，矩形选区每行覆盖相同的列。
+    fn columns(self, line: u64) -> (usize, usize) {
+        let start = if self.block || line == self.from.line {
+            self.from.col
+        } else {
+            0
+        };
+        let end = if self.block || line == self.to.line {
+            self.to.col
+        } else {
+            usize::MAX
+        };
+        (start, end)
+    }
+
+    /// 第 `line` 行上绘制选区的格范围。矩形边界落在宽字符中间时整字选中。
+    pub fn selected_cols(self, line: u64, text: &str) -> Option<(usize, usize)> {
+        if !(self.from.line..=self.to.line).contains(&line) {
+            return None;
+        }
+        let (start, end) = self.columns(line);
+        if self.block {
+            return Some(covered_cells(text, start, end).0);
+        }
+        (start < end).then_some((start, end))
+    }
+}
 
 impl TermTab {
     /// 选区按单位扩好的（起点，终点），终点那一格不含；空选区返回 `None`。
     ///
     /// 矩形选区的两点是它的左上角和右下角。
-    pub fn selection_range(&self) -> Option<(Point, Point)> {
+    pub fn selection_range(&self) -> Option<SelectionRange> {
         let s = self.selection?;
         let (from, to) = if s.anchor <= s.head {
             (s.anchor, s.head)
         } else {
             (s.head, s.anchor)
         };
-        let range = match s.unit {
+        let (from, to) = match s.unit {
             Unit::Char => (from, to),
             Unit::Block => {
                 let (left, right) = (from.col.min(to.col), from.col.max(to.col));
@@ -57,31 +84,11 @@ impl TermTab {
                 },
             ),
         };
-        (range.0 < range.1).then_some(range)
-    }
-
-    /// 第 `line` 行上选中的格子范围（画选区用）。
-    pub fn selected_cols(&self, line: u64) -> Option<(usize, usize)> {
-        self.cols_within(self.selection_range()?, line)
-    }
-
-    /// 选区的范围为 `(from, to)` 时第 `line` 行上选中的格子，矩形选区的两边不切开宽字符。
-    fn cols_within(&self, (from, to): (Point, Point), line: u64) -> Option<(usize, usize)> {
-        if line < from.line || line > to.line {
-            return None;
-        }
-        if self.selection.is_some_and(|s| s.unit == Unit::Block) {
-            let start = self
-                .char_span(line, from.col)
-                .map_or(from.col, |(start, _)| start);
-            let end = self
-                .char_span(line, to.col - 1)
-                .map_or(to.col, |(_, end)| end);
-            return Some((start, end));
-        }
-        let start = if line == from.line { from.col } else { 0 };
-        let end = if line == to.line { to.col } else { usize::MAX };
-        (start < end).then_some((start, end))
+        (from < to).then_some(SelectionRange {
+            from,
+            to,
+            block: s.unit == Unit::Block,
+        })
     }
 
     /// 鼠标所在位置 `at`（以格为单位，带小数）对应的整字边界。
@@ -103,10 +110,8 @@ impl TermTab {
     ///
     /// 行还没取回来或 `col` 超出内容末尾时返回 `None`。
     fn char_span(&self, line: u64, col: usize) -> Option<(usize, usize)> {
-        let row = self.line(line)?;
-        let cells = cell_chars(&row.text);
-        let &(start, width, _) = cells.iter().find(|&&(start, w, _)| col < start + w)?;
-        Some((start, start + width))
+        let (range, text) = covered_cells(&self.line(line)?.text, col, col.saturating_add(1));
+        (!text.is_empty()).then_some(range)
     }
 
     /// 选中的文字：软换行的行接起来不加换行，其余行去掉行尾空格、用换行分开。矩形选区每行都分开。
@@ -131,38 +136,30 @@ impl TermTab {
         let Some(range) = self.selection_range() else {
             return Ok(None);
         };
-        let (from, to) = range;
-        let block = self.selection.is_some_and(|s| s.unit == Unit::Block);
-        if to.line < self.history.0 {
+        let top = range.from.line.max(self.history.0);
+        let bottom = range.to.line;
+        if bottom < top {
             return Ok(None);
         }
-        let top = from.line.max(self.history.0);
-        if !lossy {
-            let mut missing = (top..=to.line).filter(|&l| self.line(l).is_none());
-            if let Some(first) = missing.next() {
-                let last = missing.next_back().unwrap_or(first);
-                return Err((first, last + 1));
-            }
-        }
         let mut text = String::new();
-        for l in top..=to.line {
-            let Some(line) = self.line(l) else { continue };
-            let (start, end) = self.cols_within(range, l).unwrap_or_default();
-            let part = cells_text(line, start, end);
-            if line.wrapped && l != to.line && !block {
-                // 宽字符放不下最后一格而折到下一行时，行末留下的占位空格不属于文字。
-                let filler = line
-                    .runs
-                    .last()
-                    .is_some_and(|r| r.style.attrs.has(Attrs::FILLER));
-                let part = match filler {
-                    true => part.strip_suffix(' ').unwrap_or(&part),
-                    false => &part,
-                };
-                text.push_str(part);
+        for l in top..=bottom {
+            let Some(line) = self.line(l) else {
+                if lossy {
+                    continue;
+                }
+                let last = (l + 1..=bottom)
+                    .rfind(|&row| self.line(row).is_none())
+                    .unwrap_or(l);
+                return Err((l, last + 1));
+            };
+            let (start, end) = range.columns(l);
+            let wrapped = line.wrapped && l != bottom && !range.block;
+            let selected = covered_cells(logical_text(line), start, end).1;
+            if wrapped {
+                text.push_str(selected);
             } else {
-                text.push_str(part.trim_end_matches(' '));
-                if l != to.line {
+                text.push_str(selected.trim_end_matches(' '));
+                if l != bottom {
                     text.push('\n');
                 }
             }

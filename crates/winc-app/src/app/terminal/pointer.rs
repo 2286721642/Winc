@@ -111,6 +111,7 @@ impl App {
         let tab = self.terminal.tab()?;
         let picked = tab
             .selection_range()
+            .map(|range| (range.from, range.to))
             .filter(|(from, to)| from.line == to.line && (*from..*to).contains(&point));
         let (mut from, mut to) = picked.or_else(|| tab.word_at(point))?;
         if picked.is_none() && from.line == to.line {
@@ -129,7 +130,7 @@ impl App {
             .filter_map(|l| {
                 let start = if l == from.line { from.col } else { 0 };
                 let end = if l == to.line { to.col } else { usize::MAX };
-                Some(cells_text(tab.line(l)?, start, end).trim_end().to_owned())
+                Some(cells_text(tab.line(l)?, start, end).trim_end())
             })
             .collect();
         // 终端的词包含 `.`、`:` 等，句末的标点不参与查询。

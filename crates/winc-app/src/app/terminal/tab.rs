@@ -53,6 +53,14 @@ pub(crate) struct Selection {
     pub unit: Unit,
 }
 
+/// 按选取单位展开后的选区，矩形选区与端点相同的线性选区覆盖不同的文字。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SelectionRange {
+    pub from: Point,
+    pub to: Point,
+    block: bool,
+}
+
 /// 网格上的一行显示什么。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ViewRow {
@@ -1301,26 +1309,38 @@ pub(super) fn cell_chars(text: &str) -> Vec<(usize, usize, char)> {
     out
 }
 
-/// 一行里从第 `start` 格到第 `end` 格（不含）的文字，组合字符跟着它的字。
-pub(crate) fn cells_text(line: &Line, start: usize, end: usize) -> String {
-    let mut out = String::new();
-    let mut col = 0;
-    let mut inside = false;
-    for (c, w) in cells(&line.text) {
-        if w == 0 {
-            if inside {
-                out.push(c);
-            }
-            continue;
-        }
-        // 宽字符占两格：选区盖到其中一格就算选上（从它的后半格开始选时也要复制它）。
-        inside = col + w > start && col < end;
-        if inside {
-            out.push(c);
-        }
-        col += w;
+/// 返回选区覆盖的整字格范围和原文。宽字符只要有一格选中就完整保留，组合字符跟随前一个字。
+fn covered_cells(text: &str, mut start: usize, end: usize) -> ((usize, usize), &str) {
+    if start == 0 && end == usize::MAX {
+        return ((start, end), text);
     }
-    out
+    // 控制字符已由终端解析器处理，纯 ASCII 行的字节偏移就是格号。
+    if text.is_ascii() {
+        return (
+            (start, end),
+            &text[start.min(text.len())..end.min(text.len())],
+        );
+    }
+    let (mut from, mut to, mut col) = (0, 0, 0);
+    for (c, width) in cells(text) {
+        // 右边界之后仍须读完最后一个字的组合字符。
+        if width != 0 && col >= end {
+            break;
+        }
+        to += c.len_utf8();
+        if col + width <= start {
+            from = to;
+        } else if col < start {
+            start = col;
+        }
+        col += width;
+    }
+    ((start, end.max(col)), &text[from..to])
+}
+
+/// 一行里从第 `start` 格到第 `end` 格（不含）的文字。
+pub(super) fn cells_text(line: &Line, start: usize, end: usize) -> &str {
+    covered_cells(&line.text, start, end).1
 }
 
 /// 返回一行参与查找的文字：软换行时去掉行末的占位空格（宽字符无法放入最后一格时产生）。
