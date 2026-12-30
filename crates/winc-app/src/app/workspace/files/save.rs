@@ -1,5 +1,6 @@
 //! 保存当前文档：`⌘S` 和「保存但不格式化」。
 
+use winc_backend::remote::Session as RemoteSession;
 use winc_editor::editorconfig::FileConfig;
 
 use super::*;
@@ -134,6 +135,18 @@ impl App {
         background: bool,
         as_is: bool,
     ) -> bool {
+        self.write_document_in(id, to, quiet, background, as_is, None)
+    }
+
+    pub(in crate::app::workspace) fn write_document_in(
+        &mut self,
+        id: DocumentId,
+        to: Option<PathBuf>,
+        quiet: bool,
+        background: bool,
+        as_is: bool,
+        session: Option<RemoteSession>,
+    ) -> bool {
         // 就地重命名尚未结束：文本中是临时修改，结束时撤回或由服务器的编辑替换。
         if self.editor.document(id).is_some_and(|d| d.in_provisional()) {
             if !quiet {
@@ -160,8 +173,8 @@ impl App {
             if self.path_changing(id) {
                 let deferred = &mut self.disk.file_work.deferred;
                 match deferred.iter_mut().find(|(known, ..)| *known == id) {
-                    Some(entry) => *entry = (id, quiet, as_is),
-                    None => deferred.push((id, quiet, as_is)),
+                    Some(entry) => *entry = (id, quiet, as_is, session.or_else(|| entry.3.take())),
+                    None => deferred.push((id, quiet, as_is, session)),
                 }
                 return true;
             }
@@ -237,7 +250,7 @@ impl App {
         // 等待后台完成。
         let remote = doc.path.as_deref().is_some_and(winc_backend::is_remote);
         if (background || remote) && to.is_none() {
-            match doc.begin_save() {
+            match doc.begin_save_in(session) {
                 Ok(Some(mut job)) => {
                     if user_config {
                         job.require_private_permissions();
@@ -313,6 +326,7 @@ impl App {
         &mut self,
         id: DocumentId,
         path: PathBuf,
+        session: RemoteSession,
         found: Option<&winc_backend::fs::Metadata>,
         config: FileConfig,
     ) -> bool {
@@ -323,6 +337,11 @@ impl App {
         };
         if let Some(reason) = doc.unwritable_reason() {
             self.flash(reason);
+            return false;
+        }
+        if !session.current() {
+            let error = std::io::Error::from(std::io::ErrorKind::NotConnected);
+            self.save_failed(id, &winc_editor::display_name(&path), &error);
             return false;
         }
         // 同一个文件已在其他标签中打开时，规则与另存为相同。
@@ -342,7 +361,7 @@ impl App {
             self.disk.saves.creating.insert(id);
         }
         self.watch_document_dirs();
-        self.write_document_with(id, None, false, true)
+        self.write_document_in(id, None, false, true, false, Some(session))
     }
 
     /// 同步保存和插件事务写入成功后，统一通知文档订阅者和工作区。

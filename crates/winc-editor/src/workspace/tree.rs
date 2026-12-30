@@ -1103,21 +1103,12 @@ fn flatten(
     }
 }
 
-/// 在工作区 `root` 里的目录 `dir` 中新建文件（内容为 `contents`）或目录 `name`，返回其路径；规则见
-/// [`Workspace::create`]。
-///
-/// 只访问磁盘、不改文件树，可以在后台线程上调用；完成后把路径交给 [`Workspace::created`]。
+/// 校验文件树中输入的相对名称，返回目录内的新条目路径。
 ///
 /// # Errors
 ///
-/// 同 [`Workspace::create`]。
-pub fn create_at(
-    root: &Path,
-    dir: &Path,
-    name: &str,
-    kind: EntryKind,
-    contents: &[u8],
-) -> io::Result<PathBuf> {
+/// 名字无效或路径超出指定目录时返回错误。
+pub fn new_entry_path(root: &Path, dir: &Path, name: &str) -> io::Result<PathBuf> {
     let name = name.trim().trim_matches('/');
     let invalid = name.is_empty()
         || name
@@ -1140,6 +1131,25 @@ pub fn create_at(
         ));
     }
 
+    Ok(path)
+}
+
+/// 在工作区 `root` 里的目录 `dir` 中新建文件（内容为 `contents`）或目录 `name`，返回其路径；规则见
+/// [`Workspace::create`]。
+///
+/// 只访问磁盘、不改文件树，可以在后台线程上调用；完成后把路径交给 [`Workspace::created`]。
+///
+/// # Errors
+///
+/// 同 [`Workspace::create`]。
+pub fn create_at(
+    root: &Path,
+    dir: &Path,
+    name: &str,
+    kind: EntryKind,
+    contents: &[u8],
+) -> io::Result<PathBuf> {
+    let path = new_entry_path(root, dir, name)?;
     if winc_backend::fs::exists(&path) {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,

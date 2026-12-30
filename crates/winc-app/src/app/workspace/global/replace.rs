@@ -1,8 +1,6 @@
 //! 全局搜索中的跨文件替换、单项替换与结果统计。
 
-use winc_editor::{
-    ReplaceTarget, outdated_paths, replace_in_document, replace_in_files, replace_targets,
-};
+use winc_editor::{ReplaceTarget, outdated_paths, replace_in_document, replace_targets};
 
 use super::*;
 
@@ -154,6 +152,7 @@ impl App {
         // 只替换结果列表中剩余的匹配；用户已从结果中移除的不替换。结果替换完就作废（最后重新
         // 搜索），直接取走，不复制；引擎随即清空，结果行跟着重排，即使之后没能重新搜索也不会
         // 指向已取走的结果。
+        let sessions = self.panels.global.engine.sessions().clone();
         let files_left = std::mem::take(&mut self.panels.global.engine.results);
         self.panels.global.engine.clear();
         self.panels.global.rebuild_rows();
@@ -189,7 +188,7 @@ impl App {
         self.spawn_then(UserEvent::Replaced, move || {
             let (targets, stale) = replace_targets(closed, &written, &earlier);
             tally.expected += stale;
-            let results = replace_in_files(&targets, &query, &replacement);
+            let results = sessions.replace_in_files(&targets, &query, &replacement);
             for (target, result) in targets.iter().zip(results) {
                 tally.expected += target.matches.len();
                 let name = winc_editor::display_name(&target.paths[0]);
@@ -233,6 +232,13 @@ impl App {
         }
         if !closed.is_empty() {
             protected.extend(pending.into_keys().map(Path::to_owned));
+            protected.extend(
+                self.editor
+                    .documents
+                    .iter()
+                    .filter(|doc| doc.is_large() && doc.is_dirty())
+                    .filter_map(|doc| doc.path.clone()),
+            );
         }
         (open, closed)
     }
@@ -308,6 +314,10 @@ impl App {
             self.flash(t!("workspace-replace-all-busy"));
             return;
         }
+        if !self.panels.global.engine.sessions_current() {
+            self.flash(t!("workspace-replace-all-changed"));
+            return;
+        }
         let Some(&row) = self.panels.global.rows().get(index) else {
             return;
         };
@@ -358,6 +368,10 @@ impl App {
         }
 
         // 只重新搜索这些文件，避免结果列表被整个清空再重建。
+        self.panels
+            .global
+            .engine
+            .set_unsaved_large(&self.editor.documents);
         for path in &target.paths {
             let rope = self.result_rope(path);
             self.panels.global.engine.refresh_file(path, rope.as_ref());
@@ -411,10 +425,11 @@ impl App {
             let waits = !g.row_replacing.is_empty();
             let (sender, receiver) = mpsc::channel();
             let search_start = g.search_start;
+            let sessions = g.engine.sessions().clone();
             g.row_replacing.push((Arc::clone(&replaced), receiver));
             let job = move || {
                 let (targets, stale) = replace_targets(files, &open, &earlier);
-                let mut results = replace_in_files(&targets, &query, &replacement);
+                let mut results = sessions.replace_in_files(&targets, &query, &replacement);
                 let written: Vec<&Path> = (targets.iter().zip(&results))
                     .filter(|(_, result)| **result != Ok(0))
                     .map(|(target, _)| target.paths[0].as_path())
@@ -515,7 +530,11 @@ impl App {
     }
 
     /// 在后台重新搜索结果中的文件 `paths`，返回是否开始了搜索。
-    fn refresh_results(&mut self, paths: &[PathBuf]) -> bool {
+    pub(super) fn refresh_results(&mut self, paths: &[PathBuf]) -> bool {
+        self.panels
+            .global
+            .engine
+            .set_unsaved_large(&self.editor.documents);
         let files: Vec<_> = (paths.iter())
             .map(|path| (path.clone(), self.result_rope(path)))
             .collect();

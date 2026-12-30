@@ -30,8 +30,18 @@ fn a_queued_remote_save_cannot_cross_a_reconnect() {
     ));
     doc.execute(Command::Insert("draft".into()), 10, 4);
     let queued = doc.begin_save().unwrap().unwrap();
+    let destination = doc.path.clone().unwrap();
+    let copy = doc.copy_job(destination.clone()).unwrap();
+    let session = Session::for_path(&destination).unwrap();
+    let mut assigned = Document::from_text(DocumentId(2), "input");
+    assigned.assign_path(destination.clone(), None, Default::default());
     crate::test_util::loopback(name);
     let before = remote::requests(&target);
+    assert!(copy().is_err());
+    assert!(session.create_empty_file(&destination).is_err());
+    let deferred = assigned.begin_save_in(Some(session)).unwrap().unwrap();
+    assert!(assigned.finish_save(deferred.run()).is_err());
+    assert!(assigned.is_dirty() && !assigned.can_save_quietly());
     let failed = queued.run();
     assert!(failed.needs_verification());
     assert!(doc.finish_save(failed).is_err());

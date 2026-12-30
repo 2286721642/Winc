@@ -319,6 +319,14 @@ impl io::Read for Running {
 }
 
 impl Running {
+    /// 从可取消的流中解码记录，等待下一帧时也能取消。取消后结束读取，避免 `read_exact` 重试。
+    pub fn cancellable(self, cancel: &AtomicBool) -> impl io::Read + '_ {
+        Cancellable {
+            running: self,
+            cancel,
+        }
+    }
+
     /// 在每帧之间检查取消状态。
     ///
     /// # Errors
@@ -367,8 +375,7 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        if self.code.is_none() {
-            self.connection.link.forget(self.id);
+        if self.code.is_none() && self.connection.link.forget(self.id) {
             self.connection.link.cancel(self.id);
         }
     }
@@ -393,7 +400,7 @@ pub(super) fn start(target: &Target, exec: Exec) -> io::Result<Running> {
     dispatch(connection(target)?, exec, None)
 }
 
-fn dispatch(
+pub(super) fn dispatch(
     connection: Arc<Connection>,
     mut exec: Exec,
     cancelled: Option<&dyn Fn() -> bool>,
@@ -432,15 +439,15 @@ pub fn with_listing<T>(
     let mut exec = Exec::this_server().arg(wire::FILES).stdin(input);
     exec.cwd = at.path;
     let running = dispatch(Arc::clone(&connection), exec, Some(&cancelled))?;
-    Ok(read(&mut Listing { running, cancel }))
+    Ok(read(&mut running.cancellable(cancel)))
 }
 
-struct Listing<'a> {
+struct Cancellable<'a> {
     running: Running,
     cancel: &'a AtomicBool,
 }
 
-impl io::Read for Listing<'_> {
+impl io::Read for Cancellable<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let cancelled = || self.cancel.load(Ordering::Relaxed);
         match self.running.read_cancellable(buf, &cancelled) {

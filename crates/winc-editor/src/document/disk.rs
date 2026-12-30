@@ -29,9 +29,6 @@ fn version_differs(
         || known_version.is_some_and(|version| version != FileVersion::from(metadata))
 }
 
-/// 把文档的内容写到给定路径的操作，由 [`Document::copy_job`] 创建。
-pub type CopyJob = Box<dyn FnOnce(&Path) -> io::Result<()> + Send>;
-
 /// [`Document::check_disk`] 的结果。
 #[derive(Debug)]
 pub enum DiskSync {
@@ -337,7 +334,7 @@ impl Document {
     /// 文档没有路径或只读、文本含当前编码无法表示的字符、大文件的原文件在打开后被其他程序
     /// 修改，或写入失败时返回 `std::io::Error`。
     pub fn save(&mut self) -> io::Result<()> {
-        self.save_current(false)
+        self.save_current(false, None)
     }
 
     /// 保存用户配置；本机 Unix 上的目标以私有权限原子替换。
@@ -348,13 +345,17 @@ impl Document {
     pub fn save_private(&mut self, to: Option<PathBuf>) -> io::Result<()> {
         match to {
             Some(path) => self.save_as_with_privacy(path, true),
-            None => self.save_current(true),
+            None => self.save_current(true, None),
         }
     }
 
-    fn save_current(&mut self, private: bool) -> io::Result<()> {
+    pub(crate) fn save_current(
+        &mut self,
+        private: bool,
+        session: Option<winc_backend::remote::Session>,
+    ) -> io::Result<()> {
         // 关闭时的同步保存也要复用后台保存的版本校验，不能在确认冲突后覆盖另一次替换。
-        if let Some(mut job) = self.begin_save()? {
+        if let Some(mut job) = self.begin_save_in(session)? {
             if private {
                 job.require_private_permissions();
             }
@@ -486,36 +487,6 @@ impl Document {
         self.write_content(&target, private).map(drop)
     }
 
-    /// 同 [`Document::write_copy`]，返回在后台线程上调用的写入操作。
-    ///
-    /// # Errors
-    ///
-    /// 大文件的原文件在打开后被其他程序修改，或复制文件句柄失败时返回 `std::io::Error`。
-    pub fn copy_job(&self) -> io::Result<CopyJob> {
-        Ok(match &self.text {
-            Content::Rope(rope) => {
-                let (rope, format) = (rope.clone(), self.save_format());
-                Box::new(move |target| {
-                    write_rope(target, &rope, &format, false, None, None, |_| {}).map(drop)
-                })
-            }
-            Content::Large(large) if large.original_changed() => {
-                return Err(io::Error::other(t!("editor-original-changed")));
-            }
-            Content::Large(large) => {
-                let (text, encoding) = (large.try_clone()?, self.encoding);
-                let utf16_bom = self.utf16_bom;
-                let bom = encoding == Encoding::Utf8Bom;
-                Box::new(move |target| {
-                    write_atomic(target, bom, false, |out| {
-                        text.write_as(out, encoding, utf16_bom)
-                    })
-                    .map(drop)
-                })
-            }
-        })
-    }
-
     /// 把文档的内容按当前的编码写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。
     fn write_content(
         &self,
@@ -567,7 +538,7 @@ impl Document {
 
     fn save_as_with_privacy(&mut self, path: PathBuf, private: bool) -> io::Result<()> {
         if self.path.as_ref() == Some(&path) {
-            return self.save_current(private);
+            return self.save_current(private, None);
         }
         let before = (
             self.path.clone(),
@@ -602,6 +573,8 @@ impl Document {
     pub fn assign_path(&mut self, path: PathBuf, found: Option<&Metadata>, config: FileConfig) {
         self.set_path_with(path, config);
         self.opened_path = None;
+        // 未命名输入可能从未编辑过。首次写入成功之前，目标上没有任何版本可视为已保存。
+        self.history.mark_unsaved();
         (self.disk_mtime, self.disk_len) = found.map_or((None, 0), |m| (m.modified, m.len));
         self.observed_version = found.map(FileVersion::from);
     }

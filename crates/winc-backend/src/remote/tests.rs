@@ -313,6 +313,11 @@ fn queued_requests_expire_and_cannot_cross_a_reconnect() {
     let (_, replacement) = connected_session("limited-session");
     assert!(!session.current());
     assert!(replacement.current());
+    assert!(
+        session
+            .spawn_at_root(Exec::new("unused"), &|| false)
+            .is_err()
+    );
     let deadline = Instant::now() + Duration::from_secs(1);
     assert!(
         session

@@ -25,6 +25,16 @@ impl Session {
         })
     }
 
+    /// 在排队前固定远端路径使用的连接。
+    ///
+    /// # Errors
+    ///
+    /// 路径无效或连接不可用时返回错误。
+    pub fn for_path(path: &Path) -> io::Result<Self> {
+        let at = crate::locate(path).ok_or(io::ErrorKind::InvalidInput)?;
+        Self::capture(&at.target).ok_or_else(|| io::ErrorKind::NotConnected.into())
+    }
+
     /// 应答是否仍属于当前连接。
     pub fn current(&self) -> bool {
         let all = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -76,6 +86,26 @@ impl Session {
         crate::fs::optional_metadata(self.connection.metadata(&self.location(path)?.path, true))
     }
 
+    /// 文件树另存为。一次操作中的父目录、新文件和版本查询必须使用同一连接。
+    ///
+    /// # Errors
+    ///
+    /// 连接失效、目标已存在或创建后已有其他内容写入时返回错误。
+    pub fn create_empty_file(&self, path: &Path) -> io::Result<Metadata> {
+        self.check_current()?;
+        let at = self.location(path)?;
+        if let Some(parent) = path.parent() {
+            self.connection
+                .create_dir(&self.location(parent)?.path, true)?;
+        }
+        self.connection.create_new(&at.path, &[])?;
+        let created = self.connection.metadata(&at.path, true)?;
+        if created.len != 0 {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        Ok(created)
+    }
+
     /// 保存后在原会话上重新打开文件，用于重建正文索引。
     ///
     /// # Errors
@@ -113,6 +143,21 @@ impl Session {
         self.connection
             .link
             .submit(kind, payload, Some(deadline), Some(cancelled))
+    }
+
+    /// 在原连接的根目录启动长时间读取的命令，排队期间仍可取消。
+    ///
+    /// # Errors
+    ///
+    /// 连接失效、取消或提交失败时返回错误。
+    pub fn spawn_at_root(
+        &self,
+        mut exec: Exec,
+        cancelled: &dyn Fn() -> bool,
+    ) -> io::Result<Running> {
+        self.check_current()?;
+        exec.cwd = b"/".to_vec();
+        running::dispatch(Arc::clone(&self.connection), exec, Some(cancelled))
     }
 
     /// 在此连接上提交命令，写入管道与读取输出共用截止时间。

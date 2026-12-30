@@ -68,8 +68,8 @@ pub use workspace::copying::Copying;
 pub use workspace::picker::{FileIndex, IndexedFile, MAX_RESULTS as PICKER_MAX_RESULTS};
 pub use workspace::project_search::{
     FileResult, LineMatch, MAX_RESULTS, MAX_THREADS as MAX_SEARCH_THREADS, ProjectSearch, Query,
-    ReplacePreview, ReplaceTarget, ReplacedFiles, Untitled, outdated_paths, replace_in_document,
-    replace_in_files, replace_targets, untitled_id, untitled_key,
+    ReplacePreview, ReplaceTarget, ReplacedFiles, SearchSessions, Untitled, outdated_paths,
+    replace_in_document, replace_targets, untitled_id, untitled_key,
 };
 pub use workspace::prompt::{
     MAX_PROMPT_BYTES, MAX_PROMPT_FILES, Prompt, PromptFile, prompt, prompt_folder_paths,
@@ -77,7 +77,7 @@ pub use workspace::prompt::{
 pub use workspace::tree::{
     DirEntry, DirFetch, DirFetched, DirListing, DirScan, EXPAND_DIRS, Entry, EntryKind, Expansion,
     FolderLinks, Listing, Workspace, copy_entry, create_at, list_dir, list_dir_with, move_at,
-    natural_cmp, rename_at, segment_name, sort_entries,
+    natural_cmp, new_entry_path, rename_at, segment_name, sort_entries,
 };
 pub use workspace::watch::{Changes, Watcher, rest_after};
 

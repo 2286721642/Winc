@@ -1349,7 +1349,7 @@ impl App {
         self.disk
             .file_work
             .deferred
-            .retain(|&(doc, quiet, _)| doc != id || !quiet);
+            .retain(|&(doc, quiet, ..)| doc != id || !quiet);
         if self.format.auto_saving(id) {
             self.cancel_format(id);
         }
@@ -1443,6 +1443,11 @@ impl App {
     pub(in crate::app) fn check_disk(&mut self) {
         self.check_remote(None);
         self.sync_documents(|_| true);
+        if !self.panels.global.engine.sessions_current() {
+            self.files_changed_under_results();
+        } else if !self.search_dialog.engine.sessions_current() {
+            self.search_dialog.outdated = true;
+        }
         let reading = self.git_rediscover();
         self.restart_exited_watcher();
         self.check_user_config();

@@ -1156,7 +1156,7 @@ impl App {
                 self.formatter_ready();
             }
             UserEvent::ToolsProbed => self.tools_probed(),
-            UserEvent::StdinRead => self.poll_stdin(),
+            UserEvent::StdinRead(id) => self.poll_stdin(id),
             UserEvent::ReopenEncoding(id, encoding) => self.reopen_with_encoding(id, encoding),
             UserEvent::ShowHex(id) => self.show_hex_now(id),
             UserEvent::ImageReady => self.poll_images(),

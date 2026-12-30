@@ -38,7 +38,7 @@ fn force_quit_all_discards_changes_even_with_auto_save() {
     app.config.quit_on_last_window_close = Some(true);
     keys(&mut app, "x");
     let id = app.editor.active().unwrap().id;
-    app.disk.file_work.deferred.push((id, true, false));
+    app.disk.file_work.deferred.push((id, true, false, None));
     ex(&mut app, "qa!");
     assert!(app.closing.quit_requested);
     app.poll_file_work();

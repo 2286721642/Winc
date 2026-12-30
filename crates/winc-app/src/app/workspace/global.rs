@@ -755,6 +755,10 @@ impl App {
     /// 按输入框中的条件从头搜索整个目录，或只搜打开的文件（见 [`Self::searches_open_only`]）。
     pub(in crate::app) fn run_global_search(&mut self) {
         self.panels.global.due = None;
+        self.panels
+            .global
+            .engine
+            .set_unsaved_large(&self.editor.documents);
         let root = self.editor.root();
         let query = self.panels.global.current_query();
         let wake = self.search_wake();
@@ -1073,14 +1077,7 @@ impl App {
         if touched.is_empty() {
             return;
         }
-        let files: Vec<_> = touched
-            .into_iter()
-            .map(|path| {
-                let rope = self.dirty_rope(&path);
-                (path, rope)
-            })
-            .collect();
-        self.panels.global.engine.refresh_files(files);
+        self.refresh_results(&touched);
         self.request_redraw();
     }
 
@@ -1331,7 +1328,9 @@ impl App {
     /// 输入框中的条件是否与当前结果不一致（条件已修改但尚未搜索）。
     fn global_stale(&self) -> bool {
         let g = &self.panels.global;
-        g.due.is_some() || g.engine.query() != Some(&g.current_query())
+        g.due.is_some()
+            || !g.engine.sessions_current()
+            || g.engine.query() != Some(&g.current_query())
     }
 
     /// 处理查找输入框中的 `↩` / `⇧↩`：跳到下一处、上一处，焦点留在输入框。

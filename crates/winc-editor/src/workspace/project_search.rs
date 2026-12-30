@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, atomic::Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use ropey::Rope;
+use winc_backend::{Target, remote::Session};
 use winc_search::{Budget, Filter, Matcher, Searcher};
 pub use winc_search::{LineMatch, MAX_THREADS, Query};
 
@@ -137,13 +138,17 @@ struct Refresh {
 impl Drop for Job {
     fn drop(&mut self) {
         // 查询变化或关闭搜索时，让后台线程和远端的搜索尽快停止。
-        self.run.stop();
+        self.run.budget.stop();
     }
 }
 
 /// 全局搜索的状态：条件、结果和后台任务。
 #[derive(Default)]
 pub struct ProjectSearch {
+    /// 结果所属的连接。刷新单个文件和替换时都不能切换到同名的新主机。
+    sessions: SearchSessions,
+    /// 有改动的索引大文件不能退回磁盘旧内容。只在遍历实际遇到它时标记结果不全。
+    unsaved_large: HashSet<PathBuf>,
     /// 按路径排序；搜索过程中陆续插入新文件的结果。
     pub results: Vec<FileResult>,
     /// 文件树生成的绝对掩码所属的根。和输入框一样保留到下次搜索，
@@ -174,7 +179,31 @@ pub struct ProjectSearch {
     version: u64,
 }
 
+/// 搜索开始时每台远端主机的连接，后台替换与原搜索使用同一份。
+#[derive(Clone, Default)]
+pub struct SearchSessions(HashMap<Target, Session>);
+
 impl ProjectSearch {
+    /// 记录不能按磁盘内容搜索的索引大文件。与普通文档一样，按发起搜索时的编辑状态判断。
+    pub fn set_unsaved_large(&mut self, docs: &[Document]) {
+        self.unsaved_large.clear();
+        self.unsaved_large.extend(
+            docs.iter()
+                .filter(|doc| doc.is_large() && doc.is_dirty())
+                .filter_map(|doc| doc.path.clone()),
+        );
+    }
+
+    /// 交给后台替换使用，清空搜索结果后仍指向原来的连接。
+    pub fn sessions(&self) -> &SearchSessions {
+        &self.sessions
+    }
+
+    /// 只考虑参与本次搜索的主机。
+    pub fn sessions_current(&self) -> bool {
+        self.sessions.0.values().all(Session::current)
+    }
+
     /// 把目录路径写成「包含」掩码，路径里的 glob 特殊字符按字面匹配。
     pub fn folder_mask(dir: &Path) -> String {
         let path = winc_backend::display(dir).unwrap_or_else(|| dir.to_string_lossy().into_owned());
@@ -334,7 +363,26 @@ impl ProjectSearch {
                 Source::Open(files.collect(), untitled)
             }
         };
-        self.launch(source, Arc::new(dirty.into_iter().collect()), None);
+        let mut capture = |path: &Path| {
+            if let Some(at) = winc_backend::locate(path)
+                && let std::collections::hash_map::Entry::Vacant(entry) =
+                    self.sessions.0.entry(at.target)
+                && let Some(session) = Session::capture(entry.key())
+            {
+                entry.insert(session);
+            }
+        };
+        if let Source::Open(files, _) = &source {
+            for file in files {
+                capture(file);
+            }
+        } else {
+            capture(&self.root);
+            for (_, extra) in self.labelled.iter() {
+                capture(extra);
+            }
+        }
+        self.launch(source, dirty, None);
     }
 
     /// 清空结果并作废正在进行的搜索：版本号递增，之后到达的旧结果会被丢弃。
@@ -344,6 +392,7 @@ impl ProjectSearch {
         self.version += 1;
         self.job = None;
         self.results = Vec::new();
+        self.sessions.0.clear();
         self.query = None;
         self.folder = None;
         self.matcher = None;
@@ -459,7 +508,7 @@ impl ProjectSearch {
                 refresh.queued.clear();
             }
             job.run.budget.mark_truncated();
-            job.run.stop();
+            job.run.budget.stop();
         }
     }
 
@@ -490,12 +539,12 @@ impl ProjectSearch {
 
     /// 搜索是否已有遗漏。判断能否全部替换时还要确认搜索已经结束。
     pub fn is_incomplete(&self) -> bool {
-        self.truncated || self.skipped_files || self.remote_failed || self.gave_up()
+        self.truncated || self.skipped_files || self.remote_failed() || self.gave_up()
     }
 
     /// 是否有远端主机上的搜索没能完成（连接中断、远端出错），其中的文件没有全部搜索到。
     pub fn remote_failed(&self) -> bool {
-        self.remote_failed
+        self.remote_failed || !self.sessions_current()
     }
 
     /// 是否有行因正则回溯过多而放弃查找，此时结果可能不全。
@@ -621,6 +670,10 @@ impl ProjectSearch {
         let mut searcher = Searcher::new(matcher, &budget);
         let mut found = match rope {
             Some(rope) => searcher.text(rope).map(|matches| (matches, false)),
+            None if self.unsaved_large.contains(path) => {
+                budget.mark_skipped();
+                None
+            }
             None => searcher.file(path),
         };
         self.skipped_files |= budget.skipped();
@@ -693,7 +746,7 @@ impl ProjectSearch {
             queued: HashMap::new(),
             found: Vec::new(),
         };
-        self.launch(source, Arc::new(dirty), Some(refresh));
+        self.launch(source, dirty, Some(refresh));
         true
     }
 

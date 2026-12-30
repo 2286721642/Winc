@@ -53,6 +53,54 @@ enum Snapshot {
     Rope { rope: Rope, format: SaveFormat },
 }
 
+impl Snapshot {
+    fn capture(doc: &Document) -> io::Result<Self> {
+        Ok(match doc.text() {
+            Content::Rope(rope) => Snapshot::Rope {
+                rope: rope.clone(),
+                format: doc.save_format(),
+            },
+            Content::Large(large) if large.original_changed() => {
+                return Err(io::Error::other(t!("editor-original-changed")));
+            }
+            Content::Large(large) => Snapshot::Large {
+                text: Box::new(large.try_clone()?),
+                encoding: doc.encoding,
+                utf16_bom: doc.utf16_bom,
+            },
+        })
+    }
+
+    fn write(
+        &self,
+        target: &Path,
+        private: bool,
+        expected: &Option<Metadata>,
+        session: Option<&Session>,
+    ) -> io::Result<(Metadata, Option<PathBuf>)> {
+        let scope = session.map(Scope::Remote);
+        match self {
+            // 片段引用原文件的字节范围，不用原地写入（会先截断原文件）。
+            Self::Large {
+                text,
+                encoding,
+                utf16_bom,
+            } => write_checked(
+                target,
+                *encoding == Encoding::Utf8Bom,
+                false,
+                private,
+                Some(expected),
+                scope,
+                &mut |out| text.write_as(out, *encoding, *utf16_bom),
+            ),
+            Self::Rope { rope, format } => {
+                write_rope(target, rope, format, private, Some(expected), scope, |_| {})
+            }
+        }
+    }
+}
+
 /// 后台保存的结果，交给 [`Document::finish_save`]。
 pub struct Saved {
     path: PathBuf,
@@ -221,67 +269,34 @@ impl SaveJob {
         if expected.is_some_and(|m| version_differs(&m, self.known, self.known_version)) {
             return Err(Failure::Conflict(expected));
         }
-        let expected = Some(&expected);
-        let scope = self.session.as_ref().map(Scope::Remote);
-        match &self.text {
-            // 片段引用原文件的字节范围，不用原地写入（会先截断原文件）。
-            Snapshot::Large {
-                text,
-                encoding,
-                utf16_bom,
-            } => {
-                let (written, remote) = write_checked(
-                    &self.target,
-                    *encoding == Encoding::Utf8Bom,
-                    false,
-                    self.private,
-                    expected,
-                    scope,
-                    &mut |out| text.write_as(out, *encoding, *utf16_bom),
-                )
-                .map_err(Failure::Write)?;
-                let fresh = if reindex || remote.is_some() {
-                    match self.reopen(*encoding, written, remote.as_deref()) {
-                        Ok(text) => Some(text),
-                        Err(e) if remote.is_some() => return Err(Failure::Mirror(e)),
-                        Err(_)
-                            if winc_backend::fs::metadata(&self.target).ok() != Some(written) =>
-                        {
-                            return Err(Failure::Replaced);
-                        }
-                        Err(e) => {
-                            eprintln!(
-                                "winc: 无法为保存后的文件 {} 重建索引（{e}）",
-                                self.target.display()
-                            );
-                            None
-                        }
+        let (written, remote) = self
+            .text
+            .write(&self.target, self.private, &expected, self.session.as_ref())
+            .map_err(Failure::Write)?;
+        let fresh = match &self.text {
+            Snapshot::Large { encoding, .. } if reindex || remote.is_some() => {
+                match self.reopen(*encoding, written, remote.as_deref()) {
+                    Ok(text) => Some(text),
+                    Err(e) if remote.is_some() => return Err(Failure::Mirror(e)),
+                    Err(_) if winc_backend::fs::metadata(&self.target).ok() != Some(written) => {
+                        return Err(Failure::Replaced);
                     }
-                } else {
-                    None
-                };
-                Ok(Written {
-                    remote,
-                    fresh,
-                    metadata: written,
-                })
+                    Err(e) => {
+                        eprintln!(
+                            "winc: 无法为保存后的文件 {} 重建索引（{e}）",
+                            self.target.display()
+                        );
+                        None
+                    }
+                }
             }
-            Snapshot::Rope { rope, format } => write_rope(
-                &self.target,
-                rope,
-                format,
-                self.private,
-                expected,
-                scope,
-                |_| {},
-            )
-            .map(|(written, remote)| Written {
-                remote,
-                fresh: None,
-                metadata: written,
-            })
-            .map_err(Failure::Write),
-        }
+            _ => None,
+        };
+        Ok(Written {
+            remote,
+            fresh,
+            metadata: written,
+        })
     }
 
     /// 用发布回执核对重开的目标。重建索引结束时还要核对回读期间的变动。
@@ -309,6 +324,25 @@ impl SaveJob {
 }
 
 impl Document {
+    /// 远端写副本时固定排队前的正文和会话，写入前读取目标版本，发布时再次核对。
+    ///
+    /// # Errors
+    ///
+    /// 原文件已变化、复制句柄失败或远端不可用时返回错误。
+    pub fn copy_job(
+        &self,
+        target: PathBuf,
+    ) -> io::Result<impl FnOnce() -> io::Result<()> + Send + 'static + use<>> {
+        let session = Session::for_path(&target)?;
+        let snapshot = Snapshot::capture(self)?;
+        Ok(move || {
+            let expected = session.metadata_if_exists(&target)?;
+            snapshot
+                .write(&target, false, &expected, Some(&session))
+                .map(drop)
+        })
+    }
+
     /// 发起后台保存；本机上的普通文档返回 `None`。
     ///
     /// 返回的 [`SaveJob`] 在后台线程上调用 `SaveJob::run`，写完交给 [`Document::finish_save`]；
@@ -319,6 +353,15 @@ impl Document {
     /// 与 [`Document::save`] 能发现的错误相同：没有路径、只读、原文件在打开后被其他程序修改。
     /// 复制文件句柄失败或远端不可用时同样返回错误。写入时的错误在 [`Document::finish_save`] 里返回。
     pub fn begin_save(&mut self) -> io::Result<Option<SaveJob>> {
+        self.begin_save_in(None)
+    }
+
+    /// 另存为已在后台核实远端目标时，沿用当时的会话。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`Document::begin_save`]。
+    pub fn begin_save_in(&mut self, session: Option<Session>) -> io::Result<Option<SaveJob>> {
         let Some(path) = &self.path else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -331,22 +374,16 @@ impl Document {
         if self.conflict {
             return Err(io::Error::other(t!("editor-original-changed")));
         }
-        let session = save_session(path)?;
-        let text = match &self.text {
-            Content::Rope(_) if session.is_none() => return Ok(None),
-            Content::Rope(rope) => Snapshot::Rope {
-                rope: rope.clone(),
-                format: self.save_format(),
-            },
-            Content::Large(large) if large.original_changed() => {
-                return Err(io::Error::other(t!("editor-original-changed")));
-            }
-            Content::Large(large) => Snapshot::Large {
-                text: Box::new(large.try_clone()?),
-                encoding: self.encoding,
-                utf16_bom: self.utf16_bom,
-            },
+        // 另存为已经确认过的目标若在等待期间被移动或删除，不能在原路径重新创建。
+        let keep_deleted = session.is_some();
+        let session = match session {
+            Some(session) => Some(session),
+            None => save_session(path)?,
         };
+        if session.is_none() && matches!(self.text, Content::Rope(_)) {
+            return Ok(None);
+        }
+        let text = Snapshot::capture(self)?;
         Ok(Some(SaveJob {
             path: path.clone(),
             target: winc_config::files::canonicalize(path).unwrap_or_else(|_| path.clone()),
@@ -357,7 +394,7 @@ impl Document {
             revision: self.revision,
             private: false,
             known_version: self.known_version(),
-            keep_deleted: false,
+            keep_deleted,
         }))
     }
 
@@ -447,10 +484,7 @@ fn save_session(path: &Path) -> io::Result<Option<Session>> {
     if !winc_backend::is_remote(path) {
         return Ok(None);
     }
-    let at = winc_backend::locate(path).ok_or(io::ErrorKind::InvalidInput)?;
-    Session::capture(&at.target)
-        .map(Some)
-        .ok_or_else(|| io::ErrorKind::NotConnected.into())
+    Session::for_path(path).map(Some)
 }
 
 fn target_metadata(path: &Path, session: Option<&Session>) -> io::Result<Option<Metadata>> {

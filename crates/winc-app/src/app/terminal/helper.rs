@@ -1111,6 +1111,7 @@ impl App {
                     line,
                     col,
                 } => self.terminal_open(id, &path, directory, line, col),
+                Event::OpenStdin(path) => self.terminal_stdin(id, &path),
                 Event::OpenUrl(url) => self.terminal_open_url(id, &url),
                 // 命令边界由辅助进程切成块再发（`Blocks`）。
                 Event::Command(_) => {}
@@ -1224,7 +1225,7 @@ fn message_tab(message: &FromHelper) -> Option<u16> {
     match message {
         FromHelper::Hello { .. }
         | FromHelper::Event {
-            event: Event::Open { .. } | Event::OpenUrl(_),
+            event: Event::Open { .. } | Event::OpenStdin(_) | Event::OpenUrl(_),
             ..
         } => None,
         FromHelper::Frame { tab, .. }

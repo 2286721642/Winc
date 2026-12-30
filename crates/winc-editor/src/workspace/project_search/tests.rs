@@ -208,6 +208,14 @@ fn skipped_text_files_make_local_and_remote_results_incomplete() {
         assert!(none.skipped_files());
         assert!(!none.remote_failed());
 
+        // 已编辑的索引大文件不再使用磁盘旧内容；不在搜索范围内则不影响其他文件。
+        write(&dir, "large.txt", b"first");
+        found.unsaved_large.insert(root.join("large.txt"));
+        found.start(root, &query("first"), Vec::new(), || {});
+        found.wait();
+        assert_eq!(files(&found), ["small.txt"]);
+        assert!(found.skipped_files());
+
         // 收窄搜索范围后重新搜索，清除上次的遗漏标志。
         let filtered = Query {
             include: "small.txt".into(),
@@ -234,7 +242,10 @@ fn replace_in_files_keeps_encoding_and_line_endings() {
     };
     let a = &search(&dir, &q).results[0];
     assert!(a.path.ends_with("a.txt"));
-    assert_eq!(replace_in_file(&a.path, &q, "baz$1", &a.matches), Ok(3));
+    assert_eq!(
+        SearchSessions::default().replace_in_file(&a.path, &q, "baz$1", &a.matches),
+        Ok(3)
+    );
     assert_eq!(
         fs::read(dir.join("a.txt")).unwrap(),
         b"\xEF\xBB\xBFbaz1 baz2\r\nbar baz3\r\n"
@@ -244,7 +255,7 @@ fn replace_in_files_keeps_encoding_and_line_endings() {
     let plain = query("foo");
     let first = [at(0, 0..3)];
     assert_eq!(
-        replace_in_file(&dir.join("gbk.txt"), &plain, "x", &first),
+        SearchSessions::default().replace_in_file(&dir.join("gbk.txt"), &plain, "x", &first),
         Ok(1)
     );
     assert_eq!(fs::read(dir.join("gbk.txt")).unwrap(), b"x \xC4\xE3\n");
@@ -254,7 +265,11 @@ fn replace_in_files_keeps_encoding_and_line_endings() {
     damaged.splice(0..0, b"foo ".iter().copied());
     damaged.push(0xFF);
     write(&dir, "bad.txt", &damaged);
-    assert!(replace_in_file(&dir.join("bad.txt"), &plain, "x", &first).is_err());
+    assert!(
+        SearchSessions::default()
+            .replace_in_file(&dir.join("bad.txt"), &plain, "x", &first)
+            .is_err()
+    );
     assert_eq!(fs::read(dir.join("bad.txt")).unwrap(), damaged);
 
     // 已打开的文档：作为一次可撤销的修改，不写盘。
@@ -299,7 +314,10 @@ fn large_files_are_searched_and_replaced_too() {
         (last, 2..8)
     );
 
-    let count = replace_in_file(&file.path, &query, "pin", &file.matches).unwrap();
+    let count = found
+        .sessions()
+        .replace_in_file(&file.path, &query, "pin", &file.matches)
+        .unwrap();
     assert_eq!(count, 2);
     let after = fs::read(&file.path).unwrap();
     assert!(after.starts_with(b"pin\r\n") && after.ends_with(b"x pin"));
@@ -346,7 +364,10 @@ fn regexes_with_newlines_match_across_lines_in_every_file() {
 
     // 替换：只替换找到的匹配，换行符保持文件原有的写法。
     let file = &found.results[1];
-    let count = replace_in_file(&file.path, &query, "fn z() {", &file.matches).unwrap();
+    let count = found
+        .sessions()
+        .replace_in_file(&file.path, &query, "fn z() {", &file.matches)
+        .unwrap();
     assert_eq!(count, 1);
     assert_eq!(fs::read(&file.path).unwrap(), b"x\r\nfn z() {\r\n}");
 
@@ -373,7 +394,7 @@ fn replaces_a_file_and_its_link_once() {
     for target in replace_targets(files(), &[], &[]).0 {
         let path = &target.paths[0];
         assert_eq!(
-            replace_in_file(path, &query, "foobar", &target.matches),
+            SearchSessions::default().replace_in_file(path, &query, "foobar", &target.matches),
             Ok(2)
         );
     }
@@ -596,6 +617,22 @@ fn folders_on_a_remote_host_are_searched_on_the_host() {
         };
         assert!(names(&included).is_empty());
     }
+    // 同名重连后的文件即使内容也完全相同，旧的替换任务也不能在新主机上读写。
+    let main = there
+        .results
+        .iter()
+        .find(|f| f.relative == "src/main.rs")
+        .unwrap();
+    let job = ReplaceTarget::new(main.path.clone(), main.matches.clone());
+    remote::disconnect(&target);
+    let target = crate::test_util::loopback("search-remote");
+    assert!(there.is_incomplete());
+    let before = remote::requests(&target);
+    let result = there
+        .sessions()
+        .replace_in_files(&[job], &query("needle"), "changed");
+    assert!(result[0].is_err());
+    assert_eq!(remote::requests(&target), before);
     remote::disconnect(&target);
     let _ = std::fs::remove_dir_all(&local);
 }
@@ -615,7 +652,9 @@ fn properties_escapes_are_searched_as_characters() {
     assert_eq!(file.matches[0].line, 0);
     assert_eq!(file.matches[0].preview, "hi=你好");
     assert_eq!(
-        replace_in_file(&file.path, &query("你好"), "您好", &file.matches),
+        found
+            .sessions()
+            .replace_in_file(&file.path, &query("你好"), "您好", &file.matches),
         Ok(1)
     );
     assert_eq!(

@@ -1300,6 +1300,7 @@ impl App {
         }
         self.http.responses.remove(&doc.id);
         self.panels.global.result_editors.remove(&doc.id);
+        self.stop_stdin(doc.id);
         self.cancel_load(doc.id);
         self.backup.forget_recovery(doc.id);
         self.forget_git_document(doc.id, doc.path.as_deref());

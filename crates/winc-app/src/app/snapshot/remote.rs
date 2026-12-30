@@ -16,6 +16,7 @@ use winc_pty::protocol::Modes;
 
 mod project;
 mod save;
+mod stdin;
 mod windows;
 
 static CONNECTIONS: RwLock<()> = RwLock::new(());

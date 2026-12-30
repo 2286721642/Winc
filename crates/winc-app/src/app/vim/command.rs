@@ -667,13 +667,15 @@ impl App {
         if doc.path.is_none() {
             if remote {
                 let at = to.clone();
+                let session = winc_backend::remote::Session::for_path(&at);
                 let find = move || {
-                    let found = winc_backend::fs::metadata_if_exists(&at)?;
-                    Ok((found, editorconfig::lookup(&at)))
+                    let session = session?;
+                    let found = session.metadata_if_exists(&at)?;
+                    Ok((session, found, editorconfig::lookup(&at)))
                 };
                 self.file_work(&to.clone(), find, move |app, result| match result {
-                    Ok((found, config)) => {
-                        app.save_to_remote(id, to, found.as_ref(), config);
+                    Ok((session, found, config)) => {
+                        app.save_to_remote(id, to, session, found.as_ref(), config);
                     }
                     Err(error) => app.save_failed(id, &winc_editor::display_name(&to), &error),
                 });
@@ -688,18 +690,13 @@ impl App {
             return;
         }
         if remote {
-            let write = match doc.copy_job() {
+            let write = match doc.copy_job(to.clone()) {
                 Ok(write) => write,
                 Err(error) => return self.vim_copy_written(to, Err(error)),
             };
-            let at = to.clone();
-            self.file_work(
-                &to.clone(),
-                move || write(&at),
-                move |app, written| {
-                    app.vim_copy_written(to, written);
-                },
-            );
+            self.file_work(&to.clone(), write, move |app, written| {
+                app.vim_copy_written(to, written);
+            });
             return;
         }
         let private = self.is_user_config(&to);
