@@ -344,11 +344,19 @@ fn shortcut_editor_distinguishes_scope_priority_from_reassignment() {
     let table = winc_keymap::current();
     let matches = |app: &App| app.settings.key_edit.as_ref().unwrap().matches(&table);
 
+    let expected: &[(Action, When)] = if cfg!(target_os = "macos") {
+        &[
+            (Action::TerminalRecentDirs, When::Terminal),
+            (Action::FindNext, When::EditorOrFind),
+        ]
+    } else {
+        &[(Action::FindNext, When::EditorOrFind)]
+    };
     app.start_key_edit(RowId::Action(Action::GitShowLog), true);
     for _ in 0..2 {
         app.key_edit_stroke(key);
         let found = matches(&app);
-        assert_eq!(found.priorities, [(Action::FindNext, When::EditorOrFind)]);
+        assert_eq!(found.priorities, expected);
         assert!(found.conflicts.is_empty());
     }
 
