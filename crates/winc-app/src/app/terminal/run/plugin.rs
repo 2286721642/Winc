@@ -341,6 +341,9 @@ impl App {
         entry: RunEntry,
         background: Option<BackgroundCommand>,
     ) -> bool {
+        if let Some(command) = &entry.plugin {
+            self.latex_plugin_ran(&command.plugin_id);
+        }
         if let Some(background) = background {
             if background.save_run.is_some() {
                 self.schedule_plugin_save_run(entry, background)
@@ -429,6 +432,13 @@ impl App {
             let _ = proxy.send_event(UserEvent::PluginCommandFinished(Box::new(done)));
         });
         true
+    }
+}
+
+impl crate::app::terminal::TerminalPanel {
+    /// 等着在终端中启动的运行配置。
+    pub(in crate::app) fn queued_runs(&self) -> impl Iterator<Item = &RunEntry> {
+        self.run_queue.iter().map(|start| &start.entry)
     }
 }
 

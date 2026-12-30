@@ -16,8 +16,10 @@ use crate::app::input::context_menu::{MenuLabel, MenuTarget};
 use crate::app::{App, UserEvent};
 
 mod focus;
+mod plugin;
 
 pub(crate) use focus::paragraph_lines;
+use plugin::Shared;
 
 /// 找主文件时向上看的目录层数。
 const ROOT_SEARCH_DEPTH: usize = 3;
@@ -108,6 +110,10 @@ struct Build {
     failure: Option<String>,
     /// 最近一次编译没有运行的项目 `latexmkrc`。
     skipped_rc: Option<ProjectRcFile>,
+    /// 最近一次编译的主文件。
+    root: Option<PathBuf>,
+    /// 能编译这个主文件的插件和它写出的 PDF。
+    shared: Option<(String, PathBuf)>,
 }
 
 /// 项目中的一份 `latexmkrc`：所在的目录和内容。
@@ -181,6 +187,10 @@ impl App {
         if tex != Some(PreviewKind::Latex) {
             return;
         }
+        // 插件正在监视时由它编译，写出产物后再读取。
+        if self.latex_followed(id) {
+            return;
+        }
         for build in self.preview.latex.builds.values_mut() {
             build.stale = true;
         }
@@ -205,6 +215,10 @@ impl App {
         let folder = self.editor.root().map(Path::to_path_buf);
         let cache = self.latex_cache();
         let proxy = self.link.proxy.clone();
+        // 还不知道主文件时先当作就是这个文件。
+        let known = self.preview.latex.builds.get(&id);
+        let root = known.and_then(|build| build.root.clone());
+        let shared = self.latex_shared(root.as_deref().unwrap_or(&path));
         let latex = &mut self.preview.latex;
         latex.serial += 1;
         let serial = latex.serial;
@@ -216,6 +230,7 @@ impl App {
         build.running = Some((serial, cancel.clone()));
         build.progress = None;
         build.stale = false;
+        build.shared = (shared.as_ref()).map(|s| (s.plugin.clone(), s.job.pdf.clone()));
         let (tool, sender, generation) =
             (latex.tool.clone(), latex.sender.clone(), latex.generation);
         let approved = self.state.approved_commands().to_vec();
@@ -255,7 +270,7 @@ impl App {
                     tool,
                     (&path, &text),
                     (folder.as_deref(), &cache),
-                    &approved,
+                    (&approved, shared),
                     &cancel,
                     progress,
                 )
@@ -333,6 +348,7 @@ impl App {
 
     /// 收下后台完成的编译。
     pub(crate) fn poll_latex(&mut self) {
+        let plugin = self.latex_plugin();
         let latex = &mut self.preview.latex;
         let mut changed = false;
         let mut ask = None;
@@ -391,6 +407,13 @@ impl App {
                 build.pdf = Some((job.pdf, built.serial));
                 build.synctex = built.synctex.map(Arc::new);
             }
+            // 主文件和原来以为的不同，插件的产物要按它重新找。
+            let path = self
+                .editor
+                .document(built.doc)
+                .and_then(|doc| doc.path.as_ref());
+            build.stale |= plugin && build.root.as_ref().or(path) != Some(&job.root);
+            build.root = Some(job.root);
             build.problems = compiled.problems;
             build.failure = compiled.failure;
             build.next = 0;
@@ -761,6 +784,8 @@ static BUILDING: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = LazyLock::n
     reason = "编译只在本机进行，见 `latex::compiles_here`"
 )]
 ///
+/// `shared` 是插件的编译命令，它写出过同一个主文件的 PDF 时用它代替 `tool`。
+///
 /// 主文件所在目录中的 `latexmkrc` 只在 `approved`（用户同意过的目录和内容）中有它时运行；
 /// 没有运行时一并返回它所在的目录和内容，由界面询问。
 fn compile(
@@ -768,7 +793,7 @@ fn compile(
     tool: &Toolchain,
     (path, text): (&Path, &str),
     (folder, cache): (Option<&Path>, &Path),
-    approved: &[(PathBuf, String)],
+    (approved, shared): (&[(PathBuf, String)], Option<Shared>),
     cancel: &Cancel,
     progress: impl Fn(Progress) + Send + Sync + 'static,
 ) -> Option<(Job, Compiled, Option<ProjectRcFile>)> {
@@ -782,7 +807,17 @@ fn compile(
     let rc = [".latexmkrc", "latexmkrc"]
         .iter()
         .find_map(|name| std::fs::read_to_string(dir.join(name)).ok());
-    let out = latex::out_dir(cache, &root);
+    let shared = shared.filter(|shared| {
+        shared.job.root == root && shared.job.pdf.exists() && shared.job.synctex.exists()
+    });
+    if let Some(shared) = shared.as_ref().filter(|shared| shared.busy) {
+        return Some((shared.job.clone(), latex::read_output(&shared.job), None));
+    }
+    let shared = shared.map(|shared| shared.job);
+    let out = match shared.as_ref().and_then(|job| job.pdf.parent()) {
+        Some(dir) => dir.to_path_buf(),
+        None => latex::out_dir(cache, &root),
+    };
     let turn = {
         let mut building = BUILDING
             .lock()
@@ -805,10 +840,19 @@ fn compile(
         text,
         run: run(text),
     });
-    let job = latex::job(tool, &root, latex::engine_of(&root_text), &out, project);
-    let compiled = latex::compile(shell, &job, cancel, progress)?;
     // 只有 `latexmk` 读取这个文件。
-    let unread = matches!(tool, Toolchain::Latexmk(_)) && project.is_some_and(|rc| !rc.run);
+    let reads = shared.is_some() || matches!(tool, Toolchain::Latexmk(_));
+    let unread = reads && project.is_some_and(|rc| !rc.run);
+    let job = match shared {
+        Some(mut job) => {
+            if unread {
+                job.args.splice(..0, latex::skip_project_rc());
+            }
+            job
+        }
+        None => latex::job(tool, &root, latex::engine_of(&root_text), &out, project),
+    };
+    let compiled = latex::compile(shell, &job, cancel, progress)?;
     let unread_rc = rc.filter(|_| unread).map(|text| (dir.to_path_buf(), text));
     Some((job, compiled, unread_rc))
 }

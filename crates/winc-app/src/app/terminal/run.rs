@@ -699,7 +699,7 @@ fn run_launch_mode(
     (launch, env)
 }
 
-fn run_working_directory(config: &RunConfig, root: &Path) -> PathBuf {
+pub(in crate::app) fn run_working_directory(config: &RunConfig, root: &Path) -> PathBuf {
     config
         .cwd
         .as_ref()

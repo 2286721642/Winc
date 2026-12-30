@@ -449,6 +449,7 @@ impl App {
             Some((rest, dropped)) => (format!("{rest}\n{}", done.end), dropped),
             None => (done.end, false),
         };
+        self.latex_plugin_ran(&done.plugin);
         self.write_plugin_log(&done.plugin, done.run, &done.title, (&text, dropped));
         self.refresh_plugin_runs();
         self.request_redraw();

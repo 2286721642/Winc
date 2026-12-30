@@ -443,3 +443,29 @@ fn a_printed_folder_opens_here_or_in_a_new_window_and_only_inside_the_working_di
     assert_eq!(winc.app(key).editor.root(), Some(repo.as_path()));
     delete_for_test(&dir).unwrap();
 }
+
+/// 预览只在插件写出过 PDF 之后与它共用产物，插件正在编译时只读取，不同时在那个目录中编译。
+#[test]
+fn latex_preview_shares_the_output_of_the_plugin() {
+    let dir = sample_folder("plugin-latex-preview");
+    let path = dir.join("main.tex");
+    std::fs::write(&path, "\\documentclass{article}").unwrap();
+    let mut app = app_with(&path, false);
+    enable(
+        &mut app,
+        &dir,
+        r#"[{"id":"build","title":"Build","shell":false,"command":"latexmk",
+            "args":["-pdf","./${file:name}"],"cwd":"${file:dir}","in":"background",
+            "env":{"LATEX_OUTDIR":"out/"},
+            "output":{"to":"open","path":"${file:dir}/out/${file:stem}.pdf"}}]"#,
+    );
+    let shared = app.latex_shared(&path).unwrap();
+    assert_eq!(shared.job.pdf, dir.join("out/main.pdf"));
+    assert_eq!(shared.job.args, ["-pdf", "./main.tex"]);
+    assert!(!shared.busy);
+
+    assert!(app.run_plugin_command(0));
+    assert!(app.latex_shared(&path).unwrap().busy);
+    finish(&mut app, "");
+    assert!(!app.latex_shared(&path).unwrap().busy);
+}

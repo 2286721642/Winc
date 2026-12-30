@@ -530,6 +530,7 @@ impl App {
         if changes.is_empty() {
             return;
         }
+        self.latex_output_changed(&changes.paths, changes.rescan);
         let dir_changed = changes.rescan || changes.paths.iter().any(|p| p == origin);
         self.sync_documents(|path| {
             (dir_changed && path.parent() == Some(origin))
@@ -605,6 +606,7 @@ impl App {
             self.scan_changed(scan);
         }
 
+        self.latex_output_changed(&changes.paths, changes.rescan);
         self.run_configs_changed(changes.rescan, &changes.paths);
         if self.lsp_enabled() {
             self.lsp_projects_changed(changes.rescan, &changes.paths);
