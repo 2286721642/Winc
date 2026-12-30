@@ -1,9 +1,11 @@
 //! 插件页面上的输入框：键盘焦点、按键、改动的合并发送与提交。
 
+use std::borrow::Cow;
+
 use winc_config::Json;
 use winit::event::KeyEvent;
 
-use super::super::pages::{MAX_CODE_TEXT, PageField, Slot, controls::InputKind};
+use super::super::pages::{MAX_CODE_TEXT, PageField, code_length, controls::InputKind};
 use super::*;
 use crate::app::input::keyboard::EditorKey;
 
@@ -93,28 +95,13 @@ fn indent_lines(field: &mut TextField, outdent: bool) -> bool {
     true
 }
 
-/// 统计代码框粘贴文字在行尾归一化（`CRLF`/`CR` 视为单个 `\n`）后的字符数；
-/// 超长或含不支持的控制字符时拒绝整段文字。
-fn pasted_code_length(text: &str) -> Option<usize> {
+/// 将粘贴的换行统一为 LF。先限制原文大小，避免为超长粘贴分配转换缓冲区。
+fn code_input<'a>(field: &TextField, text: &'a str) -> Option<Cow<'a, str>> {
     if text.len() > 4 * MAX_CODE_TEXT {
         return None;
     }
-    let mut count = 0;
-    let mut cr = false;
-    for c in text.chars() {
-        let prev = std::mem::replace(&mut cr, c == '\r');
-        match c {
-            '\n' if prev => continue,
-            '\r' | '\n' | '\t' => {}
-            _ if c.is_control() => return None,
-            _ => {}
-        }
-        count += 1;
-        if count > MAX_CODE_TEXT {
-            return None;
-        }
-    }
-    Some(count)
+    let text = winc_editor::normalize_newlines(text, "\n");
+    (code_length(&text)? <= field.room(&text)).then_some(text)
 }
 
 /// 返回按先后排列的两个位置。
@@ -224,11 +211,20 @@ impl App {
         (input.language.is_some() && !input.disabled).then_some((doc, input))
     }
 
-    /// 返回页面 `doc` 中标识为 `instance` 的代码框。
+    /// 按实例标识定位代码框，不为页面中尚未访问的输入框分配编辑状态。
+    fn code_box_slot(&self, doc: DocumentId, instance: u64) -> Option<(usize, &PageField)> {
+        self.plugin_page(doc)?
+            .inputs
+            .iter()
+            .enumerate()
+            .find_map(|(i, slot)| {
+                let input = slot.active()?;
+                (input.instance == instance && input.language.is_some()).then_some((i, input))
+            })
+    }
+
     pub(in crate::app) fn code_box(&self, doc: DocumentId, instance: u64) -> Option<&PageField> {
-        let inputs = self.plugin_page(doc)?.inputs.iter();
-        (inputs.filter_map(Slot::active))
-            .find(|input| input.instance == instance && input.language.is_some())
+        self.code_box_slot(doc, instance).map(|(_, input)| input)
     }
 
     /// 把代码框 `instance` 的文字改为 `text`（没有时不改动文字），锚点与光标设在给出的字节偏移，
@@ -241,15 +237,28 @@ impl App {
         (anchor, caret): (usize, usize),
         lines: f32,
     ) -> Option<u64> {
-        let old = self.code_box(doc, instance)?;
-        let id = old.id.clone();
-        let text = text.filter(|text| *text != old.field.text());
-        if text.is_some_and(|text| text.contains('\r') || pasted_code_length(text).is_none()) {
+        let (slot, input) = self.code_box_slot(doc, instance)?;
+        if input.disabled {
+            return None;
+        }
+        let text = text.filter(|text| *text != input.field.text());
+        if text.is_some_and(|text| code_length(text).is_none()) {
             self.notify(NoticeKind::Error, t!("plugin-page-code-rejected"));
             return None;
         }
-        let page = self.plugin_page_mut(doc)?;
-        let input = page.inputs.iter_mut().find(|input| input.id == id)?;
+        Some(self.apply_code_box(doc, slot, text, (anchor, caret), lines))
+    }
+
+    /// 写入已核对的代码框。同一批编辑的所有目标均通过检查后才调用。
+    pub(in crate::app) fn apply_code_box(
+        &mut self,
+        doc: DocumentId,
+        slot: usize,
+        text: Option<&str>,
+        (anchor, caret): (usize, usize),
+        lines: f32,
+    ) -> u64 {
+        let input = &mut self.plugin_page_mut(doc).unwrap().inputs[slot];
         let field = &mut input.field;
         if let Some(text) = text {
             field.edit(&|field| field.rewrite(text));
@@ -262,9 +271,10 @@ impl App {
             field.view.scroll_by(lines * field.view.line_height);
         }
         if text.is_some() {
-            self.record_field_edit(doc, Some(&id));
+            self.record_field_at(doc, slot)
+        } else {
+            input.revision
         }
-        self.code_box(doc, instance).map(|input| input.revision)
     }
 
     /// 返回当前键盘目标的页面输入框及其稳定标识，供组字提交核对同一字段。
@@ -485,27 +495,22 @@ impl App {
 
     /// 代码框在替换选区之前核对整次输入，避免写入不完整的源代码。
     pub(in crate::app) fn insert_page_field_text(&mut self, text: &str) {
-        if let Some(input) = self
+        let text = if let Some(input) = self
             .focused_page_field()
             .filter(|input| input.language.is_some())
         {
-            let field = &input.field;
-            let (from, to) = field.selection();
-            let current = field.text();
-            let fits = pasted_code_length(text).is_some_and(|n| {
-                current.len() - (to - from) + n <= MAX_CODE_TEXT
-                    || current[..from].chars().count() + current[to..].chars().count() + n
-                        <= MAX_CODE_TEXT
-            });
-            if !fits {
+            let Some(text) = code_input(&input.field, text) else {
                 self.notify(NoticeKind::Error, t!("plugin-page-code-rejected"));
                 return;
-            }
-            if self.vim_overtype(&winc_editor::Command::Insert(text.to_owned())) {
+            };
+            if self.vim_overtype(&winc_editor::Command::Insert(text.to_string())) {
                 return;
             }
-        }
-        self.edit_field(|field| field.insert(text));
+            text
+        } else {
+            Cow::Borrowed(text)
+        };
+        self.edit_field(|field| field.insert(&text));
     }
 
     /// 例如在空框粘贴后立刻撤销，只有文字分支发生了编辑。图片成功时不能标脏或发空输入。
@@ -544,18 +549,24 @@ impl App {
         doc: DocumentId,
         target: Option<&str>,
     ) {
-        let Some(page) = self.plugin_page_mut(doc) else {
+        let Some(page) = self.plugin_page(doc) else {
             return;
         };
         let Some(id) = target.or(page.focus.as_deref()) else {
             return;
         };
-        let persistent = page.editing.persists(id, true);
-        let Some(input) = page.inputs.iter_mut().find(|i| i.id == id && !i.disabled) else {
-            return;
-        };
-        let input = &mut **input;
+        if let Some(slot) = page.inputs.iter().position(|i| i.id == id && !i.disabled) {
+            self.record_field_at(doc, slot);
+        }
+    }
+
+    /// 记录已定位的输入框并返回新版本号。批量写入时不必逐个按标识查找。
+    fn record_field_at(&mut self, doc: DocumentId, slot: usize) -> u64 {
+        let page = self.plugin_page_mut(doc).unwrap();
+        let input = &mut *page.inputs[slot];
+        let persistent = page.editing.persists(&input.id, true);
         input.edited();
+        let revision = input.revision;
         let chars = input.field.text().chars().count();
         let old = std::mem::replace(&mut input.chars, chars);
         input.changed = true;
@@ -572,6 +583,7 @@ impl App {
         if let Some(plugins) = self.plugins.as_mut() {
             plugins.pages.field_changed(doc, old, chars);
         }
+        revision
     }
 
     /// 发出各页面尚未发出的改动：每个输入框一条 `winc/input`，带最新的文字，每个控件的每个

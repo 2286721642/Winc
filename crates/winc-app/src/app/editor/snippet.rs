@@ -182,20 +182,16 @@ impl App {
             *after.get(main)?,
             EditKind::Other,
         );
+        if self.code_box_owner(target) {
+            self.apply_typed_edit(target, transaction, false)?;
+            return Some(());
+        }
         transaction.extra_before = doc.extra_selections().to_vec();
         transaction.extra_after = after
             .iter()
             .enumerate()
             .filter_map(|(i, &selected)| (i != main).then_some(selected))
             .collect();
-        if self.code_box_owner(target) {
-            let selection = *after.get(main)?;
-            let doc = self.editor.document_mut(target)?;
-            doc.apply_snippet_insertion(transaction);
-            doc.set_selections(vec![selection], 0);
-            self.store_code_boxes(target);
-            return Some(());
-        }
         if self.vim.is_some() {
             self.vim_snippet_insert();
         }

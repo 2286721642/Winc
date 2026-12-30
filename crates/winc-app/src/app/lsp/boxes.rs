@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use cpui_render::Rect;
-use winc_core::{LineEnding, Lines, Selection};
+use winc_core::{Change, LineEnding, Lines, Selection, Transaction};
 use winc_i18n::t;
 use winc_keymap::{Action, Binding, Context, Lookup, Stroke};
 use winc_lsp::{Diagnostic, InteractiveRequest, PositionEncoding, Request, RequestError, Response};
@@ -18,7 +18,7 @@ use super::*;
 use crate::app::PromptKind;
 use crate::app::plugins::page_input::HitKind;
 use crate::app::plugins::pages::{
-    CodeDocument, NodeKind, PageField, PageState, PluginPage, Reveal,
+    CodeDocument, NodeKind, PageField, PageState, PluginPage, Reveal, code_length,
 };
 use crate::app::vim::field::difference;
 use crate::field::TextField;
@@ -84,7 +84,9 @@ impl App {
             };
             dropped |= boxes.regroup(&mut self.editor, page, &mut opened);
             for joined in boxes.joined.iter_mut().filter(|joined| joined.page == doc) {
-                joined.refresh(&mut self.editor, page);
+                if let Some(doc) = self.editor.document_mut(joined.doc) {
+                    joined.refresh(doc, page);
+                }
             }
         }
         if dropped {
@@ -150,6 +152,12 @@ impl App {
         self.focus == crate::app::Focus::Editor || self.code_box_document().is_some()
     }
 
+    /// 代码框支持的语言操作，供编辑区快捷键和 Vim 命名映射共用。
+    pub(in crate::app) fn is_code_box_action(action: Action) -> bool {
+        use Action::{GoToDefinition, LspComplete, LspHover, LspRename};
+        matches!(action, LspComplete | GoToDefinition | LspHover | LspRename)
+    }
+
     /// 焦点在属于某份文档的代码框中时，按编辑区的键位处理语言功能的快捷键，返回是否已处理。
     pub(in crate::app) fn code_box_shortcut(&mut self, table: &[Binding], stroke: Stroke) -> bool {
         if self.code_box_document().is_none() {
@@ -159,12 +167,12 @@ impl App {
         let Lookup::Run(actions) = found else {
             return false;
         };
-        let own = |action: &&Action| {
-            use Action::{GoToDefinition, LspComplete, LspHover, LspRename};
-            matches!(action, LspComplete | GoToDefinition | LspHover | LspRename)
-        };
         self.suggest_shortcut(stroke, &actions)
-            || (actions.iter().find(own)).is_some_and(|&action| self.run_action(action))
+            || actions
+                .iter()
+                .copied()
+                .find(|&action| Self::is_code_box_action(action))
+                .is_some_and(|action| self.run_action(action))
     }
 
     /// 输入时使用语言功能的文档是否关联了满足 `f` 的已就绪服务器。
@@ -186,91 +194,156 @@ impl App {
         self.editor.document(id).filter(|_| shown)
     }
 
-    /// 把直接作用于文档 `id` 的修改写回代码框，修改跨越两个代码框或代码框不接受时
-    /// 撤销这些修改并提示。焦点所在的代码框沿用文档中的选区。`id` 不是代码框拼成的文档时不处理。
-    pub(in crate::app) fn store_code_boxes(&mut self, id: DocumentId) {
-        let Some(at) = self
+    /// 把对拼接文档的修改分配到代码框。先核对整组修改，再改动文档或输入框。
+    pub(super) fn plan_box_edits(
+        &self,
+        id: DocumentId,
+        changes: &[Change],
+        selection: Selection,
+    ) -> Option<BoxEdits> {
+        let index = self
             .lsp
             .boxes
             .joined
             .iter()
-            .position(|joined| joined.doc == id)
-        else {
-            return;
+            .position(|joined| joined.doc == id)?;
+        let joined = &self.lsp.boxes.joined[index];
+        let page = self.plugin_page(joined.page)?;
+        let PageState::Ready(tree) = &page.state else {
+            return None;
         };
-        if self.write_parts(at).is_none() {
-            let joined = &mut self.lsp.boxes.joined[at];
-            joined.parts.clear();
-            let page = joined.page;
-            self.lsp.boxes.seen.remove(&page);
-            self.sync_code_boxes();
-            self.flash(t!("lsp-edit-failed"));
+        if self.lsp.boxes.seen.get(&joined.page)?.0 != tree.revision {
+            return None;
         }
+
+        // 修改按起点降序排列。分隔换行前的插入属于前一个框，删除不能跨越分隔符。
+        let mut remaining = changes;
+        let mut writes = Vec::new();
+        let mut shift = 0;
+        for part in &joined.parts {
+            if remaining.is_empty() {
+                break;
+            }
+            let end = part.start + part.len;
+            let (later, here) =
+                remaining.split_at(remaining.partition_point(|edit| edit.start > end));
+            if here.is_empty() {
+                continue;
+            }
+            remaining = later;
+            let input: &PageField = page.inputs.get(part.slot)?;
+            // 未绘制的框首次取得编辑状态时，初始版本号就是实例标识。
+            if input.disabled
+                || input.id != part.id
+                || input.revision != part.revision.unwrap_or(input.instance)
+            {
+                return None;
+            }
+            let old = input.field.text();
+            let text = part.edited_text(old, here)?;
+            if text == old {
+                continue;
+            }
+            let len = code_length(&text)?;
+            let start = part.start.saturating_add_signed(shift);
+            let end = start + len;
+            shift += len as isize - part.len as isize;
+            let carets = if (start..=end).contains(&selection.head) {
+                let byte = |at: usize| byte_at(&text, at.clamp(start, end) - start);
+                (byte(selection.anchor), byte(selection.head))
+            } else {
+                let at = part.start + old[..input.field.caret()].chars().count();
+                let moved = winc_core::edit::shift_selection(Selection::point(at), here);
+                let caret = byte_at(&text, moved.head - part.start);
+                (caret, caret)
+            };
+            writes.push(BoxWrite {
+                slot: part.slot,
+                text,
+                carets,
+            });
+        }
+        Some(BoxEdits {
+            index,
+            selection,
+            writes,
+        })
+    }
+
+    /// 先写入代码框，再按常规输入的规则同步文档，使新插入的行也遵循屏蔽规则。
+    pub(super) fn commit_box_edits(&mut self, edits: BoxEdits) {
+        let page = self.lsp.boxes.joined[edits.index].page;
+        for write in edits.writes {
+            self.apply_code_box(page, write.slot, Some(&write.text), write.carets, 0.0);
+        }
+        let joined = &mut self.lsp.boxes.joined[edits.index];
+        let page = self.plugins.as_ref().unwrap().pages.get(page).unwrap();
+        let doc = self.editor.document_mut(joined.doc).unwrap();
+        joined.refresh(doc, page);
+        doc.selection = edits.selection;
         self.request_redraw();
     }
 
-    /// 按第 `at` 份文档的修改更新各代码框的文字与位置，无法写回时返回 `None`。
-    fn write_parts(&mut self, at: usize) -> Option<()> {
-        let joined = &self.lsp.boxes.joined[at];
-        let page = joined.page;
-        let doc = self.editor.document_mut(joined.doc)?;
-        let edits = doc.take_snippet_edits();
-        // 各分隔换行符的位置依次经过每处修改，在它前面紧邻处插入的文字属于前一个代码框。
-        let mut cuts: Vec<_> = (joined.parts.iter().skip(1))
-            .map(|part| part.start - 1)
-            .collect();
-        for edit in &edits {
-            let end = edit.start + edit.removed;
-            for cut in cuts.iter_mut().filter(|cut| edit.start <= **cut) {
-                if end > *cut {
-                    return None;
-                }
-                *cut = *cut - edit.removed + edit.inserted;
-            }
-        }
-        let rope = doc.text().rope()?.clone();
-        let selection = doc.selection;
-        let ends = cuts.iter().copied().chain([rope.len_chars()]);
-        let starts = std::iter::once(0).chain(cuts.iter().map(|cut| cut + 1));
-        let spans: Vec<_> = starts.zip(ends).collect();
-        let mut writes = Vec::new();
-        let inputs = &self.plugin_page(page)?.inputs;
-        for (part, &(start, end)) in joined.parts.iter().zip(&spans) {
-            let input: &PageField = inputs.get(part.slot).filter(|slot| slot.id == part.id)?;
-            let old = input.field.text();
-            let text = rope.get_slice(start..end)?.to_string();
-            let before = masked(old, &part.spec.skip);
-            if *before == text {
-                continue;
-            }
-            let change = difference(&before, &text, before.len());
-            let byte = |text: &str, at: usize| {
-                (text.char_indices().nth(at)).map_or(text.len(), |(byte, _)| byte)
+    /// 补全和片段在写入拼接文档前，按与工作区修改相同的规则检查所涉及的代码框。
+    pub(in crate::app) fn apply_typed_edit(
+        &mut self,
+        id: DocumentId,
+        transaction: Transaction,
+        amend: bool,
+    ) -> Option<&Document> {
+        if self.code_box_owner(id) {
+            let Some(plan) = self.plan_box_edits(id, &transaction.changes, transaction.after)
+            else {
+                self.flash(t!("lsp-edit-failed"));
+                return None;
             };
-            let from = byte(old, change.start);
-            let to = byte(old, change.start + change.removed.chars().count());
-            let new = [&old[..from], &change.inserted, &old[to..]].concat();
-            let carets = if (start..=end).contains(&selection.head) {
-                let place = |at: usize| byte(&new, at.clamp(start, end) - start);
-                (place(selection.anchor), place(selection.head))
-            } else {
-                let caret = input.field.caret();
-                let moved = if caret < to {
-                    caret.min(from)
-                } else {
-                    caret + new.len() - old.len()
-                };
-                (moved, moved)
-            };
-            writes.push((input.instance, new, carets));
+            self.commit_box_edits(plan);
+            return self.editor.document(id);
         }
-        for (instance, text, carets) in writes {
-            self.write_code_box(page, instance, Some(&text), carets, 0.0)?;
+        let doc = self.editor.document_mut(id)?;
+        if amend {
+            doc.amend(transaction);
+        } else {
+            doc.apply(transaction);
         }
-        for (part, (start, end)) in self.lsp.boxes.joined[at].parts.iter_mut().zip(spans) {
-            (part.start, part.len) = (start, end - start);
+        Some(doc)
+    }
+}
+
+/// 同一份拼接文档中已通过检查的修改，选区按修改后的字符位置计。
+pub(super) struct BoxEdits {
+    index: usize,
+    selection: Selection,
+    writes: Vec<BoxWrite>,
+}
+
+struct BoxWrite {
+    slot: usize,
+    text: String,
+    carets: (usize, usize),
+}
+
+fn byte_at(text: &str, at: usize) -> usize {
+    text.char_indices()
+        .nth(at)
+        .map_or(text.len(), |(byte, _)| byte)
+}
+
+impl Part {
+    /// 只替换服务器实际编辑的范围。被屏蔽的行在文档中是空格，修改之间必须保留框内的原文。
+    fn edited_text(&self, old: &str, changes: &[Change]) -> Option<String> {
+        let mut text = String::with_capacity(old.len());
+        let mut rest = old;
+        let mut at = self.start;
+        for edit in changes.iter().rev() {
+            let prefix = byte_at(rest, edit.start - at);
+            text.push_str(&rest[..prefix]);
+            rest = rest[prefix..].strip_prefix(edit.removed.as_str())?;
+            text.push_str(&edit.inserted);
+            at = edit.start + edit.removed.chars().count();
         }
-        Some(())
+        text.push_str(rest);
+        Some(text)
     }
 }
 
@@ -300,12 +373,7 @@ impl App {
         slot.text().1?;
         let input: &PageField = slot;
         let text = input.field.text();
-        let byte = text.char_indices().nth(at - part.start);
-        Some((
-            joined.page,
-            input,
-            byte.map_or(text.len(), |(byte, _)| byte),
-        ))
+        Some((joined.page, input, byte_at(text, at - part.start)))
     }
 
     /// 鼠标 `(x, y)` 下的代码框所属的文档，以及所指字符在其中的位置。
@@ -525,9 +593,7 @@ impl App {
         let caret_only = self.vim.is_some();
         if let Some(field) = self.focused_page_field().map(|input| &mut input.field) {
             let text = field.text();
-            let byte = |at: usize| {
-                (text.char_indices().nth(at - start)).map_or(text.len(), |(byte, _)| byte)
-            };
+            let byte = |at: usize| byte_at(text, at - start);
             let (from, to) = (byte(range.start), byte(range.end));
             field.set_caret(from, false);
             if !caret_only {
@@ -706,7 +772,6 @@ impl Boxes {
                     let mut hidden = Document::from_text(doc, "");
                     hidden.path = Some(path);
                     hidden.line_ending = LineEnding::Lf;
-                    hidden.track_snippet_edits(true);
                     editor.hidden.push(hidden);
                     self.joined.push(Joined {
                         doc,
@@ -770,10 +835,7 @@ impl Joined {
     }
 
     /// 把改过的代码框的文字写入文档，其后的代码框随之移动。
-    fn refresh(&mut self, editor: &mut winc_editor::Editor, page: &PluginPage) {
-        let Some(doc) = editor.document_mut(self.doc) else {
-            return;
-        };
+    fn refresh(&mut self, doc: &mut Document, page: &PluginPage) {
         let mut shift = 0;
         for part in &mut self.parts {
             part.start = part.start.saturating_add_signed(shift);
@@ -811,7 +873,6 @@ fn replace(doc: &mut Document, start: usize, old: &str, new: &str) {
     doc.apply_changes(vec![change], head, head);
     // 文字以代码框为准，撤销由代码框处理。
     doc.history = Default::default();
-    doc.take_snippet_edits();
 }
 
 /// 把 `text` 中不计缩进以 `skip` 的任一项开头的行换成同样长的空格。

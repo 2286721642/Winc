@@ -888,7 +888,7 @@ impl TextField {
     /// 文字与现有的相同时只全选，不记撤销步骤，也不清掉重做记录。
     pub fn set_text(&mut self, text: &str) {
         let text = if self.multiline {
-            normalize_newlines(text)
+            winc_editor::normalize_newlines(text, "\n")
         } else {
             std::borrow::Cow::Borrowed(text)
         };
@@ -1069,7 +1069,7 @@ impl TextField {
     }
 
     /// 只在字节数可能超限时计数字符。先扣除未选中的部分，避免裁剪后缀或产生多余的撤销步骤。
-    fn room(&self, text: &str) -> usize {
+    pub(crate) fn room(&self, text: &str) -> usize {
         let (from, to) = self.selection();
         if self.text.len() - (to - from) + text.len() <= self.limit() {
             return text.len();
@@ -1084,7 +1084,7 @@ impl TextField {
         let tabs = self.tabs;
         let keep = |c: char| (c == '\t' && tabs) || (!c.is_control() && accept(c));
         if self.multiline {
-            normalize_newlines(text)
+            winc_editor::normalize_newlines(text, "\n")
                 .chars()
                 .filter(|&c| c == '\n' || keep(c))
                 .take(limit)
@@ -1336,18 +1336,11 @@ impl TextField {
 /// 在单行内显示多行查询，保留换行位置。光标和选区的字节偏移仍以原文为准。
 pub(crate) fn single_line(text: &str) -> std::borrow::Cow<'_, str> {
     if text.contains(['\n', '\r']) {
-        normalize_newlines(text).replace('\n', "↵").into()
+        winc_editor::normalize_newlines(text, "\n")
+            .replace('\n', "↵")
+            .into()
     } else {
         text.into()
-    }
-}
-
-/// 将多行输入框文本中的 `\r\n` 和单独的 `\r` 统一为 `\n`。
-fn normalize_newlines(text: &str) -> std::borrow::Cow<'_, str> {
-    if text.contains('\r') {
-        std::borrow::Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
-    } else {
-        std::borrow::Cow::Borrowed(text)
     }
 }
 

@@ -920,7 +920,7 @@ impl App {
         allow_clipboard: bool,
     ) -> Option<(Rope, std::ops::Range<usize>, Option<u64>)> {
         let encoding = origin.encoding;
-        let doc = self.editor.document_mut(cursor.doc).filter(|doc| {
+        let doc = self.editor.document(cursor.doc).filter(|doc| {
             doc.revision == cursor.revision
                 && doc.selection.head == cursor.head
                 && doc.extra_selections().len() == cursor.extras
@@ -992,10 +992,9 @@ impl App {
         let mut transaction = Transaction::new(changes, doc.selection, after, EditKind::Other);
         transaction.extra_before = doc.extra_selections().to_vec();
         transaction.extra_after = extra_after;
-        doc.apply(transaction);
+        let doc = self.apply_typed_edit(cursor.doc, transaction, false)?;
         let applied = (doc.revision != cursor.revision).then_some(doc.revision);
         self.lsp.completion.seen = Some(completion_position(doc));
-        self.store_code_boxes(cursor.doc);
         self.relayout();
         self.request_redraw();
         Some((rope, span, applied))
@@ -1075,7 +1074,7 @@ impl App {
         }
         let encoding = resolving.origin.encoding;
         let item = converted(item, &resolving.origin.text, from, encoding)?;
-        let doc = self.editor.document_mut(resolving.doc).filter(|doc| {
+        let doc = self.editor.document(resolving.doc).filter(|doc| {
             doc.lsp_attached()
                 && doc.readonly_reason().is_none()
                 // 撤销后追加编辑会清空重做记录。
@@ -1104,12 +1103,8 @@ impl App {
         let mut transaction = Transaction::new(changes, doc.selection, after, EditKind::Other);
         transaction.extra_before = extra_before;
         transaction.extra_after = extra_after;
-        if resolving.applied == Some(doc.revision) {
-            doc.amend(transaction);
-        } else {
-            doc.apply(transaction);
-        }
-        self.store_code_boxes(resolving.doc);
+        let amend = resolving.applied == Some(doc.revision);
+        self.apply_typed_edit(resolving.doc, transaction, amend)?;
         if self
             .lsp
             .completion

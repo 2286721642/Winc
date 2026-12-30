@@ -668,7 +668,7 @@ fn vim_edits_in_a_code_box_reach_the_plugin() {
     delete_for_test(&dir).unwrap();
 }
 
-/// 直接作用于代码框拼成的文档的修改写回所在的代码框，跨越代码框的修改不写回。
+/// 多处修改之间的屏蔽行保留原文，删除框间分隔符时整组修改都不写入。
 #[test]
 fn edits_of_joined_code_boxes_return_to_their_box() {
     let (mut app, dir) = page_app("code-box-edits");
@@ -688,33 +688,29 @@ fn edits_of_joined_code_boxes_return_to_their_box() {
         ];
         node("code", &fields)
     };
-    render_nodes(&mut app, vec![cell("a", "x = 1"), cell("b", "%时间 y\nva")]);
+    render_nodes(&mut app, vec![cell("a", "x = 1"), cell("b", "x\n%时间\nx")]);
+    app.focus_page_field(doc, "a".into());
     app.sync_code_boxes();
-    let joined = |app: &App| app.editor.hidden[0].text().rope().unwrap().to_string();
-    let texts = |app: &App| {
-        let inputs = &app.plugin_page(doc).unwrap().inputs;
-        [0, 1].map(|i| inputs[i].field.text().to_owned())
+    let change = |start, removed: &str, inserted: &str| winc_core::Change {
+        start,
+        removed: removed.to_owned(),
+        inserted: inserted.to_owned(),
     };
-    assert_eq!(joined(&app), "x = 1\n     \nva");
-
-    app.focus_page_field(doc, "b".into());
-    let hidden = app.editor.hidden[0].id;
-    let mut change = |start: usize, removed: &str, inserted: &str| {
-        let change = winc_core::Change {
-            start,
-            removed: removed.to_owned(),
-            inserted: inserted.to_owned(),
-        };
-        let edited = app.editor.document_mut(hidden).unwrap();
-        edited.apply_changes(vec![change], start, start);
-        app.store_code_boxes(hidden);
-        (texts(&app), joined(&app))
-    };
-    change(12, "va", "value");
-    change(0, "", "import q\n");
-    let kept = ["import q\nx = 1", "%时间 y\nvalue"].map(str::to_owned);
-    let whole = "import q\nx = 1\n     \nvalue".to_owned();
-    assert_eq!(change(14, "", ""), (kept.clone(), whole.clone()));
-    assert_eq!(change(13, "1\n", ""), (kept, whole));
+    let edits = vec![change(12, "x", "value"), change(6, "x", "value")];
+    app.insert_code_snippet("%time xy\n", Some(0..0), edits)
+        .unwrap();
+    // 追加修改试图删除两框间的换行，主修改也必须舍弃。
+    let cross = change(13, "1\n", "");
+    assert!(
+        app.insert_code_snippet("y", Some(15..20), vec![cross])
+            .is_none()
+    );
+    let inputs = &app.plugin_page(doc).unwrap().inputs;
+    assert_eq!(inputs[0].field.text(), "%time xy\nx = 1");
+    assert_eq!(inputs[1].field.text(), "value\n%时间\nvalue");
+    assert_eq!(
+        app.editor.hidden[0].text().rope().unwrap(),
+        "        \nx = 1\nvalue\n   \nvalue"
+    );
     delete_for_test(&dir).unwrap();
 }

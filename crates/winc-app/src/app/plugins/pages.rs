@@ -58,7 +58,7 @@ pub(crate) const MAX_LINES: usize = 30;
 pub(crate) const MAX_CODE_TEXT: usize = 100_000;
 
 /// 返回可原样编辑的代码字符数，超长或含不支持的控制字符时拒绝整段文字。
-pub(super) fn code_length(text: &str) -> Option<usize> {
+pub(in crate::app) fn code_length(text: &str) -> Option<usize> {
     if text.len() > 4 * MAX_CODE_TEXT {
         return None;
     }
