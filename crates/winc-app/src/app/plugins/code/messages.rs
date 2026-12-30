@@ -12,6 +12,7 @@ use super::asks::{self, Ask};
 use super::assets::{self, MAX_ASSETS};
 use super::badges::{self, BadgeUpdate};
 use super::commands;
+use super::commit;
 use super::diagnostics::{self, DiagnosticsUpdate};
 use super::diffs;
 use super::files;
@@ -179,6 +180,8 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/sendKeys", commands::send_keys),
     ("winc/getKeymap", commands::get_keymap),
     ("winc/getPageSelection", get_page_selection),
+    ("winc/getCommitMessage", commit::get),
+    ("winc/setCommitMessage", commit::set),
 ];
 
 mod capabilities;
@@ -995,6 +998,8 @@ pub(super) enum Request {
         /// 只读取这个编号的标签，`None` 时取有选中文字的一个。
         tab: Option<u64>,
     },
+    /// `winc/getCommitMessage` 与 `winc/setCommitMessage`：值为要写入的文字，读取时为 `None`。
+    CommitMessage(Option<String>),
     /// `winc/getSecret`：读取这个标识的机密设置。
     Secret(String),
     /// `winc/watchFiles`：按这些模式告知文件变化，`None` 时停止。
