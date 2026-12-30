@@ -112,7 +112,7 @@ module.exports = async ({ github, context, core }) => {
     }
     if (!aiDisclosureOk) {
       items.push(
-        "- [ ] Fill in both `AI Model` and `AI Harness` under `## AI assistance` in the pull request description (or delete the section if no AI assistance was used).",
+        "- [ ] Fill in both `AI Model` (include the specific version and thinking/reasoning effort, e.g. `Gemini 4 Carbon (High)`) and `AI Harness` under `## AI assistance` in the pull request description (or delete the section if no AI assistance was used).",
       );
     }
     return [
