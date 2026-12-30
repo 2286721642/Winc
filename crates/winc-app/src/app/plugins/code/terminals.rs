@@ -54,6 +54,8 @@ pub(super) struct Open {
     title: Option<String>,
     /// 是否切到新标签并把焦点交给它。
     show: bool,
+    /// 是否与插件的其他受管终端合占一个标签，关闭标签时程序继续运行。
+    managed: bool,
     /// 启动前保存哪些文档。
     save: CommandSave,
 }
@@ -365,6 +367,7 @@ pub(super) fn open(params: &Json) -> Result<Request, Reason> {
         env,
         title,
         show,
+        managed: messages::optional_bool(params, method, "managed")?.unwrap_or(false),
         save,
     })))
 }
@@ -566,6 +569,7 @@ impl App {
             env: open.env,
             title,
             show: open.show,
+            managed: open.managed.then(|| plugin.to_owned()),
         };
         if unsaved.is_empty() {
             return self.code_terminal_open(plugin, spec).map(Some);
@@ -745,6 +749,7 @@ impl App {
             } else {
                 self.drop_queued_plugin_terminal(handle);
             }
+            self.release_managed_terminal(handle);
         }
         let released = || {
             (
@@ -1041,10 +1046,11 @@ impl App {
         self.terminal_reply(&plugin, rpc, "winc/terminalOutput", result);
     }
 
-    /// 进程停止：它的终端中仍在运行的程序被结束，标签保留。
+    /// 进程停止：它的终端中仍在运行的程序被结束，标签保留，收在后台的终端关掉。
     pub(super) fn code_terminals_stop(&mut self, tabs: Vec<(u16, u64)>) {
         for handle in tabs {
             self.stop_plugin_terminal(handle);
+            self.release_managed_terminal(handle);
         }
     }
 }

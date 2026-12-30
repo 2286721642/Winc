@@ -798,6 +798,8 @@ impl App {
             t.drop_empty_groups();
         }
         let mut replaced = Vec::new();
+        // 切到新标签的受管终端：建在后台，客户端放回后换到标签栏上。
+        let mut to_show = Vec::new();
         if t.error.is_none() {
             let group = t.last_dock_group(Dock::Primary).unwrap_or(0);
             let (size, slack) = geometry
@@ -850,6 +852,12 @@ impl App {
                         t.replace_terminal(at, old, tab);
                         replaced.push(old);
                     }
+                    None if tab.run.as_ref().is_some_and(|run| run.managed.is_some()) => {
+                        t.park(tab);
+                        if !start.quiet {
+                            to_show.push((id, instance));
+                        }
+                    }
                     None if start.quiet => t.place_tab_quietly(group, tab),
                     None => t.place_tab(group, tab, None),
                 }
@@ -862,6 +870,9 @@ impl App {
         self.ensure_open_aux_dock_groups();
         for (id, drop) in to_editor {
             self.move_terminal_tab_to_editor(id, drop);
+        }
+        for handle in to_show {
+            self.show_plugin_terminal(handle);
         }
         self.retire_run_tabs(replaced);
         self.size_terminal_groups();

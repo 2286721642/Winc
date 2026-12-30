@@ -70,6 +70,8 @@ pub(crate) struct RunEntry {
     pub debug: bool,
     /// 由代码插件经 `winc/openTerminal` 打开，不是任何运行配置，也不能再次运行。
     pub code: bool,
+    /// 由代码插件管理的终端，值为插件的标识，见 `terminal/managed.rs`。
+    pub managed: Option<String>,
     /// 本次运行确认的环境文件快照。交给终端后不随标签保留。
     pub(in crate::app) file_env: Option<Arc<env::FileEnv>>,
 }
@@ -84,6 +86,7 @@ impl RunEntry {
             plugin: None,
             debug: false,
             code: false,
+            managed: None,
             file_env: None,
         }
     }

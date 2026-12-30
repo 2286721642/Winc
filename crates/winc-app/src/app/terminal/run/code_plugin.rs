@@ -27,6 +27,8 @@ pub(in crate::app) struct PluginTerminal {
     pub(in crate::app) title: String,
     /// 是否切到新标签并把焦点交给它。
     pub(in crate::app) show: bool,
+    /// 作为受管终端打开时插件的标识。
+    pub(in crate::app) managed: Option<String>,
 }
 
 /// 等用户 shell 的环境取到以后才能启动的终端：环境里缺的是用户 shell 的变量。
@@ -52,7 +54,8 @@ impl App {
     /// 排入启动 `spec` 的请求，返回为新标签保留的编号。
     ///
     /// `spec.show` 为真时显示终端面板：辅助进程在面板排好版以后才建标签，所以面板收起时也要先
-    /// 展开。为假时面板的展开状态和焦点都不变，标签建在面板里，用户之后可以在标签栏找到。
+    /// 展开。为假时面板的展开状态和焦点都不变，标签建在面板里，用户之后可以在标签栏找到，受管的
+    /// 终端则收在后台。
     /// `shell` 是用户的 shell 环境，程序在其中的 `PATH` 里查找；环境还没有取到时，终端在取到之后
     /// 才启动。
     ///
@@ -104,6 +107,7 @@ impl App {
         let label = config.name.clone();
         let entry = RunEntry {
             code: true,
+            managed: spec.managed,
             ..RunEntry::new(spec.cwd, config)
         };
         let start = RunStart {
@@ -347,6 +351,7 @@ impl App {
             return;
         }
         let tab = handle.0;
+        self.unpark_terminal(tab);
         let Some(at) = self.terminal.group_of(tab) else {
             return;
         };
