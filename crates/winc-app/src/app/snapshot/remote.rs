@@ -792,8 +792,13 @@ fn shared_host(
 #[test]
 fn disconnect_keeps_the_same_connection_until_the_last_window_leaves() {
     let _connections = remote_test();
-    let dir = search_folder("shared-ssh");
-    let target = loopback("shared-ssh");
+    check_shared_disconnect("shared-ssh");
+    check_shared_disconnect("wsl=shared-wsl");
+}
+
+fn check_shared_disconnect(host: &str) {
+    let dir = search_folder(host);
+    let target = loopback(host);
     let (mut winc, a, b) = shared_host(&target, &dir);
     let second = winc.app(b).editor.root().unwrap().to_owned();
     let serial = remote::connection_state(&target).unwrap().0;
