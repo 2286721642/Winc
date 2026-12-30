@@ -225,11 +225,11 @@ pub enum UserEvent {
     RepositionTrafficLights,
     /// 询问是否将应用移到「应用程序」文件夹（见 `crate::macos::install`）；在窗口显示后处理，
     /// 提示框依附于窗口。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    OfferMoveToApplications,
-    /// 「移到「应用程序」文件夹」提示框中的选择：是否移动，以及是否勾选「不再询问」。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    MoveToApplications(bool, bool),
+    #[cfg(target_os = "macos")]
+    OfferMoveToApplications(crate::macos::install::Location),
+    /// 提示框确认的来源、是否移动，以及是否勾选「不再询问」。
+    #[cfg(target_os = "macos")]
+    MoveToApplications(crate::macos::install::Location, bool, bool),
     /// 选择面板无法打开：参数为对应的选择与原因（没有桌面门户时原因为 `None`）。
     ///
     /// 仅出现在通过桌面门户选择文件的平台上。
@@ -389,7 +389,7 @@ pub enum UserEvent {
     /// 已打开目录中有文件被外部修改。
     FilesChanged,
     /// 后台读到一段标准输入（`winc -`）。
-    StdinRead,
+    StdinRead(DocumentId),
     /// 新启动的 `winc` 进程交来要打开的目录、文件及其激活令牌（见 [`crate::instance`]）。
     ///
     /// 由应用层决定切换到哪个窗口或新建窗口，并经通道答复是否接收；该事件不会分发到窗口。
@@ -572,6 +572,9 @@ pub enum UserEvent {
     ClearRecent,
     /// 启动时在后台查出了已不存在的最近目录和文件。
     RecentChecked(RecentChange),
+    /// 供程序坞显示的路径已经在后台检查过，带有最近列表的版本号。
+    #[cfg(target_os = "macos")]
+    DockChecked(u64, Vec<PathBuf>, Vec<PathBuf>),
     /// 后台已计算完一个文档的逐行追溯。
     GitBlame,
     /// 后台已编译完一个 LaTeX 文档。
@@ -612,6 +615,12 @@ pub enum UserEvent {
     BackedUp,
     /// 跨文件替换已在后台写回全部未打开的文件。
     Replaced,
+    /// 文件内全部替换的候选文本已准备好。
+    FindReplaced,
+    /// 用户已核对本次文件内全部替换的累计写入量。
+    FindReplaceConfirmed(Arc<winc_editor::ReplaceConfirmation>),
+    /// 用户确认了当前文档的 JSON 排版输出量。
+    JsonConfirmed(Arc<editor::editing::JsonConfirmation>),
     /// 大文件的后台断行已完成。
     Wrapped,
     /// 当前文档与剪贴板、已保存的版本的比较已在后台完成。
@@ -1133,6 +1142,15 @@ pub struct App {
 }
 
 impl App {
+    /// 窗口共用连接和工作线程，按提交任务时的窗口排队；后台不查询当前焦点。
+    fn window_job<F: FnOnce()>(&self, job: F) -> impl FnOnce() + use<F> {
+        let window = self
+            .link
+            .key
+            .or_else(|| self.link.proxy.as_ref()?.window_key());
+        move || winc_backend::remote::with_read_window(window.map(|key| key.number()), job)
+    }
+
     /// 请求在下一帧重绘本窗口。
     ///
     /// 文件树的可见行变化后都会请求重绘：其中尚未读取的目录在此交给后台（[`App::fetch_tree`]）。
@@ -1152,6 +1170,7 @@ impl App {
         if self.editor.root().is_some_and(winc_backend::is_remote) {
             return self.spawn_blocking_then(done, job);
         }
+        let job = self.window_job(job);
         match self.link.proxy.clone() {
             Some(proxy) => winc_editor::background::spawn(move || {
                 job();
@@ -1171,6 +1190,7 @@ impl App {
     ///
     /// 测试中没有事件循环：在当前线程上执行 `job`，之后直接调用 [`App::finished`] 处理结果。
     fn spawn_blocking_then(&mut self, done: UserEvent, job: impl FnOnce() + Send + 'static) {
+        let job = self.window_job(job);
         match self.link.proxy.clone() {
             Some(proxy) => winc_editor::background::spawn_blocking(move || {
                 job();
@@ -1189,6 +1209,7 @@ impl App {
     /// 这个线程按提交的顺序逐个执行：保存与改名、移动、删除不会交错，先发起的保存一定在随后
     /// 的改名之前写完。线程在第一次使用时创建，窗口关闭时结束。
     fn spawn_ordered_then(&mut self, done: UserEvent, job: impl FnOnce() + Send + 'static) {
+        let job = self.window_job(job);
         let Some(proxy) = self.link.proxy.clone() else {
             winc_backend::remote::allow_blocking(job);
             self.finished(done);
@@ -1267,6 +1288,7 @@ impl App {
             UserEvent::Counted => self.poll_words(),
             UserEvent::BackedUp => self.collect_backups(false),
             UserEvent::Replaced => self.poll_replace_all(),
+            UserEvent::FindReplaced => self.poll_find_replace(),
             UserEvent::SearchExported => self.poll_search_export(),
             UserEvent::Wrapped => self.poll_wraps(),
             UserEvent::Compared => self.poll_compares(),
@@ -1443,6 +1465,15 @@ impl App {
             self.editor.active()
         };
         match doc {
+            // 只读开头不是全文。保留本标签最后一次请求，完整文档换入后再推进搜索。
+            Some(doc) if doc.is_pending() => {
+                self.bars.find.pending_jump = self
+                    .bars
+                    .find
+                    .pending_jump
+                    .filter(|(id, _, _)| *id == doc.id);
+                return;
+            }
             Some(doc) if searching => {
                 self.bars.search.update(doc);
 

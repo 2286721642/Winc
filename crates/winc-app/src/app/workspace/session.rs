@@ -1123,10 +1123,10 @@ impl App {
         #[cfg(any(target_os = "macos", windows))]
         let (folders, files) = (local(&self.state.recent), local(&self.state.recent_files));
         #[cfg(target_os = "macos")]
-        if self.store.state_path.is_some() {
-            let exists = |path: &Path| winc_backend::fs::exists(path);
-            let (folders, files) = crate::recents::dock_entries(&folders, &files, exists);
-            crate::macos::sync_recent_documents(&folders, &files);
+        if self.store.state_path.is_some()
+            && let Some(proxy) = &self.link.proxy
+        {
+            crate::macos::sync_recent_documents(folders, files, proxy.active());
         }
         #[cfg(windows)]
         if let Some(path) = &self.store.state_path {
