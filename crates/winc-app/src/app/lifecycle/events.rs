@@ -940,7 +940,7 @@ impl App {
                 self.request_redraw();
             }
             UserEvent::TerminalPaste(id, text) => self.confirmed_terminal_paste(id, text),
-            UserEvent::TerminalUploaded(id, result) => self.terminal_uploaded(id, result),
+            UserEvent::TerminalUploaded(result) => self.terminal_uploaded(result),
             UserEvent::TerminalImageSaved(id, result) => self.terminal_image_saved(id, result),
             UserEvent::TerminalQuit(ok) => match self.closing.confirming.take() {
                 Some(request) if ok => self.request_close(request),
@@ -1369,6 +1369,7 @@ impl App {
 
         earliest(&mut wake, self.file_hover_tick(now));
         self.flush_page_drop();
+        self.flush_terminal_drop();
 
         earliest(&mut wake, self.window_frame_tick(now));
         earliest(&mut wake, self.window_resize_tick(now));
