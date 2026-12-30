@@ -286,11 +286,6 @@ impl ApplicationHandler<UserEvent> for App {
         self.sync_zoom();
         self.sync_window_corners();
         self.place_traffic_lights();
-        // 在窗口显示后询问：提示框依附于窗口。
-        #[cfg(target_os = "macos")]
-        if let Some(proxy) = &self.link.proxy {
-            let _ = proxy.send_event(UserEvent::OfferMoveToApplications);
-        }
         self.install_system_hooks();
         // 启动时恢复的目录在事件循环创建之前打开，此时才能开始监视、读取运行配置和恢复终端、
         // 辅助栏、侧栏。
@@ -940,6 +935,10 @@ impl App {
             UserEvent::CloseConfirmed(ok) => self.close_confirmed(ok),
             UserEvent::ClearRecent => self.clear_recent(),
             UserEvent::RecentChecked(change) => self.change_recent(change),
+            #[cfg(target_os = "macos")]
+            UserEvent::DockChecked(version, folders, files) => {
+                crate::macos::apply_recent_documents(version, folders, files);
+            }
             UserEvent::StateStored(request, state, lsp_ticket) => {
                 self.state_stored(request, *state, lsp_ticket);
             }
@@ -1063,14 +1062,13 @@ impl App {
             }
             UserEvent::Reopen => self.reopen_window(),
             #[cfg(target_os = "macos")]
-            UserEvent::OfferMoveToApplications => self.offer_move_to_applications(),
-            #[cfg(target_os = "macos")]
-            UserEvent::MoveToApplications(accept, never) => {
-                self.answer_move_to_applications(accept, never);
+            UserEvent::OfferMoveToApplications(location) => {
+                self.offer_move_to_applications(location)
             }
-            // 只有 macOS 发出这两个事件。
-            #[cfg(not(target_os = "macos"))]
-            UserEvent::OfferMoveToApplications | UserEvent::MoveToApplications(..) => {}
+            #[cfg(target_os = "macos")]
+            UserEvent::MoveToApplications(location, accept, never) => {
+                self.answer_move_to_applications(&location, accept, never);
+            }
             #[cfg(target_os = "macos")]
             UserEvent::RepositionTrafficLights => {
                 if let Some(lights) = &self.link.traffic_lights

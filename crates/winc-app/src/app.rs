@@ -225,11 +225,11 @@ pub enum UserEvent {
     RepositionTrafficLights,
     /// 询问是否将应用移到「应用程序」文件夹（见 `crate::macos::install`）；在窗口显示后处理，
     /// 提示框依附于窗口。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    OfferMoveToApplications,
-    /// 「移到「应用程序」文件夹」提示框中的选择：是否移动，以及是否勾选「不再询问」。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    MoveToApplications(bool, bool),
+    #[cfg(target_os = "macos")]
+    OfferMoveToApplications(crate::macos::install::Location),
+    /// 提示框确认的来源、是否移动，以及是否勾选「不再询问」。
+    #[cfg(target_os = "macos")]
+    MoveToApplications(crate::macos::install::Location, bool, bool),
     /// 选择面板无法打开：参数为对应的选择与原因（没有桌面门户时原因为 `None`）。
     ///
     /// 仅出现在通过桌面门户选择文件的平台上。
@@ -572,6 +572,9 @@ pub enum UserEvent {
     ClearRecent,
     /// 启动时在后台查出了已不存在的最近目录和文件。
     RecentChecked(RecentChange),
+    /// 供程序坞显示的路径已经在后台检查过，带有最近列表的版本号。
+    #[cfg(target_os = "macos")]
+    DockChecked(u64, Vec<PathBuf>, Vec<PathBuf>),
     /// 后台已计算完一个文档的逐行追溯。
     GitBlame,
     /// 后台已编译完一个 LaTeX 文档。

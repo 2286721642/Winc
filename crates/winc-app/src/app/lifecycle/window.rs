@@ -751,6 +751,11 @@ impl App {
             .frame
             .bench
             .on_present(self.frame.presented, elapsed, document, prefix);
+        // 初次绘制时窗口尚未显示。可见帧提交后再探测安装位置，避免磁盘映像拖慢首次呈现。
+        #[cfg(target_os = "macos")]
+        if self.frame.presented == 2 {
+            self.check_install_location();
+        }
         match next {
             Next::Continue => {}
             // 应用层看到以后结束事件循环（测量时只有一个窗口）。
