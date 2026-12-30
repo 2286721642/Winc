@@ -922,7 +922,7 @@ impl App {
         }
     }
 
-    /// 上下移动选中项，`down` 为 `true` 时向下。命令面板的首尾两项可以互相跳转。
+    /// 上下移动选中项，`down` 为 `true` 时向下，首尾循环。
     pub(in crate::app) fn picker_move(&mut self, down: bool) {
         let len = self.overlays.picker.hits.len();
         if len == 0 {
@@ -931,17 +931,33 @@ impl App {
 
         let selected = self.overlays.picker.selected;
         self.overlays.picker.default = None;
-        self.overlays.picker.selected = if self.picker_lists_branches() {
-            self.branch_picker_step(down)
-        } else if self.picker_lists_commands() {
-            let step = if down { 1 } else { len - 1 };
-            (selected + step) % len
-        } else if down {
-            (selected + 1).min(len - 1)
+        let step = if down { 1 } else { len - 1 };
+        self.overlays.picker.selected = (selected + step) % len;
+
+        self.finish_picker_selection();
+    }
+
+    /// 按可见行数上下翻页移动选中项，`down` 为 `true` 时向下；停在首尾行，不循环。
+    pub(in crate::app) fn picker_page(&mut self, down: bool) {
+        let len = self.overlays.picker.hits.len();
+        if len == 0 {
+            return;
+        }
+
+        let selected = self.overlays.picker.selected;
+        let page = ((picker_span(self) / PICKER_ROW).floor() as usize).max(1);
+        self.overlays.picker.default = None;
+        self.overlays.picker.selected = if down {
+            (selected + page).min(len - 1)
         } else {
-            selected.saturating_sub(1)
+            selected.saturating_sub(page)
         };
 
+        self.finish_picker_selection();
+    }
+
+    /// 选中项变化后滚动到可见区、更新符号预览、预读远端目录并请求重绘。
+    fn finish_picker_selection(&mut self) {
         self.picker_reveal();
         if self.picker_lists_symbols() {
             self.symbols_preview();
