@@ -1035,11 +1035,21 @@ impl TextField {
     ///
     /// 返回文字是否发生变化。
     pub fn insert(&mut self, text: &str) -> bool {
+        self.insert_text(text, true)
+    }
+
+    /// 程序插入的文字单独撤销，不与前后的键入合并。
+    pub(crate) fn insert_once(&mut self, text: &str) -> bool {
+        self.insert_text(text, false)
+    }
+
+    fn insert_text(&mut self, text: &str, merge: bool) -> bool {
         let filtered = self.filtered(text, self.room(text));
         if filtered.is_empty() {
             return false;
         }
-        let typing = self.caret == self.anchor && filtered.graphemes(true).nth(1).is_none();
+        let typing =
+            merge && self.caret == self.anchor && filtered.graphemes(true).nth(1).is_none();
         self.insert_filtered(&filtered, typing)
     }
 

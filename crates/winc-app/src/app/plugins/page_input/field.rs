@@ -516,10 +516,8 @@ impl App {
         let Some(input) = self.focused_page_field().filter(|i| !i.changed) else {
             return;
         };
-        let id = input.id.clone();
-        let mut value = input.field.field_value();
-        value.deferred_only = true;
-        self.send_page_event(doc, PageEvent::Input { id, value });
+        let event = input.deferred_event();
+        self.send_page_event(doc, event);
     }
 
     /// 记下输入框的改动，留待合并发送。

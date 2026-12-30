@@ -2,7 +2,7 @@
 
 use super::*;
 
-use crate::app::plugins::pages::{MAX_NODES, PluginPage, PluginPages};
+use crate::app::plugins::pages::{InputUpdate, MAX_NODES, PluginPage, PluginPages};
 
 /// 同一轮读取和续传共用配额，单棵树可独占一轮。
 #[derive(Default)]
@@ -478,21 +478,22 @@ impl App {
                                     .any(|f| f.local && f.id == *id)
                         {
                             *found = true;
-                        } else if let Some(accepted) =
+                        } else if let Some(update) =
                             open.set_input(id, (value, single), *insert, &mut window, room)
                         {
                             *found = true;
-                            if accepted
-                                && !*insert
-                                && let Some(process) = plugins.code.running.get_mut(plugin)
-                            {
-                                process.files.replaced(doc, id);
-                            }
-                            pages.field_chars = window;
-                            broadcast.refused |= !accepted;
-                            redraw |= accepted;
-                            if accepted && *insert {
-                                self.record_field_edit(doc, Some(id));
+                            redraw |= !matches!(update, InputUpdate::Refused);
+                            match update {
+                                InputUpdate::Refused => broadcast.refused = true,
+                                InputUpdate::Replaced => {
+                                    pages.field_chars = window;
+                                    if let Some(process) = plugins.code.running.get_mut(plugin) {
+                                        process.files.replaced(doc, id);
+                                    }
+                                }
+                                InputUpdate::Inserted => self.record_field_edit(doc, Some(id)),
+                                InputUpdate::Deferred(event) => self.send_page_event(doc, event),
+                                InputUpdate::Unchanged => {}
                             }
                         }
                     }
