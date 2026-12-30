@@ -692,6 +692,7 @@ workspace-save-admin-unavailable = Can’t ask for administrator rights: no auth
 workspace-save-admin-prompt = Winc wants to save “{ $name }” as administrator.
 workspace-saved = Saved { $name }
 workspace-move-already-open = The other window already has { $names } open. These tabs stayed here.
+workspace-move-save-large-first = Recovery backups cannot move with tabs. Save { $names } before moving or copy to a new window.
 workspace-move-saving-one = “{ $name }” is still saving and wasn’t moved
 workspace-move-saving-many = { $count ->
         [one] { $count } file is still saving and wasn’t moved
@@ -753,6 +754,8 @@ workspace-stdin-read-failed = Couldn’t read standard input: { $error }
 workspace-stdin-truncated = Only the first { $size } MB of standard input was read
 workspace-backup-locked = This folder is open in another Winc window; unsaved changes in this window won’t be backed up automatically
 workspace-backup-failed = Couldn’t back up unsaved changes: { $error }
+workspace-backup-recovery-failed = Winc couldn’t safely restore the edits. The backup was kept at { $path }
+workspace-backup-incremental-unavailable = Winc can’t back up the latest edits to “{ $name }”. Save the file to protect your changes.
 
 workspace-recent-clear = Clear
 workspace-recent-clear-title = Clear Recent?

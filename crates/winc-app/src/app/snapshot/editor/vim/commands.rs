@@ -90,6 +90,26 @@ fn writing_to_a_path_leaves_the_document_where_it_is() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn a_forced_vim_copy_respects_another_tabs_unsaved_edits() {
+    let (mut app, dir) = vim_app("vim-write-other-draft", "disk\n");
+    keys(&mut app, "x");
+    let first = app.editor.active().unwrap().id;
+    let source = dir.join("source.txt");
+    std::fs::write(&source, "copy").unwrap();
+    app.open_path(&source);
+    app.focus = Focus::Editor;
+    paint(&mut app);
+    ex(&mut app, "w! vim.txt");
+    assert!(app.notices.take_text().unwrap().contains("vim.txt"));
+    assert!(app.editor.document(first).unwrap().is_dirty());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("vim.txt")).unwrap(),
+        "disk\n"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[cfg(unix)]
 #[test]
 fn writing_a_copy_to_user_config_uses_private_permissions_and_requires_utf8() {

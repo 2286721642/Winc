@@ -161,8 +161,8 @@ impl App {
 
         let mut tally = ReplaceTally::default();
         let files = files_left.into_iter().map(|file| (file.path, file.matches));
-        let (open, mut closed) = self.split_open(files);
         let mut written = Vec::new();
+        let (open, mut closed) = self.split_open(files, &mut written);
         for (index, target) in open {
             let doc = &mut self.editor.documents[index];
             let result = replace_in_document(doc, &query, &replacement, &target.matches)
@@ -203,11 +203,26 @@ impl App {
     fn split_open(
         &self,
         files: impl Iterator<Item = Matches>,
+        protected: &mut Vec<PathBuf>,
     ) -> (Vec<(usize, ReplaceTarget)>, Vec<Matches>) {
+        // 普通未读标签可以在磁盘上替换。已编辑的首段和待恢复的增量必须走只读占位文档，
+        // 在后台按真实文件去重时也排除指向这些底稿的其他路径。
+        let pending: HashMap<&Path, usize> = self
+            .editor
+            .documents
+            .iter()
+            .enumerate()
+            .filter(|(_, doc)| doc.is_pending() && self.pending_edits(doc))
+            .filter_map(|(index, doc)| Some((doc.path.as_deref()?, index)))
+            .collect();
         let mut open: Vec<(usize, ReplaceTarget)> = Vec::new();
         let mut closed = Vec::new();
         for (path, matches) in files {
-            let Some(index) = self.result_document_index(&path) else {
+            let index = pending
+                .get(path.as_path())
+                .copied()
+                .or_else(|| self.result_document_index(&path));
+            let Some(index) = index else {
                 closed.push((path, matches));
                 continue;
             };
@@ -215,6 +230,9 @@ impl App {
                 Some((_, target)) => target.merge(path, matches),
                 None => open.push((index, ReplaceTarget::new(path, matches))),
             }
+        }
+        if !closed.is_empty() {
+            protected.extend(pending.into_keys().map(Path::to_owned));
         }
         (open, closed)
     }
@@ -311,8 +329,8 @@ impl App {
             }
         };
         let replacement = self.panels.global.replace.text().to_owned();
-        let (open, closed) = self.split_open(files.into_iter());
         let mut written = Vec::new();
+        let (open, closed) = self.split_open(files.into_iter(), &mut written);
         for (index, target) in open {
             self.replace_open_result(index, &query, &replacement, &target);
             written.extend(target.paths);

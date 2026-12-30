@@ -668,17 +668,23 @@ impl App {
             if remote {
                 let at = to.clone();
                 let find = move || {
-                    (
-                        winc_backend::fs::metadata(&at).ok(),
-                        editorconfig::lookup(&at),
-                    )
+                    let found = winc_backend::fs::metadata_if_exists(&at)?;
+                    Ok((found, editorconfig::lookup(&at)))
                 };
-                self.file_work(&to.clone(), find, move |app, (found, config)| {
-                    app.save_to_remote(id, to, found.as_ref(), config);
+                self.file_work(&to.clone(), find, move |app, result| match result {
+                    Ok((found, config)) => {
+                        app.save_to_remote(id, to, found.as_ref(), config);
+                    }
+                    Err(error) => app.save_failed(id, &winc_editor::display_name(&to), &error),
                 });
             } else {
                 self.save_document(id, Some(to));
             }
+            return;
+        }
+        // 有路径的文档直接写副本，也不能绕过另存为对其他标签未保存内容的保护。
+        if let Err(message) = self.other_save_target(id, Some(&to)) {
+            self.notify(NoticeKind::Error, message);
             return;
         }
         if remote {

@@ -589,6 +589,7 @@ workspace-save-admin-unavailable = 无法请求管理员权限：没有可用的
 workspace-save-admin-prompt = Winc 要以管理员身份保存「{ $name }」。
 workspace-saved = 已保存 { $name }
 workspace-move-already-open = { $names } 已在目标窗口打开，仍保留在此窗口
+workspace-move-save-large-first = 恢复备份无法随标签转移。请先保存 { $names } 再移动，或复制到新窗口。
 workspace-move-saving-one = 「{ $name }」正在保存，未移动
 workspace-move-saving-many = { $count } 个文件正在保存，未移动
 workspace-drop-to-open = 将文件或目录拖到窗口中即可打开
@@ -635,6 +636,8 @@ workspace-stdin-read-failed = 无法读取标准输入：{ $error }
 workspace-stdin-truncated = 仅读取了标准输入的前 { $size } MB
 workspace-backup-locked = 此目录已在另一个 Winc 窗口中打开，此窗口未保存的修改不会自动备份
 workspace-backup-failed = 无法备份未保存的修改：{ $error }
+workspace-backup-recovery-failed = 无法安全恢复修改，备份已保留在 { $path }
+workspace-backup-incremental-unavailable = 无法备份「{ $name }」的最新修改，请及时保存文件以免丢失。
 
 workspace-recent-clear = 清空
 workspace-recent-clear-title = 清空最近列表？

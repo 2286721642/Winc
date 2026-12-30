@@ -18,14 +18,18 @@ impl ApplicationHandler<UserEvent> for App {
         if self.window.handle.is_some() {
             return;
         }
+        let startup_trace = self.frame.bench.startup_trace();
+        startup_trace("resume");
 
         // 背景图层在创建窗口的同时生成，第一帧绘制时通常已经就绪。窗口大小按上次的估计，
         // 缩放系数按主屏幕的估计，图层的大小允许与实际所需的有出入。
         let expected =
             (self.state.window).map_or((DEFAULT_WIDTH, DEFAULT_HEIGHT), |w| (w.width, w.height));
-        let screen = event_loop.primary_monitor();
-        let scale = screen.map_or(1.0, |screen| screen.scale_factor() as f32);
-        self.request_wallpaper(((expected.0 as f32, expected.1 as f32), scale));
+        self.request_wallpaper(|| {
+            let screen = event_loop.primary_monitor();
+            let scale = screen.map_or(1.0, |screen| screen.scale_factor() as f32);
+            ((expected.0 as f32, expected.1 as f32), scale)
+        });
 
         let (title, saved, frame, width, height, min_w, min_h) = if self.is_settings_window() {
             let zoom = self.zoom();
@@ -149,6 +153,7 @@ impl ApplicationHandler<UserEvent> for App {
                 .with_fullsize_content_view(true);
         }
 
+        startup_trace("before_window");
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(e) => {
@@ -158,6 +163,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
         };
 
+        startup_trace("window_created");
         #[cfg(target_os = "macos")]
         {
             crate::macos::keep_title_bar_drags(&window);
@@ -252,6 +258,7 @@ impl ApplicationHandler<UserEvent> for App {
         let renderer = FrameRenderer::unpooled(renderer);
         self.frame.renderer = Some(renderer);
         self.window.handle = Some(window.clone());
+        startup_trace("renderer_ready");
         // 同步快捷方式的 `System.AppUserModel.ID`，并清理旧版自定义图标残留。
         #[cfg(windows)]
         if let Some(dir) = self.store.state_path.as_deref().and_then(Path::parent) {
@@ -325,6 +332,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.clamp_scroll();
 
         // 先在尚未显示（Windows 上为遮蔽）的窗口上绘制第一帧，再显示窗口，避免出现一帧白屏。
+        startup_trace("before_first_draw");
         self.redraw();
         #[cfg(windows)]
         self.sync_window_input();
@@ -338,6 +346,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         #[cfg(not(target_os = "macos"))]
         window.set_visible(true);
+        startup_trace("window_shown");
         // X11 上有的窗口管理器忽略窗口显示之前的最大化请求，显示之后再请求一次。
         #[cfg(all(unix, not(target_os = "macos")))]
         if frame.is_some_and(|(frame, _)| frame.maximized) {
@@ -390,6 +399,21 @@ impl App {
 
     /// 处理窗口事件 `event`。
     fn handle_window_event(&mut self, event: WindowEvent) {
+        if self.disk.loads.launch_prefix.is_some()
+            && !matches!(
+                event,
+                WindowEvent::RedrawRequested
+                    | WindowEvent::Focused(_)
+                    | WindowEvent::Occluded(true)
+                    | WindowEvent::Moved(_)
+                    | WindowEvent::CursorEntered { .. }
+                    | WindowEvent::CursorLeft { .. }
+                    | WindowEvent::Resized(_)
+                    | WindowEvent::ScaleFactorChanged { .. }
+            )
+        {
+            self.disk.loads.launch_prefix = None;
+        }
         if matches!(
             event,
             WindowEvent::KeyboardInput { .. }
@@ -453,11 +477,17 @@ impl App {
                 if rescaled {
                     self.measure_fonts();
                 }
-                let next_w = self
+                let next_size = self
                     .frame
                     .renderer
                     .as_ref()
-                    .map_or(prev_w, |renderer| renderer.logical_size().0);
+                    .map_or((prev_w, self.layout.window.h), |renderer| {
+                        renderer.logical_size()
+                    });
+                let next_w = next_size.0;
+                if rescaled || next_size != (prev_w, self.layout.window.h) {
+                    self.disk.loads.launch_prefix = None;
+                }
                 self.note_window_resize(prev_w, next_w, Instant::now());
                 self.sync_fullscreen();
                 self.sync_window_corners();
@@ -745,6 +775,25 @@ impl App {
     /// 提示框由窗口自行绘制时，选中按钮的事件同样直接交给此处。
     pub(in crate::app) fn handle_event(&mut self, event: UserEvent) {
         match event {
+            UserEvent::Loaded => {
+                // 已经显示只读开头时，全文就绪的通知可能在两次进度更新之间到达。
+                // 只在同一标签确实完成交接时直接画一帧，避免再等一轮窗口调度。
+                let visible = self.disk.loads.drew_prefix;
+                self.poll_loads();
+                if let Some(id) = visible
+                    && self.frame.presented >= 2
+                    && self.frame.dirty
+                    && self
+                        .editor
+                        .active()
+                        .is_some_and(|d| d.id == id && !d.is_pending())
+                    && !self.unseen()
+                    && !self.waits_for_callback()
+                {
+                    self.disk.loads.held = false;
+                    self.redraw();
+                }
+            }
             UserEvent::ThemeImportReady => self.finish_theme_import(),
             UserEvent::FontSamplesRead => self.request_redraw(),
             UserEvent::Picked(kind, path) => self.on_picked(kind, path),
@@ -814,7 +863,6 @@ impl App {
             | UserEvent::TabsResolved(..)
             | UserEvent::TabsPrepared
             | UserEvent::Saved
-            | UserEvent::Loaded
             | UserEvent::HexCopied
             | UserEvent::Counted
             | UserEvent::BackedUp
@@ -1376,6 +1424,7 @@ impl App {
 
     /// 在事件循环结束前收尾：等待后台保存完成，停止格式化，补写同意退出后的修改，记录会话状态。
     pub(crate) fn prepare_exit(&mut self) {
+        self.preserve_prefixes(None);
         self.overlays.picker.source = None;
         self.stop_code_plugins();
         self.wait_for_saves();

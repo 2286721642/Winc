@@ -658,7 +658,7 @@ impl App {
         }
         // 切换标签的路径很多，个别没经过 `activate_tab` 的也在绘制之前开始读（见
         // `Document::pending`）。
-        self.load_active_in_background();
+        self.load_before_frame();
         // 当前标签在读：先不画，屏幕上留着上一帧，读好了或到时再画（见 `App::holding_frame`）。
         if self.holding_frame(Instant::now()).is_some() {
             self.disk.loads.held = true;
@@ -677,10 +677,13 @@ impl App {
         };
         let started = Instant::now();
         self.declare_base(&mut renderer);
+        self.disk.loads.drew_prefix = None;
         let drawn = self.draw_scrolled(&mut renderer);
+        let prefix = self.disk.loads.drew_prefix.is_some();
         let elapsed = started.elapsed();
         self.frame.renderer = Some(renderer);
         if !drawn {
+            self.disk.loads.drew_prefix = None;
             self.frame.frame_log.frame_skipped();
             self.retry_frame(started);
             return;
@@ -736,14 +739,18 @@ impl App {
         self.after_terminal_frame();
         self.frame.presented += 1;
 
-        let loading = self.editor.active().is_some_and(|d| d.is_pending());
+        let document = self.editor.active();
+        let loading = document.is_some_and(|d| d.is_pending());
         if self.frame.presented >= 2 && !loading && !self.frame.bench.silent() {
             crate::telemetry::start(
                 self.config.telemetry_enabled,
                 self.store.state_path.as_deref(),
             );
         }
-        let next = (self.frame.bench).on_present(self.frame.presented, elapsed, loading);
+        let next = self
+            .frame
+            .bench
+            .on_present(self.frame.presented, elapsed, document, prefix);
         match next {
             Next::Continue => {}
             // 应用层看到以后结束事件循环（测量时只有一个窗口）。

@@ -760,6 +760,11 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
+        // 尚未换入正文时，复制当前行会把剪贴板覆盖成空文档的一行。
+        if doc.is_pending() {
+            self.flash(t!("editor-readonly-pending"));
+            return;
+        }
         if doc.has_cursors() {
             self.copy_each(cut);
             return;
@@ -954,6 +959,9 @@ impl App {
         }
         // 就地重命名期间编辑限制在名称之内并同步到各处出现；其他命令先确认重命名。
         if self.lsp_renaming() && self.lsp_rename_command(&command) {
+            return;
+        }
+        if self.editor.active().is_some_and(|d| d.is_pending()) && self.prefix_command(&command) {
             return;
         }
         let page = self.page_lines();

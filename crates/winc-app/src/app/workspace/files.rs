@@ -232,16 +232,37 @@ impl App {
     /// 从窗口外（命令行、文件管理器、程序坞、拖入、「打开」面板）或最近列表打开了文件
     /// `path`：立即记入最近打开的文件。目录不记，设置中停用了记录最近打开的文件时也不记。
     pub(crate) fn note_opened_file(&mut self, path: &Path) {
+        if let Some((path, time)) = self.recent_opened_path(path) {
+            self.update_state(move |state| state.remember_file(&path, time));
+        }
+    }
+
+    /// 启动后显示第一个文件，最后记入使它排在最前。整批只复制一次现场并同步一次系统最近列表。
+    pub(crate) fn note_launch_files(&mut self, files: &[PathBuf]) {
+        let entries: Vec<_> = files
+            .iter()
+            .rev()
+            .filter_map(|p| self.recent_opened_path(p))
+            .collect();
+        if !entries.is_empty() {
+            self.update_state(move |state| state.remember_files(&entries));
+        }
+    }
+
+    fn recent_opened_path(&mut self, path: &Path) -> Option<(PathBuf, u64)> {
         if !self.records_recent_files() {
-            return;
+            return None;
         }
         let path = self.editor.document_path(path);
-        if self.ignores_recent_remote(&path) || self.is_folder(&path) || !self.may_be_file(&path) {
-            return;
+        // 本机 is_file 已经排除目录。远端对未知路径仍按原规则查询，避免把目录记成文件。
+        if self.ignores_recent_remote(&path)
+            || (winc_backend::is_remote(&path) && self.is_folder(&path))
+            || !self.may_be_file(&path)
+        {
+            return None;
         }
         (self.history.pending_recent).retain(|(file, _)| *file != path);
-        let time = super::recent::recent_time();
-        self.update_state(move |state| state.remember_file(&path, time));
+        Some((path, super::recent::recent_time()))
     }
 
     /// 在预览标签中打开文件 `path`。
@@ -472,6 +493,7 @@ impl App {
             self.tabs.preview = Some(id);
         }
         if let Some(opened) = opened
+            && !self.editor.active().is_some_and(|d| d.recovery_pending())
             && let Some(job) = self.editor.active.and_then(|at| self.editor.begin_load(at))
         {
             self.accept_loaded_file(id, job.with_opened(opened));
@@ -1354,6 +1376,7 @@ impl App {
             };
             // 处于临时编辑中（就地重命名）的内容在结束时撤回，不写入文件。
             let candidate = doc.is_dirty()
+                && !doc.recovery_failed()
                 && doc.title.is_none()
                 && !self.discarding_document(id)
                 && doc.unwritable_reason().is_none()
