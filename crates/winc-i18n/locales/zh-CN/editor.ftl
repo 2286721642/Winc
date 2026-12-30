@@ -44,6 +44,12 @@ editor-find-large-multiline = 大文件不支持正则跨行查找
 editor-replace-all-pending = 查找尚未完成，请稍后再全部替换
 editor-replace-all-too-many = 匹配超过 1000000 处，无法全部替换
 editor-replace-all-gave-up = 正则表达式在部分行上回溯过多，查找结果不完整，无法全部替换
+editor-replace-all-incomplete = 匹配范围不完整，未执行替换，请重新查找
+editor-replace-all-changed = 文档或查找替换条件已更改，未执行替换
+editor-replace-all-running = 正在准备全部替换，关闭查找条可取消
+editor-replace-all-cancelled = 已取消全部替换
+editor-replace-all-confirm-size = 本次替换将累计写入约 { $size } 的新文字，继续吗？
+editor-replace-all-confirm-required = 大批量写入需要确认。保留原文和撤销记录还会占用额外内存，内存不足时请取消并缩小范围。
 editor-replace-too-long = 匹配的文本过长，无法替换
 editor-large-no-multi-cursor = 文件过大，不支持多光标查找
 
@@ -352,6 +358,10 @@ editor-http-too-large = 响应过大
 ## 美化与压缩 JSON。
 
 editor-json-not-found = 未找到 JSON
+editor-json-confirm-size = 预计将生成约 { $size } 的 JSON 文本，继续吗？
+editor-json-output-too-large = JSON 结果超出当前平台可表示的文本长度，请缩小选区后重试。
+editor-json-confirm-detail = 格式化结果和撤销记录可能占用大量内存。内存不足时请取消并缩小选区。
+editor-json-confirm-changed = 文档、选区或格式设置已变化，未执行 JSON 格式化
 editor-json-invalid = 无法{ $action ->
         [compact] 压缩
        *[pretty] 美化

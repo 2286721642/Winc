@@ -612,6 +612,12 @@ pub enum UserEvent {
     BackedUp,
     /// 跨文件替换已在后台写回全部未打开的文件。
     Replaced,
+    /// 文件内全部替换的候选文本已准备好。
+    FindReplaced,
+    /// 用户已核对本次文件内全部替换的累计写入量。
+    FindReplaceConfirmed(Arc<winc_editor::ReplaceConfirmation>),
+    /// 用户确认了当前文档的 JSON 排版输出量。
+    JsonConfirmed(Arc<editor::editing::JsonConfirmation>),
     /// 大文件的后台断行已完成。
     Wrapped,
     /// 当前文档与剪贴板、已保存的版本的比较已在后台完成。
@@ -1279,6 +1285,7 @@ impl App {
             UserEvent::Counted => self.poll_words(),
             UserEvent::BackedUp => self.collect_backups(false),
             UserEvent::Replaced => self.poll_replace_all(),
+            UserEvent::FindReplaced => self.poll_find_replace(),
             UserEvent::SearchExported => self.poll_search_export(),
             UserEvent::Wrapped => self.poll_wraps(),
             UserEvent::Compared => self.poll_compares(),
@@ -1455,6 +1462,15 @@ impl App {
             self.editor.active()
         };
         match doc {
+            // 只读开头不是全文。保留本标签最后一次请求，完整文档换入后再推进搜索。
+            Some(doc) if doc.is_pending() => {
+                self.bars.find.pending_jump = self
+                    .bars
+                    .find
+                    .pending_jump
+                    .filter(|(id, _, _)| *id == doc.id);
+                return;
+            }
             Some(doc) if searching => {
                 self.bars.search.update(doc);
 

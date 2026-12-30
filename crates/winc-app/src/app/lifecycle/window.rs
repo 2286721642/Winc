@@ -718,7 +718,10 @@ impl App {
         let table = self.table_find_subject()
             && (self.bars.find.open || self.preview.table_search.has_pending());
         self.frame.dirty |= self.caches.highlight_pending
-            || (searching && !table && !self.bars.search.is_complete())
+            || (searching
+                && !table
+                && !self.bars.search.is_complete()
+                && !self.editor.active().is_some_and(|doc| doc.is_pending()))
             || self.table_find_scanning();
         // 终端查找同样按时间片进行：这一帧之后再找一个时间片，没找完就马上绘制下一帧。
         self.frame.dirty |= self.terminal_find_tick();

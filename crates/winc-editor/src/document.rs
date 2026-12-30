@@ -62,7 +62,7 @@ mod preview;
 pub use preview::{PictureState, PreviewKind, PreviewMode, TableRows, TableState, TableView};
 pub(crate) mod progress;
 mod provisional;
-mod replaced;
+pub(crate) mod replaced;
 pub(crate) mod swatches;
 #[cfg(test)]
 mod tests;
@@ -339,7 +339,7 @@ pub struct Document {
     /// 撤销与重做栈，同时记录内容是否已保存。
     pub history: History,
     /// 撤销历史中各个整体替换的版本号和为它保存的文本（见 `replaced` 模块）。
-    replaced: Vec<(u64, Content)>,
+    replaced: Vec<replaced::Snapshot>,
     /// 逐行的词法高亮状态。
     pub highlighter: Highlighter,
     /// 括号对解析结果。只在需要绘制括号对引导线时构建（见 [`Document::update_brackets`]）。
@@ -993,6 +993,9 @@ impl Document {
             return None;
         }
 
+        if matches!(command, Command::Undo | Command::Redo) {
+            return self.history_blocked(command);
+        }
         if let Some(reason) = self.readonly_reason() {
             return Some(reason);
         }
@@ -1012,19 +1015,30 @@ impl Document {
             return Some(t!("editor-large-whole-file"));
         }
 
-        if matches!(command, Command::Undo | Command::Redo) {
-            return None;
-        }
         self.oversized_blocked(command)
     }
 
-    /// 返回按 `layout` 美化或压缩 JSON（[`Command::ReformatJson`]）时第一个无法转换的选区的原因，
-    /// 先看主选区；都能转换时返回 `None`。
-    pub fn json_problem(&self, layout: JsonLayout) -> Option<JsonError> {
+    /// 逐个检查选区并合计 JSON 格式化候选的字节数，不生成展开文本或撤销记录。
+    ///
+    /// # Errors
+    ///
+    /// 任一选区不能转换时返回第一个错误，先检查主选区。
+    pub fn json_output_bytes(&self, layout: JsonLayout) -> Result<u64, JsonError> {
         let (unit, line_ending) = (self.indent().unit(), self.line_ending.as_str());
         let whole = self.json_whole_file();
-        self.all_selections().find_map(|selection| {
-            transform::reformat_json(&self.text, selection, layout, unit, line_ending, whole).err()
+        self.all_selections().try_fold(0u64, |total, selection| {
+            let bytes = transform::json_output_bytes(
+                &self.text,
+                selection,
+                layout,
+                unit,
+                line_ending,
+                whole,
+            )?;
+            total
+                .checked_add(bytes)
+                .filter(|&sum| sum <= isize::MAX as u64)
+                .ok_or(JsonError::OutputTooLarge)
         })
     }
 

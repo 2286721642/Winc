@@ -1390,13 +1390,10 @@ impl Document {
     /// 把文本整体换成 `text`，换行风格记为 `line_ending`，并重置依赖原文位置的状态。
     ///
     /// 不改动撤销记录、当前窗格的选区、编码和磁盘信息，由调用方处理。
-    pub(crate) fn replace_text(&mut self, text: Content, line_ending: LineEnding) {
+    pub(super) fn replace_text(&mut self, text: Content, line_ending: LineEnding) -> Content {
         self.parked.replace_text(&self.text, &text);
-        self.text = text;
-        self.reset_run_text();
-        self.reset_lsp_text();
-        self.whole.forget();
-        self.clear_folds();
+        let previous = std::mem::replace(&mut self.text, text);
+        self.reset_text_state();
         self.line_ending = line_ending;
         self.detected_indent = indent::detect(&self.text);
         // 尚不含换行符的文本（例如新建的空文件）使用 `.editorconfig` 指定的换行风格。
@@ -1405,6 +1402,14 @@ impl Document {
         {
             self.line_ending = eol;
         }
+        previous
+    }
+
+    pub(super) fn reset_text_state(&mut self) {
+        self.reset_run_text();
+        self.reset_lsp_text();
+        self.whole.forget();
+        self.clear_folds();
     }
 }
 

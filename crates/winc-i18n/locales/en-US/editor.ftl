@@ -47,6 +47,12 @@ editor-find-large-multiline = Multiline regex search isn’t supported in large 
 editor-replace-all-pending = Search isn’t finished yet; try Replace All again shortly
 editor-replace-all-too-many = More than 1,000,000 matches; can’t replace all
 editor-replace-all-gave-up = The regular expression backtracked too much on some lines, so the results are incomplete; can’t replace all
+editor-replace-all-incomplete = Couldn’t verify all matches. Search again before replacing.
+editor-replace-all-changed = The document or search settings changed. Nothing was replaced.
+editor-replace-all-running = Preparing replacements. Close the Find bar to cancel.
+editor-replace-all-cancelled = Replace All cancelled
+editor-replace-all-confirm-size = This replacement will insert about { $size } of text in total. Continue?
+editor-replace-all-confirm-required = Large replacements require confirmation. The original text and undo history use additional memory. If memory is limited, cancel and narrow the search.
 editor-replace-too-long = The matched text is too long to replace
 editor-large-no-multi-cursor = The file is too large for multi-cursor search
 
@@ -423,6 +429,10 @@ editor-http-too-large = The response is too large
 ## Pretty-printing and minifying JSON.
 
 editor-json-not-found = No JSON found
+editor-json-confirm-size = This will produce about { $size } of JSON text. Continue?
+editor-json-output-too-large = The formatted JSON exceeds the maximum text length on this platform. Select a smaller range and try again.
+editor-json-confirm-detail = The formatted text and undo history may use substantial memory. If memory is limited, cancel and select a smaller range.
+editor-json-confirm-changed = The document, selection, or formatting settings changed. JSON formatting was cancelled.
 editor-json-invalid = Couldn’t { $action ->
         [compact] minify
        *[pretty] pretty-print

@@ -819,6 +819,7 @@ impl App {
             | UserEvent::Counted
             | UserEvent::BackedUp
             | UserEvent::Replaced
+            | UserEvent::FindReplaced
             | UserEvent::SearchExported
             | UserEvent::Wrapped
             | UserEvent::Compared
@@ -857,6 +858,10 @@ impl App {
             UserEvent::ReplaceAllConfirmed(version, replacement) => {
                 self.replace_all_confirmed(version, replacement)
             }
+            UserEvent::FindReplaceConfirmed(confirmation) => {
+                self.replace_find_confirmed(Some(&confirmation))
+            }
+            UserEvent::JsonConfirmed(confirmation) => self.json_confirmed(&confirmation),
             UserEvent::ClearListedBookmarks(first, digest) => {
                 self.clear_listed_bookmarks(first, digest)
             }

@@ -284,10 +284,14 @@ impl LargeText {
         Ok((decoded, decoded_file.encoding))
     }
 
+    /// 流式改写的临时文件目录，优先使用本机缓存盘。
+    pub(crate) fn formatted_dir() -> std::path::PathBuf {
+        winc_config::files::cache_dir().map_or_else(std::env::temp_dir, |dir| dir.join("formatted"))
+    }
+
     /// 创建用于大文件流式改写的匿名临时写入器（位于缓存目录 `formatted` 下）。
     pub(crate) fn open_formatted_scratch() -> io::Result<io::BufWriter<std::fs::File>> {
-        let dir = winc_config::files::cache_dir()
-            .map_or_else(std::env::temp_dir, |dir| dir.join("formatted"));
+        let dir = Self::formatted_dir();
         let copy = winc_backend::local::scratch_file(&dir)?;
         Ok(io::BufWriter::with_capacity(CHUNK, copy))
     }
@@ -297,12 +301,16 @@ impl LargeText {
         &self,
         mut writer: io::BufWriter<std::fs::File>,
     ) -> io::Result<Self> {
-        use std::io::Seek;
-
         writer.flush()?;
-        let mut file = writer
+        let file = writer
             .into_inner()
             .map_err(io::IntoInnerError::into_error)?;
+        self.finish_formatted_file(file)
+    }
+
+    pub(crate) fn finish_formatted_file(&self, mut file: std::fs::File) -> io::Result<Self> {
+        use std::io::Seek;
+
         file.rewind()?;
         let mut formatted = Self::open_with(file.into(), self.line_cap, None)?;
         formatted.decoded_from = match &self.decoded_from {
@@ -451,11 +459,10 @@ impl LargeText {
         compact: bool,
         cancel: &crate::tools::format::Cancel,
     ) -> Result<Option<(Self, u64)>, crate::tools::format::FormatError> {
-        use crate::tools::format::FormatError;
         use crate::tools::format::json::{JsonFormatOptions, JsonStreamFormatter};
+        use crate::tools::format::{FormatError, budget};
 
-        let writer =
-            Self::open_formatted_scratch().map_err(|e| FormatError::Failed(e.to_string()))?;
+        let writer = budget::scratch(cancel)?;
         let mut formatter = JsonStreamFormatter::new(
             writer,
             JsonFormatOptions {
@@ -464,15 +471,22 @@ impl LargeText {
                 compact,
             },
         );
-        self.stream_checked(cancel, |chunk| formatter.push(chunk))?;
-
-        let (writer, summary) = formatter.finish()?;
+        let result = self
+            .stream_checked(cancel, |chunk| formatter.push(chunk))
+            .and_then(|()| formatter.finish());
+        if cancel.is_cancelled() {
+            return Err(FormatError::Cancelled);
+        }
+        let (writer, summary) = result?;
         if !summary.changed {
             return Ok(None);
         }
         let formatted = self
-            .finish_formatted(writer)
+            .finish_formatted_file(budget::finish(writer)?)
             .map_err(|e| FormatError::Failed(e.to_string()))?;
+        if cancel.is_cancelled() {
+            return Err(FormatError::Cancelled);
+        }
         Ok(Some((formatted, summary.lines)))
     }
 
