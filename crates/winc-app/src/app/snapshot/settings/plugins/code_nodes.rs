@@ -655,6 +655,12 @@ fn vim_edits_in_a_code_box_reach_the_plugin() {
     assert!(sent.last().unwrap().contains("你 ab\\nab"));
     enter(&mut app, "b");
     assert_eq!(keys(&mut app, "x"), "");
+    // 插入模式中的系统撤销与普通模式的 u 共用历史，不能把刚恢复的字符再次删除。
+    assert_eq!(keys(&mut app, "ui"), "x");
+    app.run_action(winc_keymap::Action::Undo);
+    assert_eq!(app.focused_page_field().unwrap().field.text(), "x");
+    app.run_action(winc_keymap::Action::Redo);
+    assert_eq!(keys(&mut app, "<Esc>"), "");
     enter(&mut app, "a");
     assert_eq!(keys(&mut app, "u"), "你 ab\ntwo");
     assert_eq!(keys(&mut app, "yy99999p"), "你 ab\ntwo");

@@ -620,7 +620,7 @@ impl App {
             AppCommand::Help => self.vim_show_help(),
             AppCommand::Run(name) => {
                 let action = named_action(&name);
-                if !action.is_some_and(|action| self.run_action(action)) {
+                if !action.is_some_and(|action| self.vim_run_named(action)) {
                     self.flash(t!("editor-vim-unsupported"));
                 }
             }

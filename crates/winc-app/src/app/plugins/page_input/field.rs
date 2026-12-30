@@ -316,6 +316,10 @@ impl App {
 
     /// 把页面 `doc` 的焦点交给输入框 `id`，键盘输入进入输入框。
     pub(in crate::app) fn focus_page_field(&mut self, doc: DocumentId, id: String) {
+        // 同一页面的输入框之间切换时焦点类型不变，须在换掉目标前提交原框的映射前缀。
+        if self.focus == Focus::PageField {
+            self.vim_commit_insert_prefix();
+        }
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };
@@ -338,18 +342,19 @@ impl App {
     /// 页面 `doc` 的焦点离开输入框：收起它的选区，去掉页面焦点，键盘输入回到页面（见
     /// [`App::page_home_focus`]）。焦点不在输入框上时不改变页面焦点。
     pub(in crate::app) fn leave_page_field(&mut self, doc: DocumentId) {
+        // 先让焦点切换把等待中的 Vim 映射写入原选区。
+        if self.focus == Focus::PageField {
+            self.set_focus(self.page_home_focus(doc));
+            if let Some(plugins) = &mut self.plugins {
+                plugins.pages.typing = None;
+            }
+        }
         if let Some(page) = self.plugin_page_mut(doc)
             && let Some(input) = page.focused_input()
         {
             let caret = input.field.caret();
             input.field.set_caret(caret, false);
             page.focus = None;
-        }
-        if self.focus == Focus::PageField {
-            if let Some(plugins) = &mut self.plugins {
-                plugins.pages.typing = None;
-            }
-            self.set_focus(self.page_home_focus(doc));
         }
     }
 
@@ -373,7 +378,7 @@ impl App {
             return;
         }
         if !self.page_field_key(&event.logical_key, cmd)
-            && !self.vim_field_command(&event.logical_key, base, cmd)
+            && !self.vim_blocks_field_input(&event.logical_key, cmd)
         {
             self.on_key_field(event, base, cmd);
         }

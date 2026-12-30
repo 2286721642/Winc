@@ -7,8 +7,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use winc_config::{AutoPair, AutoPairs};
 use winc_core::{Change, LineEnding, Selection};
 use winc_editor::{Command, Document, DocumentId};
-use winc_keymap::Action;
-use winc_vim::{AppCommand, Input, Listing, Mode, Place};
+use winc_keymap::{Action, Group};
+use winc_vim::{AppCommand, Host, Input, Listing, Mode, Place};
 use winit::keyboard::{Key, NamedKey};
 
 use super::host::{View, command_of};
@@ -178,25 +178,56 @@ impl App {
         f64::from(shown.scroll / line)
     }
 
-    /// 是否不执行代码框中的命令 `command`：作用于编辑区中文档的光标、标记或文字的命令，以及页面不在
-    /// 编辑区中时关闭当前标签的命令。
+    /// Vim 正在操作的代码框所属的页面，输入命令期间仍以原页面为准。
+    fn vim_field_page(&self) -> Option<DocumentId> {
+        let held = self.vim.as_ref()?.side.as_deref()?;
+        held.in_field().then_some(held.tab)
+    }
+
+    /// 只有当前标签及其预览中的代码框可以对该标签执行文件命令。
+    fn vim_field_owns_tab(&self, page: DocumentId) -> bool {
+        self.editor.active().is_some_and(|doc| doc.id == page) || self.preview_page() == Some(page)
+    }
+
+    /// 拒绝在代码框中对其他文档的光标、标记或文件执行命令。
     pub(super) fn vim_field_refuses(&self, command: &AppCommand) -> bool {
-        let held = self.vim.as_ref().and_then(|state| state.side.as_deref());
-        let Some(held) = held.filter(|held| held.in_field()) else {
+        let Some(page) = self.vim_field_page() else {
             return false;
         };
         match command {
-            AppCommand::Quit { .. } => {
-                self.editor.active().map(|doc| doc.id) != Some(held.tab)
-                    && self.preview_page() != Some(held.tab)
+            AppCommand::Quit { .. } | AppCommand::Only | AppCommand::Write { path: None, .. } => {
+                !self.vim_field_owns_tab(page)
             }
-            AppCommand::Write { path, .. } => path.is_some(),
+            AppCommand::Write { path: Some(_), .. } => true,
             AppCommand::Definition | AppCommand::Rename | AppCommand::Hover => {
                 self.code_box_document().is_none()
             }
             AppCommand::OpenFile | AppCommand::List(Listing::Marks) => true,
             _ => false,
         }
+    }
+
+    /// 命名映射中的编辑动作只交给代码框，输入框不能处理的动作不得转交给编辑区。
+    pub(super) fn vim_run_named(&mut self, action: Action) -> bool {
+        use Action::*;
+        if let Some(page) = self.vim_field_page() {
+            let allowed = match action {
+                Save
+                | SaveWithoutFormatting
+                | SaveAs
+                | ReloadFromDisk
+                | CloseTab
+                | CloseOtherTabs => self.vim_field_owns_tab(page),
+                GitRevertChange | DiffCopyToLeft | DiffCopyToRight => false,
+                _ if Self::is_code_box_action(action) => self.code_box_document().is_some(),
+                _ if action.group() == Group::Edit => return self.run_field_action(action),
+                _ => true,
+            };
+            if !allowed {
+                return false;
+            }
+        }
+        self.run_action(action)
     }
 
     /// 滚动代码框，使第 `line` 行位于其中的 `place`。
@@ -233,35 +264,44 @@ impl App {
         submits || *key == Key::Named(NamedKey::Tab) && mode != Mode::Insert
     }
 
-    /// 插入模式之外处理 Vim 层没有接收的按键，返回是否已处理：剪贴板、撤销与重做按 Vim 的命令
-    /// 执行，会改动文字的按键不起作用。
-    pub(in crate::app) fn vim_field_command(&mut self, key: &Key, base: &str, cmd: bool) -> bool {
-        if !self.vim_in_field() || self.vim_mode() == Some(Mode::Insert) {
-            return false;
-        }
-        let action = match base {
-            _ if !cmd => {
-                return matches!(
-                    key,
-                    Key::Character(_)
-                        | Key::Named(NamedKey::Space | NamedKey::Backspace | NamedKey::Delete)
-                );
-            }
-            "c" => Action::Copy,
-            "x" => Action::Cut,
-            "v" => Action::Paste,
-            "z" if self.pointer.modifiers.shift_key() => Action::Redo,
-            "z" => Action::Undo,
-            "y" => Action::Redo,
-            _ => return false,
-        };
-        self.vim_field_action(action)
+    /// 插入模式之外，不把 Vim 未接收的文字和删除键交给代码框。
+    pub(in crate::app) fn vim_blocks_field_input(&self, key: &Key, cmd: bool) -> bool {
+        !cmd && self.vim_in_field()
+            && self.vim_outside_insert()
+            && matches!(
+                key,
+                Key::Character(_)
+                    | Key::Named(NamedKey::Space | NamedKey::Backspace | NamedKey::Delete)
+            )
     }
 
-    /// 焦点在代码框中且不在插入模式时，按 Vim 的命令执行编辑命令 `action`，返回是否已执行。
+    /// 代码框中的编辑命令。插入模式沿用副本的撤销栈，避免输入框把 Vim 的撤销当作一次新编辑。
     pub(in crate::app) fn vim_field_action(&mut self, action: Action) -> bool {
         if !self.vim_in_field() {
             return false;
+        }
+        if self.vim_mode() == Some(Mode::Insert) {
+            if !matches!(action, Action::Undo | Action::Redo) {
+                return false;
+            }
+            self.vim_commit_insert_prefix();
+            self.vim_sync();
+            let Some(mut state) = self.vim.take() else {
+                return false;
+            };
+            self.vim_with(&mut state, |vim, _, host| {
+                let changed = if action == Action::Undo {
+                    host.undo()
+                } else {
+                    host.redo()
+                };
+                if changed {
+                    vim.insert_moved(host);
+                }
+            });
+            self.vim = Some(state);
+            self.request_redraw();
+            return true;
         }
         let keys = self.vim_equivalent(action);
         if let Some(keys) = keys {
@@ -272,8 +312,7 @@ impl App {
 
     /// 命令行与查找的输入条收起之后焦点回到的位置。
     pub(in crate::app) fn vim_prompt_home(&self) -> Focus {
-        let held = self.vim.as_ref().and_then(|state| state.side.as_deref());
-        if held.is_some_and(Side::in_field) {
+        if self.vim_field_page().is_some() {
             Focus::PageField
         } else {
             Focus::Editor

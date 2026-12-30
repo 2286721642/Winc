@@ -1199,26 +1199,23 @@ impl App {
             Unit::Char
         };
 
-        if (cmd && base == "v")
-            || (!mac && shift && event.logical_key == Key::Named(NamedKey::Insert))
-        {
-            return self.paste();
-        }
-
-        if cmd {
-            match base {
-                "a" => {
-                    return self.edit_field(|f| {
-                        f.select_all();
-                        false
-                    });
-                }
-                "c" | "x" => return self.copy_field(base == "x"),
-                "z" if shift => return self.edit_field(TextField::redo),
-                "z" => return self.edit_field(TextField::undo),
-                "y" if !mac => return self.edit_field(TextField::redo),
-                _ => {}
+        let shortcut = match base {
+            _ if !mac && shift && event.logical_key == Key::Named(NamedKey::Insert) => {
+                Some(Action::Paste)
             }
+            _ if !cmd => None,
+            "a" => Some(Action::SelectAll),
+            "c" => Some(Action::Copy),
+            "x" => Some(Action::Cut),
+            "v" => Some(Action::Paste),
+            "z" if shift => Some(Action::Redo),
+            "z" => Some(Action::Undo),
+            "y" if !mac => Some(Action::Redo),
+            _ => None,
+        };
+        if let Some(action) = shortcut {
+            self.run_field_action(action);
+            return;
         }
 
         let movement = |forward: bool, unit: Unit| {
