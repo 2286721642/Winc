@@ -152,3 +152,111 @@ fn terminal_link_context_menu_exposes_reveal_and_url_actions() {
     let _ = std::fs::remove_dir_all(&workspace);
     let _ = std::fs::remove_dir_all(&outside);
 }
+
+#[test]
+fn terminal_recent_dirs_filters_sends_cd_and_skips_running_programs() {
+    use winc_pty::protocol::{Block, Event, FromHelper, Modes, ToHelper};
+
+    let dir = sample_folder("terminal-recent-dirs");
+    let sub_a = dir.join("crates/winc-app");
+    let sub_b = dir.join("docs/my notes");
+    std::fs::create_dir_all(&sub_a).unwrap();
+    std::fs::create_dir_all(&sub_b).unwrap();
+
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.terminal_enabled = Some(true);
+    let log = app.attach_recording_helper(&dir);
+    app.new_terminal_tab();
+    app.relayout();
+    let id = app.terminal.tabs[0].id;
+
+    // 模拟 shell 依次访问根目录、sub_a、sub_b，再回到根目录。
+    for path in [&sub_a, &sub_b, &dir] {
+        app.terminal_message(FromHelper::Event {
+            tab: id,
+            event: Event::Cwd(path.to_string_lossy().into_owned().into_bytes()),
+        });
+    }
+
+    // 前台正在运行交互式程序（或备用屏）时拒绝打开并发送 cd。
+    app.terminal.tabs[0].process = "vim".into();
+    app.open_terminal_recent_dirs();
+    assert!(!app.overlays.picker.open);
+    app.terminal.tabs[0].process = "zsh".into();
+    app.terminal.tabs[0].modes = Modes(Modes::ALT_SCREEN);
+    app.open_terminal_recent_dirs();
+    assert!(!app.overlays.picker.open);
+    app.terminal.tabs[0].modes = Modes::default();
+
+    // 正常打开：按最近顺序排列且排除当前目录。
+    app.open_terminal_recent_dirs();
+    assert!(app.overlays.picker.open);
+    let list = app.overlays.picker.terminal_dirs().unwrap();
+    assert_eq!(
+        list.dirs,
+        [
+            sub_b.to_string_lossy().into_owned(),
+            sub_a.to_string_lossy().into_owned()
+        ]
+    );
+    shoot_if_asked(&mut app, "terminal_recent_dirs");
+
+    // 模糊筛选命中 sub_a，确认时若突然有运行中的命令块则拒绝发送。
+    app.overlays.picker.input.set_text("winc-app");
+    app.terminal_dirs_refresh();
+    assert_eq!(app.overlays.picker.hits.len(), 1);
+    app.terminal.tabs[0].blocks.push(Block {
+        id: 1,
+        prompt: 0,
+        command: 0,
+        output: Some(0),
+        end: None,
+        exit: None,
+        text: "sleep 10".into(),
+        cwd: Vec::new(),
+        duration: None,
+    });
+    app.terminal_dirs_accept();
+    assert!(
+        !app.sent_to_helper(&log)
+            .iter()
+            .any(|m| matches!(m, ToHelper::Input { .. }))
+    );
+
+    // 命令结束后若标签实例已变更（模拟关闭后复用同 id 的新标签），拒绝发送 cd。
+    app.terminal.tabs[0].blocks.clear();
+    app.open_terminal_recent_dirs();
+    app.terminal.tabs[0].instance += 1;
+    app.terminal_dirs_accept();
+    assert!(
+        !app.sent_to_helper(&log)
+            .iter()
+            .any(|m| matches!(m, ToHelper::Input { .. }))
+    );
+
+    // 正常打开并确认：发送带引号的 cd 命令并恢复终端焦点。
+    app.open_terminal_recent_dirs();
+    app.overlays.picker.input.set_text("notes");
+    app.terminal_dirs_refresh();
+    // 名称命中排在首位（路径中也可能包含模糊子序列匹配）。
+    let first = app.overlays.picker.hits[0];
+    assert_eq!(
+        app.overlays.picker.terminal_dirs().unwrap().dirs[first],
+        sub_b.to_string_lossy().as_ref()
+    );
+    app.terminal_dirs_accept();
+    assert_eq!(app.focus, Focus::Terminal);
+    let sent = app
+        .sent_to_helper(&log)
+        .into_iter()
+        .rev()
+        .find_map(|m| match m {
+            ToHelper::Input { bytes, .. } => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            _ => None,
+        })
+        .expect("应该发送了 ToHelper::Input");
+    assert!(sent.contains("cd -- "), "{sent:?}");
+    assert!(sent.contains("my notes"), "{sent:?}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

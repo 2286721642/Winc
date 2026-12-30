@@ -351,6 +351,7 @@ impl Action {
             | ShowDebugPanel
             | SendHttpRequest
             | ClearTerminal
+            | TerminalRecentDirs
             | TerminalCopy
             | TerminalPaste
             | NewTerminal
@@ -458,6 +459,7 @@ impl Action {
             | Action::StopConfiguration
             | Action::EditRunConfigurations
             | Action::ClearTerminal
+            | Action::TerminalRecentDirs
             | Action::TerminalCopy
             | Action::TerminalPaste
             | Action::NewTerminal
