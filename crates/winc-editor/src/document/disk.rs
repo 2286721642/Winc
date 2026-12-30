@@ -177,6 +177,15 @@ pub struct Opened {
 }
 
 impl Opened {
+    /// 读到的文本与快照一致时复用原来的文本块，界面线程接收文件时不再逐块比较。
+    pub(crate) fn reuse_text(&mut self, snapshot: Rope) {
+        if let OpenedContent::Text(Ok(loaded)) = &mut self.content
+            && loaded.text.rope() == Some(&snapshot)
+        {
+            loaded.text = Content::Rope(snapshot);
+        }
+    }
+
     /// 返回后台读好的普通可编辑文本，供应用在打开标签前校验批量编辑。
     pub fn editable_rope(&self) -> Option<&Rope> {
         let OpenedContent::Text(Ok(loaded)) = &self.content else {

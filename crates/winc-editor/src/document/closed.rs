@@ -1,10 +1,8 @@
 //! 关闭文件后保留的撤销历史：同一个文件再次打开且内容没有变化时接着使用。
 
-use std::path::PathBuf;
-
 use super::*;
 
-/// 保留的撤销历史占用内存的上限（字节），超过时丢弃最早关闭的文件的。
+/// 撤销历史和原文快照共用的内存上限（字节），超过时先丢弃最早关闭的文件的记录。
 ///
 /// 与单个文档的撤销历史上限相同，取自调参。
 const MAX_KEPT_BYTES: usize = 64 << 20;
@@ -16,16 +14,20 @@ pub(crate) struct ClosedHistories(Vec<ClosedHistory>);
 /// 一个已关闭文件的撤销历史，以及关闭时文件的状态，据此判断内容是否变过。
 struct ClosedHistory {
     path: PathBuf,
-    mtime: Option<Stamp>,
-    len: u64,
     encoding: Encoding,
-    /// 文本的长度（字符）。
-    chars: usize,
+    /// 与关闭时的文档共享文本块。时间戳和文件长度相同的文件也可能有不同的内容。
+    text: Rope,
+    /// 关闭时一次估算快照与撤销历史的占用，淘汰记录时无需再遍历文本块。
+    bytes: usize,
     history: History,
     replaced: Vec<(u64, Content)>,
 }
 
 impl ClosedHistories {
+    fn index_of(&self, path: &Path) -> Option<usize> {
+        self.0.iter().rposition(|kept| kept.path == path)
+    }
+
     /// 留下即将关闭的 `document` 的撤销历史。
     ///
     /// 没有撤销历史、有未保存的修改、与磁盘上的文件不一致的文档，以及大文件的不保留。
@@ -42,47 +44,66 @@ impl ClosedHistories {
         {
             return;
         }
-        let (path, chars) = (path.clone(), rope.len_chars());
-        self.0.retain(|kept| kept.path != path);
+        if let Some(at) = self.index_of(path) {
+            self.0.remove(at);
+        }
+        let bytes = rope.capacity() + document.history.bytes();
+        if bytes > MAX_KEPT_BYTES {
+            return;
+        }
+        let mut total = bytes;
+        if let Some(last) = self.0.iter().rposition(|kept| {
+            total += kept.bytes;
+            total > MAX_KEPT_BYTES
+        }) {
+            self.0.drain(..=last);
+        }
+        document.history.prepare_reopen();
         self.0.push(ClosedHistory {
-            path,
-            mtime: document.disk_mtime,
-            len: document.disk_len,
+            path: path.clone(),
             encoding: document.encoding,
-            chars,
+            text: rope.clone(),
+            bytes,
             history: std::mem::take(&mut document.history),
             replaced: std::mem::take(&mut document.replaced),
         });
-        let mut bytes: usize = self.0.iter().map(|kept| kept.history.bytes()).sum();
-        while bytes > MAX_KEPT_BYTES {
-            bytes -= self.0.remove(0).history.bytes();
-        }
     }
 
-    /// 把刚读入的 `document` 对应的撤销历史交还给它，关闭之后文件变过时丢弃。
-    pub(crate) fn restore(&mut self, document: &mut Document) {
-        let Some(at) = (self.0.iter()).position(|kept| document.path.as_ref() == Some(&kept.path))
+    /// 读取文件时一并核对的原文快照，与历史共用文本块。
+    pub(crate) fn snapshot(&self, path: &Path) -> Option<Rope> {
+        Some(self.0[self.index_of(path)?].text.clone())
+    }
+
+    /// 读入时已核对原文，只需确认是同一份快照。语言关联改变转义显示时再核对转换后的文本。
+    pub(crate) fn restore(&mut self, document: &mut Document, read_encoding: Encoding) {
+        let Some(at) = document
+            .path
+            .as_deref()
+            .and_then(|path| self.index_of(path))
         else {
             return;
         };
-        let mut kept = self.0.remove(at);
-        let chars = document.text.rope().map(Rope::len_chars);
-        if document.unsupported.is_none()
-            && (document.disk_mtime, document.disk_len) == (kept.mtime, kept.len)
-            && (document.encoding, chars) == (kept.encoding, Some(kept.chars))
+        let kept = self.0.remove(at);
+        if document.disk_mtime.is_some()
+            && document.encoding == kept.encoding
+            && let Some(text) = document.text.rope()
+            && (text.is_instance(&kept.text)
+                || (read_encoding != document.encoding && text == &kept.text))
         {
-            kept.history.reopened();
             document.history = kept.history;
             document.replaced = kept.replaced;
         }
     }
 
-    /// 文件改名后按 `renamed` 给出的新路径保留，没有改名的返回 `None`。
-    pub(crate) fn rename(&mut self, renamed: impl Fn(&PathBuf) -> Option<PathBuf>) {
-        for kept in &mut self.0 {
-            if let Some(path) = renamed(&kept.path) {
+    /// 文件或目录改名后，移走源路径的记录并丢弃目标路径下被覆盖的旧记录。
+    pub(crate) fn rename(&mut self, from: &Path, to: &Path) {
+        self.0.retain_mut(|kept| {
+            if let Some(path) = crate::rebase(&kept.path, from, to) {
                 kept.path = path;
+                true
+            } else {
+                !kept.path.starts_with(to)
             }
-        }
+        });
     }
 }

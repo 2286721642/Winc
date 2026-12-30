@@ -1002,8 +1002,16 @@ fn a_reopened_file_undoes_earlier_edits_only_while_its_content_is_unchanged() {
     assert_eq!(undone_after_reopening(&mut editor), "one\n");
 
     editor.documents[0].execute(Command::Redo, 10, 4);
-    fs::write(&path, "changed elsewhere\n").unwrap();
-    assert_eq!(undone_after_reopening(&mut editor), "changed elsewhere\n");
+    // 外部程序等长改写并保留原时间戳时，撤销不能删除新写入的内容。
+    let stamp = fs::metadata(&path).unwrap().modified().unwrap();
+    fs::write(&path, "five one\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    assert_eq!(undone_after_reopening(&mut editor), "five one\n");
 
     fs::remove_dir_all(&dir).unwrap();
 }

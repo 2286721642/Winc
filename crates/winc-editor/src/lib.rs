@@ -371,9 +371,11 @@ impl Editor {
     /// 标签已读取或 `index` 越界时返回 `None`。
     pub fn begin_load(&self, index: usize) -> Option<LoadJob> {
         let doc = self.documents.get(index).filter(|d| d.is_pending())?;
+        let path = doc.path.as_ref()?;
         Some(LoadJob {
             id: doc.id,
-            path: doc.path.clone()?,
+            path: path.clone(),
+            closed: self.closed.snapshot(path),
             as_text: doc.reads_as_text(),
             hex: doc.reads_as_hex(),
             encoding: doc.chosen_encoding(),
@@ -401,12 +403,13 @@ impl Editor {
             false => Document::from_opened(loaded.id, loaded.path, loaded.opened),
         };
         fresh.keep_chosen(loaded.encoding);
+        let read_encoding = fresh.encoding;
         if let Some(types) = &self.file_associations {
             fresh.update_language(Some(types));
         }
         adopt_bookmarks(&mut self.bookmarks, &mut fresh);
         adopt_folds(&mut self.folds, &mut fresh, self.tab_width);
-        self.closed.restore(&mut fresh);
+        self.closed.restore(&mut fresh, read_encoding);
         replace_document(doc, fresh, self.file_associations.as_deref());
         // 先还原文件的语言，再按最终识别的文档类型选取视图。
         self.apply_default_preview(index);
@@ -1196,7 +1199,7 @@ impl Editor {
                 self.folds.insert(new, folds);
             }
         }
-        self.closed.rename(|old| rebase(old, &from, &to));
+        self.closed.rename(&from, &to);
     }
 
     /// 返回所有文件的书签（键为路径）：未打开文件的书签加上已打开文档的书签。
@@ -1321,6 +1324,8 @@ fn stash_annotations(bookmarks: &mut BookmarkMap, folds: &mut FoldMap, document:
 pub struct LoadJob {
     id: DocumentId,
     path: PathBuf,
+    /// 上次关闭时随撤销历史保留的原文，读取后核对。
+    closed: Option<ropey::Rope>,
     /// 是否把图片和二进制文件也按文本读入（「以文本方式打开」）。
     as_text: bool,
     /// 是否打开成十六进制视图。
@@ -1359,7 +1364,10 @@ impl LoadJob {
     }
 
     /// 将已读取的文件交给读取任务对应的标签。
-    pub fn with_opened(self, opened: Opened) -> LoadedFile {
+    pub fn with_opened(self, mut opened: Opened) -> LoadedFile {
+        if let Some(text) = self.closed {
+            opened.reuse_text(text);
+        }
         LoadedFile {
             opened,
             id: self.id,
