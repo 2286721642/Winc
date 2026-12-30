@@ -177,6 +177,31 @@ fn save_reuses_lsp_for_fix_all_and_formatting_when_unconfigured() {
     assert_eq!(std::fs::read_to_string(&disabled).unwrap(), before);
     assert_eq!(count(&trace, "codeAction/resolve"), 2);
 
+    // 关闭期间代码操作先于改名结果返回，仍应等路径更新后只写入新文件。
+    app.config.auto_save = Some(winc_config::AutoSave::AfterDelay);
+    app.config.code_actions_on_save.global.insert(
+        "source.fixAll".into(),
+        winc_config::CodeActionOnSave::Always,
+    );
+    let id = app.editor.active().unwrap().id;
+    app.jump_to(0, 0, 0);
+    app.run(Command::Insert("// keep\n".into()));
+    app.close_tabs(vec![id]);
+    assert!(app.closing_pending() && app.closing.prompt.is_none());
+    let renamed = dir.join("renamed.rs");
+    app.stage_file_rename(&disabled, &renamed);
+    app.wait_formatting();
+    app.resume_page_close();
+    assert!(app.closing_pending() && app.closing.prompt.is_none());
+    app.poll_file_work();
+    app.resume_page_close();
+    assert!(app.editor.document(id).is_none());
+    assert!(!disabled.exists());
+    assert_eq!(
+        std::fs::read_to_string(&renamed).unwrap(),
+        format!("// keep\n{before}")
+    );
+
     finish_server_fixture(app, dir);
 }
 
