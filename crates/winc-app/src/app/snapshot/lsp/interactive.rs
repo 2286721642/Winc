@@ -109,6 +109,57 @@ fn diff_semantic_highlighting_applies_only_to_synced_editable_side() {
     finish_server_fixture(app, dir);
 }
 
+/// 光标停稳在标识符上时应请求 `textDocument/documentHighlight`，区分读写种类并抑制纯文本
+/// 同名高亮；光标在同一引用范围内移动时复用缓存不重复请求。
+#[test]
+fn idle_caret_triggers_semantic_document_highlights_and_reuses_cache() {
+    let (mut app, dir, trace) = ready("lsp-doc-highlight");
+    app.jump_to(2, 0, 0);
+    app.run(Command::Insert(
+        "    main();\n    let _ = x + main;\n".into(),
+    ));
+    app.jump_to(0, 7, 0);
+    let now = Instant::now();
+    assert_eq!(count(&trace, "textDocument/documentHighlight"), 0);
+    app.lsp_feature_tick(now);
+    assert_eq!(count(&trace, "textDocument/documentHighlight"), 0);
+    app.lsp_feature_tick(now + Duration::from_millis(250));
+    wait_for(&mut app, |app| {
+        let doc = app.editor.active().unwrap();
+        app.lsp_document_highlights(doc).is_some()
+    });
+    assert_eq!(count(&trace, "textDocument/documentHighlight"), 1);
+
+    let doc = app.editor.active().unwrap();
+    let hl = app.lsp_document_highlights(doc).unwrap();
+    assert_eq!(hl.write_lines.as_ref(), &[0]);
+    assert_eq!(hl.read_lines.as_ref(), &[2, 3]);
+    assert_eq!(hl.marks.len(), 3);
+    assert!(app.lsp_highlights_suppress_textual(doc));
+
+    // 光标在已高亮的 `main` 范围内移动时复用缓存，不发起新请求。
+    app.jump_to(0, 4, 0);
+    app.lsp_feature_tick(now + Duration::from_millis(600));
+    assert_eq!(count(&trace, "textDocument/documentHighlight"), 1);
+    assert!(
+        app.lsp_document_highlights(app.editor.active().unwrap())
+            .is_some()
+    );
+
+    // 光标移出标识符后立即隐藏旧高亮（不产生残留帧），并在下一次 tick 清空缓存。
+    app.jump_to(0, 9, 0);
+    assert!(
+        app.lsp_document_highlights(app.editor.active().unwrap())
+            .is_none()
+    );
+    app.lsp_feature_tick(now + Duration::from_millis(900));
+    let doc = app.editor.active().unwrap();
+    assert!(app.lsp_document_highlights(doc).is_none());
+    assert!(!app.lsp_highlights_suppress_textual(doc));
+
+    finish_server_fixture(app, dir);
+}
+
 /// 比较的文件均未单独打开。首次导航就应把请求发给对应侧的文档。
 #[test]
 fn diff_navigation_uses_the_selected_file_without_a_tab() {
