@@ -488,7 +488,7 @@ fn draw_level(
         if hovered {
             let band = rect.inset(ROW_INSET, 1.0);
             let fill = if danger {
-                super::danger_fill(p)
+                p.danger_fill(false)
             } else {
                 p.accent_fill
             };

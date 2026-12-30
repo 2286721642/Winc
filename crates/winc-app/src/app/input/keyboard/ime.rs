@@ -544,9 +544,7 @@ impl App {
     }
 }
 
-/// 终端光标换到另一行后，组字文字等待光标停留多久才跟随（100 ms，取自调参）。
-///
-/// 全屏程序重绘状态栏和计时器时光标短暂经过其他行，每次停留不超过几帧。
+/// 组字期间终端光标在新位置停留满 100 ms 才跟随，避开程序重绘时的短暂移动。
 const CELL_SETTLE: Duration = Duration::from_millis(100);
 
 /// 终端中组字文字所在的格，不随光标的短暂移动改变。
@@ -554,15 +552,14 @@ const CELL_SETTLE: Duration = Duration::from_millis(100);
 pub(crate) struct HeldCell {
     /// 组字文字起点的行和列。
     pub at: (u16, u16),
-    /// 光标移到的另一格，以及移到该格的时刻。
-    moved: Option<((u16, u16), Instant)>,
+    /// 待跟随的格和允许跟随的时刻。
+    pending: Option<((u16, u16), Instant)>,
 }
 
 impl App {
     /// 更新终端中组字文字所在的格，返回下一次需要检查的时刻。
     ///
-    /// 光标在同一行向后移动（提交的文字回显）时立即跟随，移到别处时停留满 [`CELL_SETTLE`]
-    /// 才跟随。
+    /// 全屏程序也会在当前行右侧重绘。组字提交时清除锚点，下一次组字从当前光标开始。
     pub(in crate::app) fn hold_terminal_preedit(&mut self, now: Instant) -> Option<Instant> {
         let cursor = (!self.preedit_at(Focus::Terminal).is_empty())
             .then(|| self.terminal.tab().map(|tab| tab.cursor))
@@ -574,29 +571,25 @@ impl App {
         let cell = (cursor.row, cursor.col);
         let held = self.ime.terminal_cell.get_or_insert(HeldCell {
             at: cell,
-            moved: None,
+            pending: None,
         });
         if held.at == cell {
-            held.moved = None;
+            held.pending = None;
             return None;
         }
-        if cell.0 != held.at.0 || cell.1 < held.at.1 {
-            let since = match held.moved {
-                Some((to, since)) if to == cell => since,
-                _ => {
-                    held.moved = Some((cell, now));
-                    now
-                }
-            };
-            let due = since + CELL_SETTLE;
-            if now < due {
-                return Some(due);
+        let due = match held.pending {
+            Some((to, due)) if to == cell => due,
+            _ => {
+                let due = now + CELL_SETTLE;
+                held.pending = Some((cell, due));
+                due
             }
-        }
-        *held = HeldCell {
-            at: cell,
-            moved: None,
         };
+        if now < due {
+            return Some(due);
+        }
+        held.at = cell;
+        held.pending = None;
         self.request_redraw();
         None
     }

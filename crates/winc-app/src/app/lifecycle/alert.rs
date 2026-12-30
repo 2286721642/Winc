@@ -373,16 +373,12 @@ impl App {
         action: &str,
         done: impl Fn(bool) -> Option<UserEvent> + 'static,
     ) -> bool {
-        let buttons = vec![
-            AlertButton::new(action),
-            AlertButton::cancel(t!("common-cancel")),
-        ];
-        self.show_alert(message, detail, buttons, None, move |i, _| done(i == 0))
+        self.ask_confirmation(message, detail, AlertButton::new(action), done)
     }
 
     /// 弹出确认危险操作的提示框。macOS 上危险操作的按钮不响应回车。
     ///
-    /// `action` 是红字的确认按钮（默认按钮），另一个是「取消」（Esc）；选择后以「是否确认」
+    /// `action` 是危险操作的确认按钮，另一个是「取消」（Esc）；选择后以「是否确认」
     /// 调用 `done`。返回值同 [`App::show_alert`]。
     pub(in crate::app) fn show_confirm(
         &mut self,
@@ -391,10 +387,17 @@ impl App {
         action: &str,
         done: impl Fn(bool) -> Option<UserEvent> + 'static,
     ) -> bool {
-        let buttons = vec![
-            AlertButton::destructive(action),
-            AlertButton::cancel(t!("common-cancel")),
-        ];
+        self.ask_confirmation(message, detail, AlertButton::destructive(action), done)
+    }
+
+    fn ask_confirmation(
+        &mut self,
+        message: &str,
+        detail: &str,
+        action: AlertButton,
+        done: impl Fn(bool) -> Option<UserEvent> + 'static,
+    ) -> bool {
+        let buttons = vec![action, AlertButton::cancel(t!("common-cancel"))];
         self.show_alert(message, detail, buttons, None, move |i, _| done(i == 0))
     }
 

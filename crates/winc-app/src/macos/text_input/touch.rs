@@ -24,8 +24,7 @@ fn phases() -> [(Sel, usize, TouchPhase); 4] {
 
 /// 在内容视图上安装接收直接触控的手势识别器。
 ///
-/// 视图上有接收直接触控的识别器时，`AppKit` 不再把触摸模拟成鼠标事件。识别器默认只接收直接触控，
-/// 且不延迟鼠标事件。
+/// 视图上有接收直接触控的识别器时，`AppKit` 不再把触摸模拟成鼠标事件。
 pub(super) fn enable(view: &AnyObject) {
     let Some(class) = recognizer_class() else {
         return;
@@ -34,6 +33,8 @@ pub(super) fn enable(view: &AnyObject) {
     // 添加的识别器。
     unsafe {
         let recognizer: Retained<AnyObject> = msg_send![class, new];
+        // macOS 27 之前识别器默认不接收触控，显式指定 NSTouchTypeMaskDirect。
+        let _: () = msg_send![&*recognizer, setAllowedTouchTypes: 1usize];
         let _: () = msg_send![view, addGestureRecognizer: &*recognizer];
     }
 }
