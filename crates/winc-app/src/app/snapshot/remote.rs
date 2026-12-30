@@ -165,14 +165,16 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
     assert!(app.remote_picker_host().is_none() && !app.remote_picker_back());
     select_host(&mut app);
     assert_eq!(app.remote_picker_host(), Some("app-remote-open"));
-    assert_eq!(titles(&app)[0], "打开此目录");
+    assert_eq!(titles(&app)[0], "从本机打开…");
+    assert_eq!(titles(&app)[1], "打开此目录");
+    assert_eq!(app.overlays.picker.selected, 1);
     // 输入路径：到 `/` 为止的部分是要进入的目录，之后的用来筛选。
     typed(&mut app, &format!("{}/", link.display()));
     assert_eq!(
         app.overlays.picker.input.text(),
         format!("{}/", link.display())
     );
-    assert_eq!(titles(&app), ["打开此目录", "..", "src", "打开本机目录…"]);
+    assert_eq!(titles(&app), ["从本机打开…", "打开此目录", "..", "src"]);
     typed(&mut app, "sr");
     assert_eq!(titles(&app), ["src"]);
     typed(&mut app, "x");
@@ -189,7 +191,7 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
         app.overlays.picker.input.text(),
         format!("{}/src/", link.display())
     );
-    assert_eq!(titles(&app), ["打开此目录", "..", "打开本机目录…"]);
+    assert_eq!(titles(&app), ["从本机打开…", "打开此目录", ".."]);
     app.edit_field(|field| {
         field.select_all();
         field.delete(crate::field::Unit::Char, false)
@@ -199,13 +201,13 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
         app.overlays.picker.input.text(),
         format!("{}/", link.display())
     );
-    assert_eq!(titles(&app), ["打开此目录", "..", "src", "打开本机目录…"]);
+    assert_eq!(titles(&app), ["从本机打开…", "打开此目录", "..", "src"]);
     if repository {
         typed(&mut app, ".");
         assert_eq!(titles(&app), [".git"]);
         app.edit_field(|field| field.delete(crate::field::Unit::Char, false));
     }
-    // 回车执行选中的一行：第一行是打开此目录。经符号链接走到的目录按远端的真实路径打开。
+    // 回车执行选中的一行：默认停在首个远端项（打开此目录）。经符号链接走到的目录按远端的真实路径打开。
     app.picker_accept();
     assert!(!app.overlays.picker.open);
     let root = winc_backend::virtual_path(&target, dir.as_os_str().as_bytes());
