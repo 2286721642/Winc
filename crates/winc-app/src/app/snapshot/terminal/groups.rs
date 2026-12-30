@@ -2,6 +2,7 @@
 //! 拖到一栏的边上拆出新的一栏，分隔线调整大小，随现场保存。
 
 use super::*;
+use crate::app::terminal::run::RunEntry;
 
 /// 两个本地仿真的标签（编号 1、2），当前选中第 2 个。
 fn grouped() -> App {
@@ -113,4 +114,84 @@ fn wheel_speed_checks_hovered_terminal_and_exited_alt_screen() {
         (ended_dy - normal_dy).abs() < 1e-3,
         "{ended_dy} vs {normal_dy}"
     );
+}
+
+/// 在另一面板中替换受管终端后，键盘输入应进入新终端，不能回到默认面板的 shell。
+#[cfg(unix)]
+#[test]
+fn opening_a_managed_terminal_focuses_its_existing_dock() {
+    use crate::app::terminal::run::PluginTerminal;
+
+    let dir = sample_folder("managed-terminal-dock");
+    let mut app = blank_app(false);
+    show_terminal(&mut app, "$ ");
+    app.attach_recording_helper(&dir);
+    let open = |app: &mut App| {
+        let spec = PluginTerminal {
+            argv: vec!["tool".into()],
+            cwd: dir.clone(),
+            env: Vec::new(),
+            title: "tool".into(),
+            show: true,
+            managed: Some("acme.a".into()),
+        };
+        app.open_plugin_terminal(spec, &winc_editor::shell::Shell::default())
+            .unwrap()
+            .0
+    };
+    let first = open(&mut app);
+    app.move_terminal_to_other_dock();
+    let group = app.terminal.group_of(first).unwrap();
+    app.set_focus(Focus::Editor);
+    let next = open(&mut app);
+    assert_eq!(app.terminal.group_of(next), Some(group));
+    assert_eq!(app.focus, Focus::Terminal);
+    assert_eq!(app.terminal.tab().map(|tab| tab.id), Some(next));
+    app.stop_terminal();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 插件的受管终端合占一个标签：显示另一个时原地换下，关闭标签时程序继续运行，插件放手后才关掉。
+#[test]
+fn managed_terminals_share_a_tab_and_outlive_it() {
+    let mut app = blank_app(false);
+    show_terminal(&mut app, "shell\r\n");
+    for process in ["one", "two"] {
+        add_tab(&mut app, process, "");
+        let mut run = RunEntry::new("/".into(), Default::default());
+        run.managed = Some("acme.a".into());
+        app.terminal.tabs.last_mut().unwrap().run = Some(run);
+    }
+    let handle = |app: &App, id| {
+        let tab = app.terminal.all_tabs().find(|tab| tab.id == id).unwrap();
+        (id, tab.instance)
+    };
+    let strip = |app: &App| {
+        (app.terminal.panel_groups())
+            .map(|at| {
+                app.terminal
+                    .group_tabs(at)
+                    .iter()
+                    .map(|tab| tab.id)
+                    .collect()
+            })
+            .collect::<Vec<Vec<u16>>>()
+    };
+    let (two, three) = (handle(&app, 2), handle(&app, 3));
+    paint(&mut app);
+
+    app.close_terminal_tab_shown(1);
+    assert_eq!(strip(&app), [vec![1, 3]]);
+    app.show_plugin_terminal(two);
+    paint(&mut app);
+    assert_eq!(strip(&app), [vec![1, 2]]);
+    assert_eq!(app.terminal.tab().map(|tab| tab.id), Some(2));
+    assert!(app.plugin_terminal_spawned(three));
+
+    app.release_managed_terminal(two);
+    app.release_managed_terminal(three);
+    assert!(!app.plugin_terminal_spawned(three));
+    app.close_terminal_tab_shown(1);
+    assert!(!app.plugin_terminal_spawned(two));
+    assert_eq!(strip(&app), [vec![1]]);
 }
