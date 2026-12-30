@@ -507,7 +507,7 @@ workspace-picker-folders-new-window = { $platform ->
 } Open in New Window
 workspace-picker-no-recent-folders = No recently opened folders or files
 workspace-picker-no-matching-folders = No matching folders or files
-workspace-conflict-modified = “{ $name }” was changed by another app
+workspace-conflict-modified = Check the version of “{ $name }” on disk
 
 ## Tooltips
 

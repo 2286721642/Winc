@@ -486,6 +486,8 @@ pub struct Document {
     /// 最近一次读写时磁盘文件的修改时间。
     disk_mtime: Option<Stamp>,
     source: Option<loaded::Source>,
+    /// 检测冲突时记录的目标版本。选择「保留我的更改」只认可此版本，不改旧片段的来源。
+    observed_version: Option<loaded::FileVersion>,
     /// 最近一次读写时磁盘文件的大小（字节，含 BOM），用于判断文件是否只在末尾追加了内容。
     disk_len: u64,
     /// 磁盘文件已被其他程序修改，而文档也有未保存的修改：任何一边的内容都不能被静默覆盖。
@@ -497,6 +499,10 @@ pub struct Document {
     /// 是否为恢复会话时尚未读取的标签（见 `Document::pending`）：文本为空、只读，切换到该标签
     /// 时由 `crate::Editor::load` 替换为已读取的文档。
     pending: bool,
+    /// 待异步恢复的增量备份；恢复失败时保留引用，防止误删或覆盖。
+    pub(crate) recovery: Option<Arc<crate::backup::Backup>>,
+    /// 从增量恢复后首次保存必须由用户主动发起。随文档跨窗口移动或复制，不依赖窗口编号。
+    pub(crate) recovered_incremental: bool,
     /// 尚未读取的文档在读取时是否把二进制内容也按文本读入（「以文本方式打开」）。
     pending_as_text: bool,
     /// 尚未读取的文档读取时是否打开成十六进制视图。
@@ -572,9 +578,12 @@ impl Document {
         copy.preview_locked = self.preview_locked;
         copy.disk_mtime = self.disk_mtime;
         copy.source = self.source.clone();
+        copy.observed_version = self.observed_version;
         copy.disk_len = self.disk_len;
         copy.conflict = self.conflict;
         copy.deleted_on_disk = self.deleted_on_disk;
+        copy.recovery = self.recovery.clone();
+        copy.recovered_incremental = self.recovered_incremental;
         if self.is_dirty() {
             copy.history.mark_unsaved();
         }
@@ -665,10 +674,13 @@ impl Document {
             text,
             disk_mtime: None,
             source: None,
+            observed_version: None,
             disk_len: 0,
             conflict: false,
             deleted_on_disk: false,
             pending: false,
+            recovery: None,
+            recovered_incremental: false,
             pending_as_text: false,
             pending_hex: false,
             pending_new: false,

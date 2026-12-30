@@ -426,7 +426,7 @@ workspace-picker-folders-new-window = { $platform ->
 } 在新窗口中打开
 workspace-picker-no-recent-folders = 暂无最近打开的目录或文件
 workspace-picker-no-matching-folders = 无匹配的目录或文件
-workspace-conflict-modified = 「{ $name }」已被其他程序修改
+workspace-conflict-modified = 请核对「{ $name }」的磁盘版本
 
 ## 悬停提示
 

@@ -23,7 +23,7 @@ fn atomic_writes_use_a_fresh_private_temporary_file() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
 
     // 临时文件新建时只有所有者可读写，写入完成后改为原文件的权限。
-    write_atomic(&path, false, true, false, |out| {
+    write_atomic(&path, false, false, |out| {
         let tmp = fs::read_dir(&dir)
             .unwrap()
             .flatten()
@@ -593,6 +593,28 @@ fn appended_replacement_file_updates_the_recorded_source() {
 }
 
 #[test]
+fn saving_a_growing_large_file_does_not_discard_an_incomplete_character() {
+    use std::io::Write;
+
+    let dir = scratch("append-incomplete");
+    let path = dir.join("notes.log");
+    fs::write(&path, "a\n").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    let large = LargeText::open(fs::File::open(&path).unwrap()).unwrap();
+    doc.text = Content::Large(Box::new(large));
+    let mut out = fs::File::options().append(true).open(&path).unwrap();
+    out.write_all(b"b\n\xe4\xb8").unwrap();
+    drop(out);
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Appended);
+    assert_eq!(doc.text_range(0, 20).unwrap(), "a\nb\n");
+    doc.execute(Command::Insert("edit".into()), 10, 4);
+    assert!(!doc.can_save_quietly());
+    assert!(doc.save().is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"a\nb\n\xe4\xb8");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn large_file_refuses_to_save_after_external_change() {
     let dir = scratch("large-ext");
     let path = dir.join("big.log");
@@ -850,6 +872,34 @@ fn a_document_on_a_remote_host_opens_saves_and_notices_changes() {
         "# mine\n# bg\nprint('agent')\n"
     );
     fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 目标版本不可知时停止在查询阶段，不能继续向远端发送没有版本约束的保存请求。
+#[cfg(unix)]
+#[test]
+fn remote_save_stops_when_the_target_cannot_be_checked() {
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+    use winc_backend::remote;
+
+    let dir = scratch("remote-save-check");
+    let path = dir.join("notes.txt");
+    fs::write(&path, "old").unwrap();
+    let target = crate::test_util::loopback("remote-save-check");
+    let far = winc_backend::virtual_path(&target, path.as_os_str().as_bytes());
+    let mut doc = Document::open(DocumentId(1), far).unwrap();
+    doc.execute(Command::Insert("new ".into()), 10, 4);
+    let job = doc.begin_save().unwrap().unwrap();
+
+    // 环形链接使文件信息查询失败，即使以管理员身份运行也不会被当作文件不存在。
+    fs::rename(&path, dir.join("old")).unwrap();
+    symlink("notes.txt", &path).unwrap();
+    let before = remote::requests(&target);
+    assert!(doc.finish_save(job.run()).is_err());
+    assert_eq!(remote::requests(&target) - before, 1);
+    assert!(doc.is_dirty() && !doc.deleted_on_disk());
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "new old");
+    remote::disconnect(&target);
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

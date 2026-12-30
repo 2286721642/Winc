@@ -210,6 +210,8 @@ editor-encoding-unencodable = “{ $char }” can’t be saved in { $encoding };
 
 editor-file-no-path = The file has no path yet
 editor-original-changed = The file on disk was changed by another program after it was opened
+editor-remote-save-unconfirmed = Couldn’t confirm whether “{ $name }” was saved remotely. Your local edits are intact. Auto save is paused until you check the remote file. { $error }
+editor-remote-save-mirror = “{ $name }” was saved remotely, but the local copy couldn’t be refreshed. Your local edits are intact. Auto save is paused until you check the remote file. { $error }
 editor-large-identity = The file has multiple hard links or belongs to another user, and saving a large file replaces it, which would break the links or change the owner
 editor-large-handed-save = Large files can’t be saved as administrator
 editor-remote-path-unavailable = Could not expand $PATH on the remote host

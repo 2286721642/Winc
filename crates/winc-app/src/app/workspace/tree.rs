@@ -1145,7 +1145,7 @@ impl App {
             // 远端的文件由后台的保存写入文档的内容，保存之前要核对文件的信息并取得适用的设置。
             let (found, config) = match saves && winc_backend::is_remote(&path) {
                 true => (
-                    winc_backend::fs::metadata(&path).ok(),
+                    Some(winc_backend::fs::metadata(&path)?),
                     editorconfig::lookup(&path),
                 ),
                 false => Default::default(),

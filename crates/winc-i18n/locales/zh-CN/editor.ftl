@@ -171,6 +171,8 @@ editor-encoding-unencodable = 「{ $char }」无法以 { $encoding } 编码保�
 
 editor-file-no-path = 文件尚无路径
 editor-original-changed = 磁盘上的文件在打开后已被其他程序修改
+editor-remote-save-unconfirmed = 无法确认「{ $name }」是否已写入远端。已保留本地编辑并暂停自动保存，请先核对远端文件。{ $error }
+editor-remote-save-mirror = 「{ $name }」已写入远端，但无法更新本地副本。已保留本地编辑并暂停自动保存，请先核对远端文件。{ $error }
 editor-large-identity = 文件有多个硬链接或属于其他用户，保存大文件需替换原文件，会断开链接或改变属主
 editor-large-handed-save = 大文件不能以管理员身份保存
 editor-remote-path-unavailable = 无法在远端主机上展开 $PATH
