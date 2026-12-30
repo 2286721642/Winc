@@ -116,6 +116,41 @@ fn wheel_speed_checks_hovered_terminal_and_exited_alt_screen() {
     );
 }
 
+/// 在另一面板中替换受管终端后，键盘输入应进入新终端，不能回到默认面板的 shell。
+#[cfg(unix)]
+#[test]
+fn opening_a_managed_terminal_focuses_its_existing_dock() {
+    use crate::app::terminal::run::PluginTerminal;
+
+    let dir = sample_folder("managed-terminal-dock");
+    let mut app = blank_app(false);
+    show_terminal(&mut app, "$ ");
+    app.attach_recording_helper(&dir);
+    let open = |app: &mut App| {
+        let spec = PluginTerminal {
+            argv: vec!["tool".into()],
+            cwd: dir.clone(),
+            env: Vec::new(),
+            title: "tool".into(),
+            show: true,
+            managed: Some("acme.a".into()),
+        };
+        app.open_plugin_terminal(spec, &winc_editor::shell::Shell::default())
+            .unwrap()
+            .0
+    };
+    let first = open(&mut app);
+    app.move_terminal_to_other_dock();
+    let group = app.terminal.group_of(first).unwrap();
+    app.set_focus(Focus::Editor);
+    let next = open(&mut app);
+    assert_eq!(app.terminal.group_of(next), Some(group));
+    assert_eq!(app.focus, Focus::Terminal);
+    assert_eq!(app.terminal.tab().map(|tab| tab.id), Some(next));
+    app.stop_terminal();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 插件的受管终端合占一个标签：显示另一个时原地换下，关闭标签时程序继续运行，插件放手后才关掉。
 #[test]
 fn managed_terminals_share_a_tab_and_outlive_it() {
