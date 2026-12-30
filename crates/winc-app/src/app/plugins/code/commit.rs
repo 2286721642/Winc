@@ -2,7 +2,6 @@
 
 use super::messages::{Reason, Request};
 use super::*;
-use crate::app::Focus;
 
 /// `winc/setCommitMessage` 的文字的字节数上限（64 KiB）。
 pub(super) const MAX_MESSAGE: usize = 64 << 10;
@@ -40,8 +39,8 @@ impl App {
     ) -> Result<Json, (i32, String)> {
         let repository = self.git.root.is_some();
         let Some(message) = message else {
-            let recent = (self.plugins.as_ref())
-                .and_then(|plugins| plugins.code.running.get(plugin))
+            let recent = self
+                .code_process_mut(plugin)
                 .is_some_and(|process| process.has_interaction(received));
             if !recent {
                 return Err(editor::no_interaction(GET));
@@ -53,15 +52,12 @@ impl App {
         let applied = repository
             && !self.page_covered()
             && !self.code_prompt_open()
-            && self.ime.field_preedit.is_empty();
+            && !self.ime_awaiting_commit();
         if applied {
             self.code_require_interaction(plugin, SET, received)?;
             self.git.commit.message.set_text(&message);
-            (self.git.commit.message).set_caret(self.git.commit.message.text().len(), false);
+            self.git.commit.message.move_to_edge(true, false);
             self.show_commit();
-            if self.commit_compose_shown() {
-                self.set_focus(Focus::CommitMessage);
-            }
         }
         Ok(Json::object([("applied", Json::Bool(applied))]))
     }
