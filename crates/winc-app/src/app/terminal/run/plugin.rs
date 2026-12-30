@@ -330,6 +330,7 @@ impl App {
             .map_err(|message| Halt::Failed(message.to_owned()))?;
         let entry = RunEntry {
             plugin: Some(Box::new(command.clone())),
+            latex_root: command.latex_root(at.file),
             ..RunEntry::new(folder, config)
         };
         Ok((entry, background))
@@ -341,9 +342,6 @@ impl App {
         entry: RunEntry,
         background: Option<BackgroundCommand>,
     ) -> bool {
-        if let Some(command) = &entry.plugin {
-            self.latex_plugin_ran(&command.plugin_id);
-        }
         if let Some(background) = background {
             if background.save_run.is_some() {
                 self.schedule_plugin_save_run(entry, background)
@@ -401,7 +399,14 @@ impl App {
         let live = LiveOutput::new(command.mask.clone());
         let running = &mut self.plugin_runtime.command_runs.running;
         let title = &entry.config.name;
-        let (run, cancel) = running.start((plugin, id), title, terminal, live.clone());
+        self.preview.latex.plugin_run(&entry);
+        let (run, cancel) = running.start(
+            (plugin, id),
+            title,
+            terminal,
+            live.clone(),
+            entry.latex_root.clone(),
+        );
         command.started = StartedRun {
             run,
             plugin: plugin.to_owned(),

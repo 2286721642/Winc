@@ -4,16 +4,18 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use winc_config::plugin::CommandOutput;
 use winc_editor::DocumentId;
 use winc_editor::latex::Job;
 
+use super::{LatexBuilds, Refresh};
 use crate::app::App;
 use crate::app::plugins::background::Destination;
 use crate::app::plugins::{PluginCommand, PluginTarget};
 use crate::app::terminal::TermTab;
-use crate::app::terminal::run::{RunEntry, run_working_directory};
+use crate::app::terminal::run::RunEntry;
 
 /// 插件的编译命令。
 pub(in crate::app) struct Shared {
@@ -36,12 +38,39 @@ fn builds_pdf(command: &PluginCommand) -> bool {
         && command.secret_settings.is_empty()
 }
 
-impl App {
-    /// 是否有插件提供编译 PDF 的命令。
-    pub(super) fn latex_plugin(&self) -> bool {
-        self.plugin_commands().iter().any(builds_pdf)
+impl PluginCommand {
+    /// 命令的目标文件在展开前确定，终端命令和后台命令不必从各自的参数还原路径。
+    pub(in crate::app) fn latex_root(&self, file: Option<&Path>) -> Option<Arc<Path>> {
+        let watch =
+            self.command.terminal && !self.command.shell && self.command.run.command == "latexmk";
+        file.filter(|_| watch || builds_pdf(self)).map(Arc::from)
+    }
+}
+
+impl LatexBuilds {
+    /// 从后台命令或终端的运行配置取出预览对应的插件和主文件。
+    pub(in crate::app) fn plugin_run(&mut self, entry: &RunEntry) {
+        if let (Some(plugin), Some(root)) = (&entry.plugin, &entry.latex_root) {
+            self.plugin_ran(&plugin.plugin_id, root);
+        }
     }
 
+    /// 插件开始或结束编译，只更新同一主文件的预览。下一次绘制读取产物，不再发起编译。
+    pub(in crate::app) fn plugin_ran(&mut self, plugin: &str, root: &Path) {
+        for build in self.builds.values_mut() {
+            if build.root.as_deref() == Some(root)
+                && build.shared.as_ref().is_some_and(|(by, _)| by == plugin)
+            {
+                if let Some((_, cancel)) = build.running.take() {
+                    cancel.cancel();
+                }
+                build.refresh = Some(Refresh::Output);
+            }
+        }
+    }
+}
+
+impl App {
     /// 返回插件编译主文件 `root` 的命令，没有这样的插件时为 `None`。
     pub(in crate::app) fn latex_shared(&mut self, root: &Path) -> Option<Shared> {
         let command = (self.plugin_commands().iter())
@@ -55,9 +84,9 @@ impl App {
             return None;
         };
         let pdf = base.join(relative);
-        let dir = run_working_directory(&entry.config, &entry.folder);
+        let dir = entry.working_directory();
         Some(Shared {
-            busy: self.latex_plugin_busy(&command.plugin_id, &entry, &dir),
+            busy: self.latex_plugin_busy(&command.plugin_id, root),
             plugin: command.plugin_id,
             job: Job {
                 root: root.to_path_buf(),
@@ -72,15 +101,18 @@ impl App {
         })
     }
 
-    /// 插件 `plugin` 是否有后台命令在运行，或在终端中对 `entry` 的同一个文件运行着命令。
-    fn latex_plugin_busy(&self, plugin: &str, entry: &RunEntry, dir: &Path) -> bool {
+    /// 插件 `plugin` 是否正在后台或终端中编译或监视同一个主文件。
+    fn latex_plugin_busy(&self, plugin: &str, root: &Path) -> bool {
         let runs = &self.plugin_runtime.command_runs.running;
         let same = |run: &RunEntry| {
-            (run.plugin.as_ref()).is_some_and(|command| command.plugin_id == plugin)
-                && run.config.args.last() == entry.config.args.last()
-                && run_working_directory(&run.config, &run.folder) == dir
+            run.latex_root.as_deref() == Some(root)
+                && run
+                    .plugin
+                    .as_ref()
+                    .is_some_and(|command| command.plugin_id == plugin)
         };
-        runs.commands().any(|run| run.plugin == plugin)
+        runs.of_plugin(plugin)
+            .any(|run| run.latex_root.as_deref() == Some(root))
             || self.terminal.queued_runs().any(same)
             || (self.terminal.all_tabs().flat_map(TermTab::panes))
                 .filter(|tab| tab.ended.is_none())
@@ -88,41 +120,64 @@ impl App {
     }
 
     /// 插件是否正在编译或监视文档 `id` 的主文件，产物由它更新。
-    pub(super) fn latex_followed(&mut self, id: DocumentId) -> bool {
-        let root = (self.preview.latex.builds.get(&id)).and_then(|build| build.root.clone());
-        root.and_then(|root| self.latex_shared(&root))
-            .is_some_and(|shared| shared.busy)
-    }
-
-    /// 插件 `plugin` 的命令开始或结束：共用产物的预览停下自己的编译，随后重新读取。
-    pub(in crate::app) fn latex_plugin_ran(&mut self, plugin: &str) {
-        for build in self.preview.latex.builds.values_mut() {
-            if build.shared.as_ref().is_some_and(|(by, _)| by == plugin) {
-                if let Some((_, cancel)) = build.running.take() {
-                    cancel.cancel();
-                }
-                build.stale = true;
-            }
-        }
-    }
-
-    /// 磁盘上的 `paths` 变了（`all` 为真时不知道是哪些）：插件更新了产物的预览重新读取。
-    pub(in crate::app) fn latex_output_changed(&mut self, paths: &[PathBuf], all: bool) {
-        let touched = |pdf: &PathBuf| {
-            let log = pdf.with_extension("log");
-            all || paths.iter().any(|path| path == pdf || *path == log)
+    pub(super) fn latex_followed(&self, id: DocumentId) -> bool {
+        let Some(build) = self.preview.latex.builds.get(&id) else {
+            return false;
         };
-        let changed: Vec<DocumentId> = (self.preview.latex.builds.iter())
-            .filter(|(_, build)| build.shared.as_ref().is_some_and(|(_, pdf)| touched(pdf)))
-            .map(|(&id, _)| id)
-            .collect();
-        for id in changed {
-            if self.latex_followed(id)
-                && let Some(build) = self.preview.latex.builds.get_mut(&id)
+        matches!((&build.shared, &build.root), (Some((plugin, _)), Some(root))
+            if self.latex_plugin_busy(plugin, root))
+    }
+
+    /// 工作区以外的产物也要监视其所在目录，尤其是单独打开源文件时的输出子目录。
+    pub(in crate::app) fn latex_outputs(&self) -> impl Iterator<Item = &Path> {
+        self.preview
+            .latex
+            .builds
+            .values()
+            .filter_map(|build| build.shared.as_ref().map(|(_, pdf)| pdf.as_path()))
+    }
+
+    /// 插件更新了产物时重读预览。首次构建可能刚刚创建输出目录，此时补上对它的监视。
+    pub(in crate::app) fn latex_output_changed(&mut self, paths: &[PathBuf], all: bool) {
+        let mut new_dir = false;
+        let mut changed = Vec::new();
+        for (&id, build) in &self.preview.latex.builds {
+            let Some((_, pdf)) = &build.shared else {
+                continue;
+            };
+            let dir = pdf.parent();
+            let created = paths.iter().any(|path| Some(path.as_path()) == dir);
+            new_dir |= created;
+            if (all || created || paths.iter().any(|path| output_file(path, pdf)))
+                && self.latex_followed(id)
             {
-                build.stale = true;
-                self.request_redraw();
+                changed.push(id);
             }
         }
+        if new_dir {
+            self.watch_document_dirs();
+        }
+        if !changed.is_empty() {
+            for id in changed {
+                if let Some(build) = self.preview.latex.builds.get_mut(&id) {
+                    build.refresh = Some(Refresh::Output);
+                }
+            }
+            self.request_redraw();
+        }
     }
+}
+
+/// 只核对 PDF 所在目录中同名的产物，不为每次磁盘通知构造日志和 `SyncTeX` 路径。
+fn output_file(path: &Path, pdf: &Path) -> bool {
+    if path.parent() != pdf.parent() {
+        return false;
+    }
+    let (Some(name), Some(stem)) = (path.file_name(), pdf.file_stem()) else {
+        return false;
+    };
+    let suffix = name
+        .as_encoded_bytes()
+        .strip_prefix(stem.as_encoded_bytes());
+    matches!(suffix, Some(b".pdf" | b".log" | b".synctex.gz"))
 }

@@ -444,7 +444,7 @@ fn a_printed_folder_opens_here_or_in_a_new_window_and_only_inside_the_working_di
     delete_for_test(&dir).unwrap();
 }
 
-/// 预览只在插件写出过 PDF 之后与它共用产物，插件正在编译时只读取，不同时在那个目录中编译。
+/// 同一插件在同一目录编译不同主文件时，各自使用对应的产物，互不阻止对方编译。
 #[test]
 fn latex_preview_shares_the_output_of_the_plugin() {
     let dir = sample_folder("plugin-latex-preview");
@@ -461,11 +461,11 @@ fn latex_preview_shares_the_output_of_the_plugin() {
     );
     let shared = app.latex_shared(&path).unwrap();
     assert_eq!(shared.job.pdf, dir.join("out/main.pdf"));
-    assert_eq!(shared.job.args, ["-pdf", "./main.tex"]);
-    assert!(!shared.busy);
-
     assert!(app.run_plugin_command(0));
     assert!(app.latex_shared(&path).unwrap().busy);
+    let other = app.latex_shared(&dir.join("other.tex")).unwrap();
+    assert_eq!(other.job.pdf, dir.join("out/other.pdf"));
+    assert!(!other.busy);
     finish(&mut app, "");
     assert!(!app.latex_shared(&path).unwrap().busy);
 }

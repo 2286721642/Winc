@@ -372,21 +372,24 @@ impl App {
                 watching = true;
             }
         }
+        if !watching && synced_doc_dirs.is_empty() {
+            return;
+        }
+        // 监视器启动期间，插件可能已经写出预览产物。
+        self.latex_output_changed(&synced_doc_dirs, watching);
         if watching {
             self.plugin_root_changed(true, &[]);
             self.rescan_tree(|_| {});
             self.sync_documents(|_| true);
-            // 启动时就超出监视数量的，由 `changes_tick` 告知用户。
-            self.files_changed();
-        } else if !synced_doc_dirs.is_empty() {
+        } else {
             // 仅同步刚纳入监视的外部文档所在目录，不触发工作区文件树重扫。
             self.sync_documents(|path| {
                 path.parent()
                     .is_some_and(|dir| synced_doc_dirs.iter().any(|d| d == dir))
             });
-            // 接收之前已经积累的变化不会再次唤醒界面线程，在此安排取走。
-            self.files_changed();
         }
+        // 接收之前积累的变化不会再次唤醒界面线程，在此安排取走。
+        self.files_changed();
     }
 
     /// 记录系统发来的目录变化通知，并在 [`SETTLE`] 之后统一处理。
@@ -505,8 +508,7 @@ impl App {
         }
     }
 
-    /// 返回当前已打开但不在任何工作区监视根目录下的文档所对应的去重父目录列表（最多
-    /// [`MAX_DOC_WATCHERS`] 个）。
+    /// 工作区监视范围外的文档和共享预览产物的父目录，去重后最多 [`MAX_DOC_WATCHERS`] 个。
     fn external_document_dirs(&self) -> Vec<PathBuf> {
         let mut watched_roots: Vec<PathBuf> = self
             .editor
@@ -518,10 +520,12 @@ impl App {
         watched_roots.extend(self.expanded_links());
 
         let mut dirs: Vec<PathBuf> = Vec::new();
-        for doc in &self.editor.documents {
-            let Some(path) = doc.path.as_deref() else {
-                continue;
-            };
+        let files = self
+            .editor
+            .documents
+            .iter()
+            .filter_map(|doc| doc.path.as_deref());
+        for path in files.chain(self.latex_outputs()) {
             if watched_roots.iter().any(|root| path.starts_with(root)) {
                 continue;
             }
