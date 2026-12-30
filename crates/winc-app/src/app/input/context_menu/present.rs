@@ -1442,6 +1442,9 @@ impl App {
                 let mut popup = PopupMenu::new(rows, at, right_aligned);
                 popup.min_width = min_width;
                 popup.above = above;
+                if matches!(menu.target, MenuTarget::LspActions) {
+                    popup.select_first();
+                }
                 menu.popup = Some(popup);
             }
             self.update_cursor_icon();

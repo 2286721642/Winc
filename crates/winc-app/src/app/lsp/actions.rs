@@ -265,7 +265,6 @@ impl App {
             },
         );
         self.open_context_menu(MenuTarget::LspActions, at);
-        self.select_first_in_popup();
         if let Some((_, y)) = anchor {
             self.align_popup(column, Some((y, y + self.fonts.line_height)));
         }

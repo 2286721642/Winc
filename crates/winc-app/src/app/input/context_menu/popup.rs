@@ -314,6 +314,12 @@ impl PopupMenu {
         let level = &mut self.levels[0];
         level.set_rows(rows);
         level.scroll = 0.0;
+        self.select_first();
+    }
+
+    /// 选中第一级菜单中首个可用的命令，按回车即可执行。
+    pub(super) fn select_first(&mut self) {
+        let level = &mut self.levels[0];
         level.hover = level.rows.iter().position(PopupRow::selectable);
     }
 }
@@ -684,13 +690,6 @@ impl App {
     pub(in crate::app) fn align_popup(&mut self, text_x: f32, line: Option<(f32, f32)>) {
         if let Some(popup) = self.popup_mut() {
             (popup.text_x, popup.line) = (Some(text_x), line);
-        }
-    }
-
-    /// 停在窗口内菜单第一个能选的行上，回车即可执行。
-    pub(in crate::app) fn select_first_in_popup(&mut self) {
-        if let Some(level) = self.popup_mut().and_then(|popup| popup.levels.first_mut()) {
-            level.hover = level.rows.iter().position(PopupRow::selectable);
         }
     }
 
