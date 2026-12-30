@@ -264,6 +264,11 @@ impl ApplicationHandler<UserEvent> for App {
         let renderer = FrameRenderer::unpooled(renderer);
         self.frame.renderer = Some(renderer);
         self.window.handle = Some(window.clone());
+        // 独立设置窗口在创建系统窗口前已列出设置，此时才能确定实际的显示后端。
+        if self.settings.open && self.waits_for_callback() {
+            self.settings.listed.frame_callback = true;
+            self.settings.cache = None;
+        }
         startup_trace("renderer_ready");
         // 同步快捷方式的 `System.AppUserModel.ID`，并清理旧版自定义图标残留。
         #[cfg(windows)]
